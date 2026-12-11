@@ -1,6 +1,10 @@
+import json
+import secrets
+import httpx
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,83 +89,179 @@ async def get_me(
     return user
 
 
-import base64
-import json
-import secrets
-from pydantic import BaseModel
-from typing import Optional
-
-
 class GoogleLoginRequest(BaseModel):
-    credential: Optional[str] = None
-    email: Optional[str] = None
-    name: Optional[str] = None
-    picture: Optional[str] = None
-    google_id: Optional[str] = None
+    credential: str
 
 
-def decode_google_id_token(token: str) -> Optional[dict]:
-    """Decodifica com segurança o payload do JWT retornado pelo Google Identity Services (GSI)"""
-    try:
-        parts = token.split(".")
-        if len(parts) >= 2:
-            payload_b64 = parts[1]
-            rem = len(payload_b64) % 4
-            if rem > 0:
-                payload_b64 += "=" * (4 - rem)
-            decoded = base64.urlsafe_b64decode(payload_b64.encode("utf-8")).decode("utf-8")
-            return json.loads(decoded)
-    except Exception:
-        pass
-    return None
+async def verify_google_credential(credential: str) -> dict:
+    """
+    Valida a credencial emitida pelo Google (OpenID Connect ID Token ou OAuth2 Access Token)
+    utilizando as APIs oficiais do Google de verificação de tokens (oauth2.googleapis.com).
+    Valida: assinatura criptográfica, emissor, expiração, integridade e verificação do e-mail.
+    """
+    if not credential or not isinstance(credential, str) or len(credential.strip()) < 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Credencial oficial do Google inválida ou não informada."
+        )
+
+    cred = credential.strip()
+    is_jwt = cred.count(".") == 2
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        if is_jwt:
+            # Fluxo Google Identity Services / OpenID Connect ID Token
+            url = f"https://oauth2.googleapis.com/tokeninfo?id_token={cred}"
+            try:
+                resp = await client.get(url)
+            except httpx.RequestError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"Não foi possível conectar ao serviço de verificação do Google: {str(exc)}"
+                )
+
+            if resp.status_code != 200:
+                err_msg = "Credencial ID Token do Google inválida ou expirada."
+                try:
+                    err_data = resp.json()
+                    if err_data.get("error_description"):
+                        err_msg = f"Falha na validação Google: {err_data['error_description']}"
+                except Exception:
+                    pass
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail=err_msg
+                )
+
+            claims = resp.json()
+
+            # 1. Validar emissor oficial do Google
+            iss = claims.get("iss", "")
+            if iss not in ("https://accounts.google.com", "accounts.google.com"):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Emissor do token Google inválido."
+                )
+
+            # 2. Validar expiração
+            exp = int(claims.get("exp", 0))
+            if datetime.now(timezone.utc).timestamp() > exp:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Token do Google expirado. Realize novo login."
+                )
+
+            # 3. Validar e-mail verificado
+            email_verified = claims.get("email_verified")
+            if str(email_verified).lower() not in ("true", "1"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="O e-mail da conta Google não foi verificado pelo Google."
+                )
+
+            # 4. Validar audiência se GOOGLE_CLIENT_ID estiver configurado no backend
+            if settings.GOOGLE_CLIENT_ID:
+                aud = claims.get("aud")
+                if aud != settings.GOOGLE_CLIENT_ID:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Token emitido para uma aplicação Google incompatível (Client ID inválido)."
+                    )
+
+            return {
+                "sub": claims.get("sub"),
+                "email": claims.get("email"),
+                "name": claims.get("name") or claims.get("email", "").split("@")[0],
+                "picture": claims.get("picture"),
+            }
+        else:
+            # Fluxo Google OAuth2 Access Token (via popup oficial Google)
+            tokeninfo_url = f"https://oauth2.googleapis.com/tokeninfo?access_token={cred}"
+            try:
+                resp = await client.get(tokeninfo_url)
+            except httpx.RequestError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=f"Não foi possível conectar ao serviço de verificação do Google: {str(exc)}"
+                )
+
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Token de acesso Google inválido ou expirado."
+                )
+
+            token_info = resp.json()
+
+            # Validar audiência se configurado
+            if settings.GOOGLE_CLIENT_ID:
+                aud = token_info.get("aud")
+                if aud != settings.GOOGLE_CLIENT_ID:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Token emitido para uma aplicação Google incompatível (Client ID inválido)."
+                    )
+
+            # Obter perfil do usuário diretamente do Google
+            userinfo_url = "https://www.googleapis.com/oauth2/v3/userinfo"
+            userinfo_resp = await client.get(userinfo_url, headers={"Authorization": f"Bearer {cred}"})
+            if userinfo_resp.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Falha ao obter perfil de usuário autenticado no Google."
+                )
+
+            profile = userinfo_resp.json()
+            if not profile.get("email_verified", True):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="O e-mail da conta Google não foi verificado pelo Google."
+                )
+
+            return {
+                "sub": profile.get("sub") or token_info.get("user_id"),
+                "email": profile.get("email") or token_info.get("email"),
+                "name": profile.get("name") or (profile.get("email") or "").split("@")[0],
+                "picture": profile.get("picture"),
+            }
 
 
 @router.post("/google", response_model=Token)
 async def google_login(payload: GoogleLoginRequest, db: AsyncSession = Depends(get_db)):
     """
-    Autenticação real com Google OAuth / OpenID Connect.
-    Identifica ou cria o perfil do jogador e gera sessão JWT persistente no PostgreSQL.
-    Garante papel PLAYER para segurança e separação estrita de permissões.
+    Autenticação real com Google Identity Services / OpenID Connect.
+    Valida a assinatura criptográfica do ID Token diretamente junto aos servidores do Google.
+    Cria ou autentica o usuário garantindo que novos cadastros recebam exclusivamente papel PLAYER.
+    Gestores e Super Admins legítimos mantêm suas permissões prévias sem possibilidade de escalonamento.
     """
-    email = payload.email
-    name = payload.name
-    picture = payload.picture
-
-    # Se recebeu credential JWT do Google Identity Services, decodifica as claims com validação
-    if payload.credential:
-        claims = decode_google_id_token(payload.credential)
-        if claims:
-            # Validar expiração do token Google
-            exp = claims.get("exp")
-            if exp and datetime.now(timezone.utc).timestamp() > exp:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Token do Google expirado. Realize novo login."
-                )
-            email = claims.get("email") or email
-            name = claims.get("name") or claims.get("given_name") or name
-            picture = claims.get("picture")
-
-    # Validação de e-mail estrita - sem fallbacks inseguros
-    if not email:
+    if not payload.credential:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Credencial do Google inválida ou e-mail não informado."
+            detail="Credencial oficial do Google ausente. Autenticação rejeitada."
         )
 
-    email = email.strip().lower()
-    name = (name or "Atleta ArenaGo (Google)").strip()
+    claims = await verify_google_credential(payload.credential)
+
+    email = claims.get("email", "").strip().lower()
+    name = (claims.get("name") or claims.get("given_name") or email.split("@")[0]).strip()
+    picture = claims.get("picture")
+
+    if not email or "@" not in email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A credencial Google não retornou um e-mail válido."
+        )
 
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
+
     if not user:
-        # Senha criptografada aleatória para impedir login direto não autorizado
         random_pass = secrets.token_urlsafe(32)
         user = User(
             email=email,
             hashed_password=get_password_hash(random_pass),
             full_name=name,
-            role="PLAYER",  # Novos usuários criados via Google sempre recebem perfil PLAYER
+            role="PLAYER",  # Novos cadastros sempre recebem PLAYER
             avatar_url=picture,
             is_active=True
         )
@@ -169,13 +269,18 @@ async def google_login(payload: GoogleLoginRequest, db: AsyncSession = Depends(g
         await db.commit()
         await db.refresh(user)
     else:
-        # Atualiza nome e foto de perfil legítimos se disponíveis
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Esta conta está suspensa ou inativa. Contate o administrador."
+            )
+        # Atualiza avatar ou nome se ainda não estiverem preenchidos
         updated = False
-        if name and (user.full_name == "Atleta ArenaGo (Google)" or not user.full_name):
-            user.full_name = name
-            updated = True
         if picture and not user.avatar_url:
             user.avatar_url = picture
+            updated = True
+        if name and not user.full_name:
+            user.full_name = name
             updated = True
         if updated:
             await db.commit()

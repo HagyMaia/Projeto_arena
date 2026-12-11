@@ -324,27 +324,8 @@ export default function PlayerMarketplacePage() {
       const active = userBookings.filter(b => b.status === "CONFIRMED" || b.status === "PENDING");
       if (active.length > 0) return active[0];
     }
-    // Se o usuário está logado como Hagy Maia ou na demo de Manaus, exibe o agendamento de referência
-    if (currentUser) {
-      return {
-        id: "demo-next-booking",
-        court_id: "c-areia-1",
-        user_id: "user-demo",
-        payment_status: "PAID",
-        booking_type: "ONLINE_SINGLE",
-        total_amount: 120,
-        court_name: "Quadra de Areia 1 - 8 x 16 m de jogo. Área coberta. Áreas da quadra isoladas por telas e redes para a bola não sair da quadra.",
-        venue_name: "ARENA SHOW",
-        start_time: "2026-10-18T18:00:00",
-        end_time: "2026-10-18T20:00:00",
-        date_label: "domingo, 18/10/2026",
-        time_label: "18:00 às 20:00",
-        days_away_label: "EM 3 DIAS",
-        status: "CONFIRMED"
-      };
-    }
     return null;
-  }, [userBookings, currentUser]);
+  }, [userBookings]);
 
 
   return (

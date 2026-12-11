@@ -328,3 +328,46 @@ async def test_v4_superadmin_plan_and_contract_apis():
         assert contract_data["custom_commission_percentage"] == 3.0
         assert contract_data["custom_max_courts"] == 8
         assert contract_data["due_day"] == 15
+
+
+@pytest.mark.asyncio
+async def test_v4_google_auth_cryptographic_verification(monkeypatch):
+    """Valida a validação criptográfica do Google OAuth e garantia de papel PLAYER para novos usuários."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        # 1. Rejeição de requisição sem credential
+        res_empty = await ac.post("/api/v1/auth/google", json={})
+        assert res_empty.status_code == 422  # Pydantic validation error
+
+        # 2. Rejeição de token forjado ou inválido
+        res_fake = await ac.post("/api/v1/auth/google", json={"credential": "token_forjado_sem_assinatura"})
+        assert res_fake.status_code in (400, 401)
+
+        # 3. Simulação de resposta legítima validada pelos servidores do Google
+        unique_google_sub = f"google_sub_{int(datetime.now().timestamp())}"
+        unique_google_email = f"atleta_google_{int(datetime.now().timestamp())}@arenago.com.br"
+        mock_google_claims = {
+            "iss": "accounts.google.com",
+            "sub": unique_google_sub,
+            "email": unique_google_email,
+            "email_verified": "true",
+            "name": "Atleta Google Teste",
+            "picture": "https://lh3.googleusercontent.com/a/test",
+            "exp": int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp())
+        }
+
+        from app.api.v1.endpoints import auth
+        async def mock_verify(credential: str):
+            return mock_google_claims
+
+        monkeypatch.setattr(auth, "verify_google_credential", mock_verify)
+
+        # Autenticação com credencial verificada
+        res_success = await ac.post("/api/v1/auth/google", json={"credential": "valid_mock_jwt_token.a.b"})
+        assert res_success.status_code == 200, f"Falha no login Google: {res_success.text}"
+        data = res_success.json()
+        assert data["email"] == unique_google_email
+        assert data["full_name"] == "Atleta Google Teste"
+        assert data["role"] == "PLAYER", "Novo usuário Google deve receber estritamente papel PLAYER"
+        assert "access_token" in data
+

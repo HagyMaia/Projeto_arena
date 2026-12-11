@@ -33,7 +33,7 @@ import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { BookingEmailModal } from "@/components/BookingEmailModal";
 import { ArenaGoLogo } from "@/components/ArenaGoLogo";
 import { triggerGoogleSignIn, getGoogleClientId } from "@/lib/googleAuth";
-import { GoogleAccountModal } from "@/components/GoogleAccountModal";
+
 
 interface CheckoutIntent {
   venue: {
@@ -102,7 +102,7 @@ function CheckoutContent() {
   const [pixModalOpen, setPixModalOpen] = useState(false);
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [googleChooserOpen, setGoogleChooserOpen] = useState(false);
+
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [pixCopied, setPixCopied] = useState(false);
@@ -473,43 +473,13 @@ function CheckoutContent() {
           }
         },
         (err) => {
-          console.warn("[GoogleAuth] Native popup error or blocked, opening 1-click chooser:", err);
-          setGoogleChooserOpen(true);
+          console.warn("[GoogleAuth] Falha no fluxo Google:", err);
+          setPaymentError(err || "Não foi possível autenticar com o Google. Por favor, tente novamente ou use o login por e-mail.");
         },
         setAuthLoading
       );
     } else {
-      // Abre imediatamente o seletor de contas do Google (1-clique sem digitação)
-      setGoogleChooserOpen(true);
-    }
-  };
-
-  const handleSelectGoogleAccountInCheckout = async (account: { name: string; email: string }) => {
-    setAuthLoading(true);
-    try {
-      const res = await api.googleLogin(account.email, account.name);
-      setGoogleChooserOpen(false);
-      const user = getStoredUser();
-      setCurrentUser(user || {
-        id: res.user_id,
-        role: res.role || "PLAYER",
-        name: res.full_name,
-        email: res.email
-      });
-
-      await checkSlotsAvailability();
-
-      if (!availabilityConflict) {
-        if (paymentMethod === "PIX") {
-          handleInitiatePixPayment();
-        } else {
-          setCardModalOpen(true);
-        }
-      }
-    } catch (err: any) {
-      setPaymentError(err.message || "Erro ao conectar conta Google.");
-    } finally {
-      setAuthLoading(false);
+      setPaymentError("Aviso: NEXT_PUBLIC_GOOGLE_CLIENT_ID não configurado no ambiente. Use o acesso por e-mail ou configure o Client ID na Vercel.");
     }
   };
 
@@ -1352,13 +1322,7 @@ function CheckoutContent() {
         </div>
       )}
 
-      {/* Modal Seletor de Contas Google 1-Clique no Checkout */}
-      <GoogleAccountModal
-        isOpen={googleChooserOpen}
-        onClose={() => setGoogleChooserOpen(false)}
-        onSelectAccount={handleSelectGoogleAccountInCheckout}
-        loading={authLoading}
-      />
+
 
       {/* ========================================================
           TELA DE SUCESSO E VOUCHER DE CONFIRMAÇÃO

@@ -49,7 +49,7 @@ export function loadGoogleScript(): Promise<void> {
     const existing = document.getElementById("google-gsi-client");
     if (existing) {
       const interval = setInterval(() => {
-        if (window.google?.accounts?.oauth2) {
+        if (window.google?.accounts?.oauth2 && window.google?.accounts?.id) {
           clearInterval(interval);
           resolve();
         }
@@ -73,8 +73,8 @@ export function loadGoogleScript(): Promise<void> {
 }
 
 /**
- * Inicializa o Google Identity Services (One Tap + Botão oficial).
- * Detecta a conta ativa do Google no Chrome/navegador sem requerer qualquer digitação.
+ * Inicializa o Google Identity Services (One Tap + Botão oficial renderButton).
+ * Permite que o usuário selecione a conta Google já conectada em seu navegador (Chrome/Edge/Firefox).
  */
 export async function initGoogleAuth(
   onSuccess: (data: any) => void,
@@ -85,7 +85,6 @@ export async function initGoogleAuth(
 
   const clientId = getGoogleClientId();
   if (!clientId) {
-    console.warn("[GoogleAuth] NEXT_PUBLIC_GOOGLE_CLIENT_ID não está configurado.");
     return;
   }
 
@@ -101,11 +100,11 @@ export async function initGoogleAuth(
             const res = await api.googleLogin(response.credential);
             onSuccess(res);
           } catch (err: any) {
-            onError(err.message || "Erro ao autenticar com a conta Google selecionada.");
+            onError(err.message || "Erro ao validar credencial do Google com o servidor.");
           }
         }
       },
-      auto_select: true, // Login automático instantâneo se houver conta única ativa no Chrome
+      auto_select: true,
       cancel_on_tap_outside: true,
     });
 
@@ -124,7 +123,7 @@ export async function initGoogleAuth(
       });
     }
 
-    // Dispara o Google One Tap ("Continuar como [Nome]")
+    // Google One Tap
     window.google.accounts.id.prompt((notification: any) => {
       if (notification?.isNotDisplayed?.()) {
         console.log("[Google One Tap] Info:", notification.getNotDisplayedReason?.());
@@ -136,8 +135,7 @@ export async function initGoogleAuth(
 }
 
 /**
- * Dispara o seletor nativo do Google (Chrome Account Chooser popup)
- * que conecta DIRETAMENTE à conta Google já conectada no Chrome sem formulários de digitação.
+ * Dispara o seletor nativo do Google (OAuth2 popup oficial com a conta ativa do navegador).
  */
 export async function triggerGoogleSignIn(
   onSuccess: (data: any) => void,
@@ -147,7 +145,7 @@ export async function triggerGoogleSignIn(
   const clientId = getGoogleClientId();
   if (!clientId) {
     onError(
-      "Aviso: NEXT_PUBLIC_GOOGLE_CLIENT_ID não está configurado. Configure seu Client ID do Google Cloud Console no arquivo .env.local ou nas variáveis da Vercel para ativar o login direto com o Chrome."
+      "Aviso: NEXT_PUBLIC_GOOGLE_CLIENT_ID não está configurado. Configure seu Client ID do Google Cloud Console no painel da Vercel ou no arquivo .env.local para ativar o login com o Google."
     );
     return;
   }
@@ -176,22 +174,13 @@ export async function triggerGoogleSignIn(
 
         if (tokenResponse?.access_token) {
           try {
-            // Consulta o perfil oficial da conta ativa selecionada no Google
-            const userInfoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-              headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
-            });
-            if (!userInfoRes.ok) {
-              throw new Error("Não foi possível carregar os dados de perfil do Google.");
-            }
-            const profile = await userInfoRes.json();
-
-            // Envia para o backend persistir e gerar sessão JWT oficial
-            const loginRes = await api.googleLogin(profile.email, profile.name, profile.picture);
+            // Envia o access_token oficial emitido pelo Google diretamente para o backend validar
+            const loginRes = await api.googleLogin(tokenResponse.access_token);
             onLoading?.(false);
             onSuccess(loginRes);
           } catch (err: any) {
             onLoading?.(false);
-            onError(err.message || "Falha ao vincular conta Google do navegador.");
+            onError(err.message || "Falha ao validar conta Google junto ao servidor.");
           }
         } else {
           onLoading?.(false);

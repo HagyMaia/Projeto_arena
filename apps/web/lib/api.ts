@@ -580,22 +580,20 @@ export const api = {
     return request<VenueScheduleResponse>(`/venues/${idOrSlug}/schedule${qs}`);
   },
 
-  async googleLogin(credentialOrEmail?: string, name?: string, picture?: string) {
-    const isJwt = credentialOrEmail && credentialOrEmail.includes(".") && credentialOrEmail.length > 50;
-    const bodyPayload = isJwt
-      ? { credential: credentialOrEmail }
-      : { email: credentialOrEmail, name, picture };
-
+  async googleLogin(credential: string) {
+    if (!credential || typeof credential !== "string") {
+      throw new Error("Credencial oficial do Google inválida ou ausente.");
+    }
     const res = await request<any>("/auth/google", {
       method: "POST",
-      body: JSON.stringify(bodyPayload),
+      body: JSON.stringify({ credential }),
     });
-    setStoredToken(res.access_token, res.role, res.full_name, res.email || (!isJwt ? credentialOrEmail : undefined), res.user_id, res.avatar_url);
+    setStoredToken(res.access_token, res.role, res.full_name, res.email, res.user_id, res.avatar_url);
     return res;
   },
 
-  async loginWithGoogle(email?: string, name?: string) {
-    return this.googleLogin(email, name);
+  async loginWithGoogle(credential: string) {
+    return this.googleLogin(credential);
   },
 
   async sendBookingConfirmationEmail(bookingId: string, recipientEmail?: string) {

@@ -384,22 +384,12 @@ async def preview_booking_email(
     booking = result.scalar_one_or_none()
 
     if not booking:
-        # Template de demonstração caso o ID seja genérico/teste
-        return generate_booking_confirmation_html(
-            player_name="Hagy Maia",
-            booking_code="9317753",
-            venue_name="ARENA SHOW",
-            court_name="Quadra de Areia 1 - 8 x 16 m de jogo. Área coberta.",
-            date_formatted="18/10",
-            time_range="18:00 às 20:00",
-            total_amount=100.0,
-            payment_method="PIX"
-        )
+        raise HTTPException(status_code=404, detail="Agendamento não encontrado.")
 
     u_res = await db.execute(select(User).where(User.id == booking.user_id))
     user = u_res.scalar_one_or_none()
 
-    player_name = user.full_name if user else "Hagy Maia"
+    player_name = user.full_name if user else "Atleta ArenaGo"
     venue_name = booking.court.venue.name if (booking.court and booking.court.venue) else "ARENA SHOW"
     court_name = booking.court.name if booking.court else "Quadra de Areia 1"
     date_formatted = booking.start_time.strftime("%d/%m")
