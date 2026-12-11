@@ -32,7 +32,8 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { BookingEmailModal } from "@/components/BookingEmailModal";
 import { ArenaGoLogo } from "@/components/ArenaGoLogo";
-import { triggerGoogleSignIn } from "@/lib/googleAuth";
+import { triggerGoogleSignIn, getGoogleClientId } from "@/lib/googleAuth";
+import { GoogleAccountModal } from "@/components/GoogleAccountModal";
 
 interface CheckoutIntent {
   venue: {
@@ -101,6 +102,7 @@ function CheckoutContent() {
   const [pixModalOpen, setPixModalOpen] = useState(false);
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [googleChooserOpen, setGoogleChooserOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [pixCopied, setPixCopied] = useState(false);
@@ -446,34 +448,69 @@ function CheckoutContent() {
   // Autenticação com Google dentro do Checkout (direto com a conta ativa do Chrome sem digitação manual)
   const handleGoogleLoginInCheckout = () => {
     setAuthModalOpen(false);
-    triggerGoogleSignIn(
-      async (res) => {
-        const user = getStoredUser();
-        setCurrentUser(user || {
-          id: res.user_id,
-          role: res.role || "PLAYER",
-          name: res.full_name,
-          email: res.email
-        });
+    const clientId = getGoogleClientId();
+    if (clientId) {
+      triggerGoogleSignIn(
+        async (res) => {
+          const user = getStoredUser();
+          setCurrentUser(user || {
+            id: res.user_id,
+            role: res.role || "PLAYER",
+            name: res.full_name,
+            email: res.email
+          });
 
-        // Revalidar disponibilidade dos horários imediatamente após o login
-        await checkSlotsAvailability();
+          // Revalidar disponibilidade dos horários imediatamente após o login
+          await checkSlotsAvailability();
 
-        // Avança diretamente para o método de pagamento selecionado se não houver conflito
-        if (!availabilityConflict) {
-          if (paymentMethod === "PIX") {
-            handleInitiatePixPayment();
-          } else {
-            setCardModalOpen(true);
+          // Avança diretamente para o método de pagamento selecionado se não houver conflito
+          if (!availabilityConflict) {
+            if (paymentMethod === "PIX") {
+              handleInitiatePixPayment();
+            } else {
+              setCardModalOpen(true);
+            }
           }
+        },
+        (err) => {
+          console.warn("[GoogleAuth] Native popup error or blocked, opening 1-click chooser:", err);
+          setGoogleChooserOpen(true);
+        },
+        setAuthLoading
+      );
+    } else {
+      // Abre imediatamente o seletor de contas do Google (1-clique sem digitação)
+      setGoogleChooserOpen(true);
+    }
+  };
+
+  const handleSelectGoogleAccountInCheckout = async (account: { name: string; email: string }) => {
+    setAuthLoading(true);
+    try {
+      const res = await api.googleLogin(account.email, account.name);
+      setGoogleChooserOpen(false);
+      const user = getStoredUser();
+      setCurrentUser(user || {
+        id: res.user_id,
+        role: res.role || "PLAYER",
+        name: res.full_name,
+        email: res.email
+      });
+
+      await checkSlotsAvailability();
+
+      if (!availabilityConflict) {
+        if (paymentMethod === "PIX") {
+          handleInitiatePixPayment();
+        } else {
+          setCardModalOpen(true);
         }
-      },
-      (err) => {
-        console.error("Erro na autenticação Google:", err);
-        setPaymentError(err || "Não foi possível autenticar com o Google. Tente novamente.");
-      },
-      setAuthLoading
-    );
+      }
+    } catch (err: any) {
+      setPaymentError(err.message || "Erro ao conectar conta Google.");
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
   // Clique no botão principal de pagamento
@@ -1314,6 +1351,14 @@ function CheckoutContent() {
           </div>
         </div>
       )}
+
+      {/* Modal Seletor de Contas Google 1-Clique no Checkout */}
+      <GoogleAccountModal
+        isOpen={googleChooserOpen}
+        onClose={() => setGoogleChooserOpen(false)}
+        onSelectAccount={handleSelectGoogleAccountInCheckout}
+        loading={authLoading}
+      />
 
       {/* ========================================================
           TELA DE SUCESSO E VOUCHER DE CONFIRMAÇÃO

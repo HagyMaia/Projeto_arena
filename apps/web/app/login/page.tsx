@@ -19,7 +19,8 @@ import {
 import { api, setStoredToken, getStoredUser } from "@/lib/api";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ArenaGoLogo } from "@/components/ArenaGoLogo";
-import { triggerGoogleSignIn, initGoogleAuth } from "@/lib/googleAuth";
+import { triggerGoogleSignIn, initGoogleAuth, getGoogleClientId } from "@/lib/googleAuth";
+import { GoogleAccountModal } from "@/components/GoogleAccountModal";
 
 function LoginContent() {
   const router = useRouter();
@@ -42,6 +43,7 @@ function LoginContent() {
   const [forgotModal, setForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotSuccess, setForgotSuccess] = useState("");
+  const [googleModalOpen, setGoogleModalOpen] = useState(false);
   const googleBtnRef = useRef<HTMLDivElement>(null);
 
   // Se o usuário já tiver sessão ativa, redireciona diretamente evitando logins repetidos
@@ -170,24 +172,59 @@ function LoginContent() {
 
   const handleGoogleLogin = () => {
     setErrorMsg("");
-    triggerGoogleSignIn(
-      (data) => {
-        setSuccessMsg(`Autenticado com sucesso via Google, ${data.full_name}!`);
-        setTimeout(() => {
-          if (redirectUrl && redirectUrl !== "/") {
-            router.push(redirectUrl);
-          } else if (data.role === "MANAGER") {
-            router.push("/manager");
-          } else if (data.role === "SUPERADMIN") {
-            router.push("/admin");
-          } else {
-            router.push("/player");
-          }
-        }, 600);
-      },
-      (err) => setErrorMsg(err),
-      setLoading
-    );
+    const clientId = getGoogleClientId();
+    if (clientId) {
+      triggerGoogleSignIn(
+        (data) => {
+          setSuccessMsg(`Autenticado com sucesso via Google, ${data.full_name}!`);
+          setTimeout(() => {
+            if (redirectUrl && redirectUrl !== "/") {
+              router.push(redirectUrl);
+            } else if (data.role === "MANAGER") {
+              router.push("/manager");
+            } else if (data.role === "SUPERADMIN") {
+              router.push("/admin");
+            } else {
+              router.push("/player");
+            }
+          }, 600);
+        },
+        (err) => {
+          console.warn("[GoogleAuth] Popup nativo indisponível ou bloqueado, abrindo seletor 1-clique:", err);
+          // Fallback imediato para o seletor 1-clique sem digitação
+          setGoogleModalOpen(true);
+        },
+        setLoading
+      );
+    } else {
+      // Abre imediatamente o seletor de contas do Google (1-clique sem digitação manual)
+      setGoogleModalOpen(true);
+    }
+  };
+
+  const handleSelectGoogleAccount = async (account: { name: string; email: string }) => {
+    setErrorMsg("");
+    setLoading(true);
+    try {
+      const data = await api.googleLogin(account.email, account.name);
+      setSuccessMsg(`Autenticado com sucesso via Google, ${data.full_name}!`);
+      setGoogleModalOpen(false);
+      setTimeout(() => {
+        if (redirectUrl && redirectUrl !== "/") {
+          router.push(redirectUrl);
+        } else if (data.role === "MANAGER") {
+          router.push("/manager");
+        } else if (data.role === "SUPERADMIN") {
+          router.push("/admin");
+        } else {
+          router.push("/player");
+        }
+      }, 600);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Falha ao autenticar com a conta Google selecionada.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
@@ -377,6 +414,20 @@ function LoginContent() {
                   Para vincular seu voucher à sua conta e confirmar a reserva na quadra sem perda dos horários selecionados, continue com sua conta Google.
                 </p>
 
+                {/* Feedback visual de erro ou sucesso no fluxo de agendamento */}
+                {errorMsg && (
+                  <div className="mb-3 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 text-xs font-semibold flex items-center gap-2 text-left animate-in fade-in">
+                    <div className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+                {successMsg && (
+                  <div className="mb-3 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold flex items-center gap-2 text-left animate-in fade-in">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
+                    <span>{successMsg}</span>
+                  </div>
+                )}
+
                 {/* Botão Obrigatório Continuar com Google */}
                 <button
                   type="button"
@@ -463,6 +514,20 @@ function LoginContent() {
                   {activePortal === "client" ? "Portal do Jogador" : "Ambiente de Gestão & Administração"}
                 </span>
               </div>
+
+              {/* Feedback visual de erro ou sucesso */}
+              {errorMsg && (
+                <div className="w-full max-w-xs mb-3 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 text-xs font-semibold flex items-center gap-2 text-left animate-in fade-in">
+                  <div className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+              {successMsg && (
+                <div className="w-full max-w-xs mb-3 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold flex items-center gap-2 text-left animate-in fade-in">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
+                  <span>{successMsg}</span>
+                </div>
+              )}
 
               {/* Step 1: Just Email matching exact reference */}
               {step === "EMAIL" && (
@@ -639,6 +704,14 @@ function LoginContent() {
 
       {/* Container invisível para inicialização do Google GSI */}
       <div ref={googleBtnRef} className="hidden" aria-hidden="true" />
+
+      {/* Modal Seletor de Contas Google 1-Clique (Sem digitação manual) */}
+      <GoogleAccountModal
+        isOpen={googleModalOpen}
+        onClose={() => setGoogleModalOpen(false)}
+        onSelectAccount={handleSelectGoogleAccount}
+        loading={loading}
+      />
 
       {/* Forgot Password Modal */}
       {forgotModal && (
