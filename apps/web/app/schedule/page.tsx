@@ -38,7 +38,7 @@ import {
 } from "lucide-react";
 import { api, Venue, Court, VenueScheduleResponse, getStoredUser } from "@/lib/api";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
-import { GoogleAccountModal } from "@/components/GoogleAccountModal";
+import { triggerGoogleSignIn } from "@/lib/googleAuth";
 import { getOfficialSupportWhatsAppUrl } from "@/lib/utils";
 
 // Modalidades esportivas e imagens oficiais padronizadas para as quadras
@@ -103,8 +103,6 @@ function ScheduleContent() {
   // Modo de reserva: Avulsa ou Mensalista Semanal
   const [bookingMode, setBookingMode] = useState<"SINGLE" | "RECURRING">("SINGLE");
 
-  // Autenticação Google interativa ao avançar
-  const [googleModalOpen, setGoogleModalOpen] = useState(false);
   const [googleLoggingIn, setGoogleLoggingIn] = useState(false);
 
   // Calendário Horizontal Responsivo: próximos 14 dias
@@ -375,25 +373,19 @@ function ScheduleContent() {
 
     const currentUser = getStoredUser();
     if (!currentUser) {
-      setGoogleModalOpen(true);
+      triggerGoogleSignIn(
+        () => {
+          router.push("/checkout");
+        },
+        () => {
+          router.push("/login?redirect=/checkout&flow=booking");
+        },
+        setGoogleLoggingIn
+      );
       return;
     }
 
     router.push("/checkout");
-  };
-
-  const handleSelectGoogleAccount = async (account: { name: string; email: string }) => {
-    setGoogleLoggingIn(true);
-    try {
-      await api.loginWithGoogle(account.email, account.name);
-      setGoogleModalOpen(false);
-      router.push("/checkout");
-    } catch (err) {
-      console.error("Falha na autenticação Google:", err);
-      router.push("/login?redirect=/checkout&flow=booking");
-    } finally {
-      setGoogleLoggingIn(false);
-    }
   };
 
   // Endereço completo formatado
@@ -1235,14 +1227,6 @@ function ScheduleContent() {
       <FloatingWhatsApp
         venueIdOrSlug={selectedVenue.slug || selectedVenue.id}
         venueName={selectedVenue.name}
-      />
-
-      {/* Modal Interativo de Autenticação com Google */}
-      <GoogleAccountModal
-        isOpen={googleModalOpen}
-        onClose={() => setGoogleModalOpen(false)}
-        onSelectAccount={handleSelectGoogleAccount}
-        loading={googleLoggingIn}
       />
     </div>
   );

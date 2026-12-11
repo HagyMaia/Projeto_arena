@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, Suspense, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { 
@@ -18,8 +18,8 @@ import {
 } from "lucide-react";
 import { api, setStoredToken, getStoredUser } from "@/lib/api";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { GoogleAccountModal } from "@/components/GoogleAccountModal";
 import { ArenaGoLogo } from "@/components/ArenaGoLogo";
+import { triggerGoogleSignIn, initGoogleAuth } from "@/lib/googleAuth";
 
 function LoginContent() {
   const router = useRouter();
@@ -42,7 +42,7 @@ function LoginContent() {
   const [forgotModal, setForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotSuccess, setForgotSuccess] = useState("");
-  const [googleModalOpen, setGoogleModalOpen] = useState(false);
+  const googleBtnRef = useRef<HTMLDivElement>(null);
 
   // Se o usuário já tiver sessão ativa, redireciona diretamente evitando logins repetidos
   useEffect(() => {
@@ -68,6 +68,26 @@ function LoginContent() {
         }
       } catch {}
     }
+
+    // Inicializa Google One Tap e sincronização com conta ativa do Chrome (sem digitação)
+    initGoogleAuth(
+      (data) => {
+        setSuccessMsg(`Autenticado com sucesso via Google, ${data.full_name}!`);
+        setTimeout(() => {
+          if (redirectUrl && redirectUrl !== "/") {
+            router.push(redirectUrl);
+          } else if (data.role === "MANAGER") {
+            router.push("/manager");
+          } else if (data.role === "SUPERADMIN") {
+            router.push("/admin");
+          } else {
+            router.push("/player");
+          }
+        }, 600);
+      },
+      (err) => setErrorMsg(err),
+      googleBtnRef.current
+    );
   }, [redirectUrl, router]);
 
   const portalParam = searchParams.get("portal");
@@ -150,35 +170,24 @@ function LoginContent() {
 
   const handleGoogleLogin = () => {
     setErrorMsg("");
-    setGoogleModalOpen(true);
-  };
-
-  const handleSelectGoogleAccount = async (account: { name: string; email: string; credential?: string }) => {
-    setLoading(true);
-    setErrorMsg("");
-    try {
-      const data = account.credential
-        ? await api.googleLogin(account.credential)
-        : await api.googleLogin(account.email, account.name);
-      setSuccessMsg(`Autenticado com sucesso via Google, ${data.full_name}!`);
-      setGoogleModalOpen(false);
-      setTimeout(() => {
-        if (redirectUrl && redirectUrl !== "/") {
-          router.push(redirectUrl);
-        } else if (data.role === "MANAGER") {
-          router.push("/manager");
-        } else if (data.role === "SUPERADMIN") {
-          router.push("/admin");
-        } else {
-          router.push("/player");
-        }
-      }, 700);
-    } catch (err: any) {
-      console.error("Erro na autenticação com Google:", err);
-      setErrorMsg(err.message || "Não foi possível concluir o login com o Google. Tente novamente.");
-    } finally {
-      setLoading(false);
-    }
+    triggerGoogleSignIn(
+      (data) => {
+        setSuccessMsg(`Autenticado com sucesso via Google, ${data.full_name}!`);
+        setTimeout(() => {
+          if (redirectUrl && redirectUrl !== "/") {
+            router.push(redirectUrl);
+          } else if (data.role === "MANAGER") {
+            router.push("/manager");
+          } else if (data.role === "SUPERADMIN") {
+            router.push("/admin");
+          } else {
+            router.push("/player");
+          }
+        }, 600);
+      },
+      (err) => setErrorMsg(err),
+      setLoading
+    );
   };
 
   const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
@@ -628,12 +637,8 @@ function LoginContent() {
 
       </div>
 
-      <GoogleAccountModal
-        isOpen={googleModalOpen}
-        onClose={() => setGoogleModalOpen(false)}
-        onSelectAccount={handleSelectGoogleAccount}
-        loading={loading}
-      />
+      {/* Container invisível para inicialização do Google GSI */}
+      <div ref={googleBtnRef} className="hidden" aria-hidden="true" />
 
       {/* Forgot Password Modal */}
       {forgotModal && (

@@ -48,6 +48,7 @@ export default function RootLayout({
             `,
           }}
         />
+        <script src="https://accounts.google.com/gsi/client" async defer></script>
       </head>
       <body className="flex flex-col min-h-screen bg-slate-50 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 antialiased selection:bg-emerald-500 selection:text-white transition-colors duration-150">
         <Navbar />

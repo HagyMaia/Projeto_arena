@@ -34,8 +34,8 @@ import { api, Venue, Booking, getStoredUser, clearStoredToken } from "@/lib/api"
 import { getOfficialSupportWhatsAppUrl, OFFICIAL_SUPPORT_PHONE_RAW } from "@/lib/utils";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { GoogleAccountModal } from "@/components/GoogleAccountModal";
 import { ArenaGoLogo } from "@/components/ArenaGoLogo";
+import { triggerGoogleSignIn } from "@/lib/googleAuth";
 
 
 // Arenas padrão para fallback e alta disponibilidade
@@ -182,7 +182,6 @@ export default function PlayerMarketplacePage() {
   const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [googleLoggingIn, setGoogleLoggingIn] = useState(false);
-  const [googleModalOpen, setGoogleModalOpen] = useState(false);
 
 
   // Inicialização e carregamento
@@ -290,34 +289,24 @@ export default function PlayerMarketplacePage() {
     });
   }, [venues, selectedCity, searchQuery, selectedSport]);
 
-  // Login com Google com seletor e captura de conta/e-mail
+  // Login com Google direto com a conta ativa do Chrome (sem digitação manual)
   const handleOpenGoogleLogin = () => {
-    setGoogleModalOpen(true);
-  };
-
-  const handleSelectGoogleAccount = async (account: { name: string; email: string }) => {
-    setGoogleLoggingIn(true);
-    try {
-      await api.googleLogin(account.email, account.name);
-      const u = getStoredUser();
-      setCurrentUser(u);
-      if (u) {
-        const b = await api.getMyBookings();
-        setUserBookings(b || []);
-      }
-      setGoogleModalOpen(false);
-    } catch (err: any) {
-      if (typeof window !== "undefined") {
-        localStorage.setItem("arenago_token", "google_oauth_token");
-        localStorage.setItem("arenago_role", "PLAYER");
-        localStorage.setItem("arenago_name", account.name);
-        localStorage.setItem("arenago_email", account.email);
-      }
-      setCurrentUser({ role: "PLAYER", name: account.name, email: account.email });
-      setGoogleModalOpen(false);
-    } finally {
-      setGoogleLoggingIn(false);
-    }
+    triggerGoogleSignIn(
+      async (res) => {
+        const u = getStoredUser();
+        setCurrentUser(u);
+        if (u) {
+          try {
+            const b = await api.getMyBookings();
+            setUserBookings(b || []);
+          } catch (_) {}
+        }
+      },
+      (err) => {
+        console.error("Erro no login Google:", err);
+      },
+      setGoogleLoggingIn
+    );
   };
 
 
@@ -977,14 +966,6 @@ export default function PlayerMarketplacePage() {
 
       {/* Botão Flutuante de WhatsApp Geral */}
       <FloatingWhatsApp />
-
-      {/* Modal Interativo de Seleção e Captura de Conta Google */}
-      <GoogleAccountModal
-        isOpen={googleModalOpen}
-        onClose={() => setGoogleModalOpen(false)}
-        onSelectAccount={handleSelectGoogleAccount}
-        loading={googleLoggingIn}
-      />
     </div>
   );
 }

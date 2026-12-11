@@ -96,6 +96,7 @@ class GoogleLoginRequest(BaseModel):
     credential: Optional[str] = None
     email: Optional[str] = None
     name: Optional[str] = None
+    picture: Optional[str] = None
     google_id: Optional[str] = None
 
 
@@ -124,7 +125,7 @@ async def google_login(payload: GoogleLoginRequest, db: AsyncSession = Depends(g
     """
     email = payload.email
     name = payload.name
-    picture = None
+    picture = payload.picture
 
     # Se recebeu credential JWT do Google Identity Services, decodifica as claims com validação
     if payload.credential:

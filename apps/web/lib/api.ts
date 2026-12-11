@@ -580,11 +580,11 @@ export const api = {
     return request<VenueScheduleResponse>(`/venues/${idOrSlug}/schedule${qs}`);
   },
 
-  async googleLogin(credentialOrEmail?: string, name?: string) {
+  async googleLogin(credentialOrEmail?: string, name?: string, picture?: string) {
     const isJwt = credentialOrEmail && credentialOrEmail.includes(".") && credentialOrEmail.length > 50;
     const bodyPayload = isJwt
       ? { credential: credentialOrEmail }
-      : { email: credentialOrEmail, name };
+      : { email: credentialOrEmail, name, picture };
 
     const res = await request<any>("/auth/google", {
       method: "POST",
