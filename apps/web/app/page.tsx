@@ -676,7 +676,7 @@ export default function PlayerMarketplacePage() {
                             </h2>
                           </div>
 
-                          <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                          <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1 mt-0.5">
                             {venue.description || `${venue.address || ""}, ${venue.city}/${venue.state}`}
                           </p>
 
@@ -738,7 +738,7 @@ export default function PlayerMarketplacePage() {
                   <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
                     Não encontrou sua quadra favorita?
                   </h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
                     Manda o @ deles no nosso WhatsApp que nós cadastramos no ArenaGo :D
                   </p>
                 </div>
@@ -764,7 +764,7 @@ export default function PlayerMarketplacePage() {
                   <h4 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
                     É proprietário ou gestor de uma arena esportiva?
                   </h4>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
                     Aumente sua ocupação, automatize agendamentos e receba pagamentos diretamente via Pix.
                   </p>
                 </div>
@@ -806,7 +806,7 @@ export default function PlayerMarketplacePage() {
                   <p className="text-lg font-black text-slate-900 dark:text-white leading-tight">
                     {nextBooking.time_label || "18:00 às 20:00"}
                   </p>
-                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                     {nextBooking.date_label || "domingo, 18/10/2026"}
                   </p>
 
@@ -908,7 +908,7 @@ export default function PlayerMarketplacePage() {
             <div className="p-4 rounded-2xl bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold text-slate-900 dark:text-white">Central de Atendimento</p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">Atendimento oficial ArenaGo</p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">Atendimento oficial ArenaGo</p>
               </div>
               <a
                 href={getOfficialSupportWhatsAppUrl("Olá! Preciso de ajuda.")}

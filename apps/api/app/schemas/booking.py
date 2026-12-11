@@ -1,16 +1,18 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class BookingCreate(BaseModel):
     court_id: str
     start_time: datetime
     end_time: datetime
-    payment_method: str = "PIX" # PIX, CREDIT_CARD, CASH_AT_VENUE
+    payment_method: str = "PIX" # PIX, CREDIT_CARD, CASH_AT_VENUE, DEBIT_CARD
     notes: Optional[str] = None
     booking_type: Optional[str] = "ONLINE_SINGLE"
+    is_paid: Optional[bool] = False
+    is_covered_by_monthly_contract: Optional[bool] = False
 
 
 class BookingResponse(BaseModel):
@@ -31,8 +33,7 @@ class BookingResponse(BaseModel):
     venue_address: Optional[str] = None
     sport_type: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class SlotAvailability(BaseModel):

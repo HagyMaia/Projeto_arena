@@ -119,7 +119,7 @@ function PlayerPortalContent() {
                   </span>
                 )}
               </div>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
                 {currentUser 
                   ? "Gerencie suas partidas agendadas, consulte comprovantes e faça novas reservas."
                   : "Acesse sua conta para visualizar suas partidas e reservar horários em poucos cliques."}
@@ -152,7 +152,7 @@ function PlayerPortalContent() {
               <LogIn className="w-6 h-6" />
             </div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">Acesse sua Conta de Jogador</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-6">
+            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 mb-6">
               Para conferir o histórico de agendamentos e sincronização em tempo real, entre com sua conta:
             </p>
 
@@ -176,14 +176,14 @@ function PlayerPortalContent() {
             </div>
 
             {loading ? (
-              <div className="bg-white dark:bg-[#0F172A] rounded-2xl p-12 text-center text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800">
+              <div className="bg-white dark:bg-[#0F172A] rounded-2xl p-12 text-center text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800">
                 <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
                 Carregando suas partidas...
               </div>
             ) : bookings.length === 0 ? (
               <div className="bg-white dark:bg-[#0F172A] rounded-2xl p-12 text-center border border-dashed border-slate-300 dark:border-slate-700">
                 <p className="text-slate-700 dark:text-slate-300 font-bold">Você ainda não possui partidas agendadas.</p>
-                <p className="text-xs text-slate-400 dark:text-slate-500 mt-1 mb-4">Escolha uma arena no marketplace e garanta seu horário!</p>
+                <p className="text-xs text-slate-500 dark:text-slate-300 mt-1 mb-4">Escolha uma arena no marketplace e garanta seu horário!</p>
                 <Link
                   href="/"
                   className="inline-flex items-center gap-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-xl transition shadow-sm"
@@ -259,7 +259,7 @@ function PlayerPortalContent() {
                             {timeFormatted}
                           </h3>
 
-                          <p className="text-xs text-slate-500 dark:text-slate-400 capitalize">
+                          <p className="text-xs text-slate-600 dark:text-slate-300 capitalize">
                             {dateFormatted}
                           </p>
 

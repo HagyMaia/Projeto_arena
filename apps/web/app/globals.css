@@ -31,6 +31,75 @@ html.dark body {
 }
 
 /* =========================================================================
+   ARENAGO DESIGN SYSTEM SEMANTIC TOKENS & UTILITIES (WCAG 2.2 AA Compliant)
+   ========================================================================= */
+
+.card-arenago {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 1.25rem;
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
+  transition: all 0.2s ease-in-out;
+}
+
+html.dark .card-arenago {
+  background-color: rgba(15, 23, 42, 0.85);
+  border: 1px solid #1e293b;
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.3);
+}
+
+.table-header-arenago {
+  background-color: #f8fafc;
+  color: #334155;
+  font-weight: 700;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+html.dark .table-header-arenago {
+  background-color: rgba(15, 23, 42, 0.95);
+  color: #cbd5e1;
+  border-bottom: 1px solid #1e293b;
+}
+
+.input-arenago {
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
+  border-radius: 0.875rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.8125rem;
+  transition: all 0.15s ease-in-out;
+}
+
+.input-arenago:focus {
+  outline: none;
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+html.dark .input-arenago {
+  background-color: #0b1220;
+  border: 1px solid #334155;
+  color: #f8fafc;
+}
+
+html.dark .input-arenago:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+}
+
+.text-muted-arenago {
+  color: #64748b;
+}
+
+html.dark .text-muted-arenago {
+  color: #94a3b8;
+}
+
+/* =========================================================================
    ARENAGO SPORTS SIGNATURE GRADIENT UTILITIES (Light & Dark Modes)
    Fusão cromática harmônica: Esmeralda / Menta -> Teal -> Coral Vibrante
    ========================================================================= */

@@ -42,6 +42,21 @@ async def lifespan(app: FastAPI):
             # Colunas de publicação e exclusão lógica de Arenas
             await conn.execute(text("ALTER TABLE venues ADD COLUMN IF NOT EXISTS is_published BOOLEAN DEFAULT TRUE;"))
             await conn.execute(text("ALTER TABLE venues ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN DEFAULT FALSE;"))
+            # Colunas de planos comerciais flexíveis
+            await conn.execute(text("ALTER TABLE plans ADD COLUMN IF NOT EXISTS description VARCHAR(255);"))
+            await conn.execute(text("ALTER TABLE plans ADD COLUMN IF NOT EXISTS commercial_modality VARCHAR(30) DEFAULT 'FIXED';"))
+            await conn.execute(text("ALTER TABLE plans ADD COLUMN IF NOT EXISTS setup_fee NUMERIC(10, 2) DEFAULT 0.00;"))
+            await conn.execute(text("ALTER TABLE plans ADD COLUMN IF NOT EXISTS trial_days INTEGER DEFAULT 14;"))
+            await conn.execute(text("ALTER TABLE plans ADD COLUMN IF NOT EXISTS promo_months INTEGER DEFAULT 0;"))
+            await conn.execute(text("ALTER TABLE plans ADD COLUMN IF NOT EXISTS features TEXT;"))
+            # Colunas de contratos customizados em assinaturas
+            await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS is_custom_contract BOOLEAN DEFAULT FALSE;"))
+            await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS custom_monthly_price NUMERIC(10, 2);"))
+            await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS custom_commission_percentage NUMERIC(5, 2);"))
+            await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS custom_max_courts INTEGER;"))
+            await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS setup_fee NUMERIC(10, 2) DEFAULT 0.00;"))
+            await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS trial_end_date TIMESTAMP WITH TIME ZONE;"))
+            await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS due_day INTEGER DEFAULT 10;"))
         except Exception as e:
             logger.warning(f"Aviso de migração de colunas: {e}")
     logger.info("Tabelas verificadas e criadas.")

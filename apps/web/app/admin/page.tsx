@@ -46,6 +46,10 @@ import {
   AdminSubscription, 
   AdminVenue, 
   AdminCourt,
+  AdminPlan,
+  CreateAdminPlanPayload,
+  UpdateAdminPlanPayload,
+  UpdateSubscriptionContractPayload,
   CreateVenueWithOwnerPayload, 
   UpdateCourtPricingPayload,
   UpdateVenuePayload,
@@ -110,6 +114,38 @@ export default function SuperAdminPage() {
     venue_id: null
   });
 
+  // Plan & Custom Contract States (V4)
+  const [plans, setPlans] = useState<AdminPlan[]>([]);
+  const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
+  const [editingPlan, setEditingPlan] = useState<AdminPlan | null>(null);
+  const [planForm, setPlanForm] = useState<CreateAdminPlanPayload>({
+    tier: "START",
+    name: "",
+    description: "",
+    commercial_modality: "FIXED",
+    monthly_price: 99.90,
+    max_courts: 2,
+    commission_percentage: 0.0,
+    setup_fee: 0.0,
+    trial_days: 14,
+    promo_months: 0,
+    features: "",
+    is_active: true
+  });
+
+  const [isContractModalOpen, setIsContractModalOpen] = useState(false);
+  const [editingSubscription, setEditingSubscription] = useState<AdminSubscription | null>(null);
+  const [contractForm, setContractForm] = useState<UpdateSubscriptionContractPayload>({
+    is_custom_contract: false,
+    custom_monthly_price: null,
+    custom_commission_percentage: null,
+    custom_max_courts: null,
+    setup_fee: 0.0,
+    due_day: 10,
+    status: "ACTIVE",
+    plan_id: undefined
+  });
+
   // Modals state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isPricingModalOpen, setIsPricingModalOpen] = useState(false);
@@ -139,8 +175,8 @@ export default function SuperAdminPage() {
     courts: [
       {
         name: "Quadra 01 - Principal",
-        sport_type: "FUTEBOL",
-        surface: "Grama Sintética",
+        sport_type: "FOOTBALL",
+        surface: "SYNTHETIC_GRASS",
         is_indoor: false,
         default_hourly_rate: 100.0,
         discount_percentage: 10.0,
@@ -174,189 +210,72 @@ export default function SuperAdminPage() {
     cover_image_url: "",
   });
 
-  // Fallback demo data
-  const fallbackMetrics: AdminMetrics = {
-    total_subscriptions: 1247,
-    active_subscriptions: 1089,
-    monthly_recurring_revenue: 124580.0,
-    churn_rate_percentage: 2.3,
-    mrr_growth_percentage: 12.5,
+  // Estado padrão para métricas zeradas
+  const defaultMetrics: AdminMetrics = {
+    total_subscriptions: 0,
+    active_subscriptions: 0,
+    monthly_recurring_revenue: 0,
+    churn_rate_percentage: 0,
+    mrr_growth_percentage: 0,
   };
-
-  const fallbackVenues: AdminVenue[] = [
-    {
-      id: "venue-1",
-      organization_id: "org-1",
-      organization_name: "TechCorp Sports Group",
-      name: "Arena Morumbi Sports Hub",
-      slug: "arena-morumbi",
-      description: "Complexo esportivo com grama sintética padrão FIFA e iluminação LED.",
-      phone: "(11) 98765-4321",
-      address_street: "Rua Giovanni Gronchi",
-      address_number: "2200",
-      neighborhood: "Morumbi",
-      city: "São Paulo",
-      state: "SP",
-      postal_code: "05651-000",
-      cover_image_url: PRESET_VENUE_IMAGES[0].url,
-      rating_average: 4.9,
-      rating_count: 142,
-      is_active: true,
-      owner_name: "Carlos Mendonça",
-      owner_email: "carlos.mendonca@arenamorumbi.com.br",
-      owner_phone: "(11) 99123-4567",
-      subscription_plan: "Enterprise Multi-Arena",
-      subscription_status: "ACTIVE",
-      courts: [
-        {
-          id: "court-1",
-          venue_id: "venue-1",
-          name: "Quadra 1 - Society Premium (Grama FIFA)",
-          sport_type: "FUTEBOL",
-          surface: "Grama Sintética",
-          is_indoor: false,
-          default_hourly_rate: 120.0,
-          discount_percentage: 10.0,
-          final_rate: 108.0,
-          promo_badge: "10% OFF",
-          promo_subtext: "Promoção válida para reservas antecipadas",
-          is_active: true,
-          image_url: PRESET_VENUE_IMAGES[0].url,
-        },
-        {
-          id: "court-2",
-          venue_id: "venue-1",
-          name: "Quadra 2 - Beach Tennis 01",
-          sport_type: "BEACH_TENNIS",
-          surface: "Areia Tratada",
-          is_indoor: true,
-          default_hourly_rate: 100.0,
-          discount_percentage: 15.0,
-          final_rate: 85.0,
-          promo_badge: "15% OFF",
-          promo_subtext: "Horário Especial da Tarde",
-          is_active: true,
-          image_url: PRESET_VENUE_IMAGES[1].url,
-        }
-      ]
-    },
-    {
-      id: "venue-2",
-      organization_id: "org-2",
-      organization_name: "Padel Club Brasil",
-      name: "Barra Padel & Pickleball Club",
-      slug: "barra-padel-club",
-      description: "A melhor experiência de Padel do Rio de Janeiro.",
-      phone: "(21) 97777-6666",
-      address_street: "Avenida Ayrton Senna",
-      address_number: "3000",
-      neighborhood: "Barra da Tijuca",
-      city: "Rio de Janeiro",
-      state: "RJ",
-      postal_code: "22775-003",
-      cover_image_url: PRESET_VENUE_IMAGES[3].url,
-      rating_average: 4.8,
-      rating_count: 89,
-      is_active: true,
-      owner_name: "Mariana Albuquerque",
-      owner_email: "mariana@barrapadel.com.br",
-      owner_phone: "(21) 98888-2222",
-      subscription_plan: "Professional Growth",
-      subscription_status: "ACTIVE",
-      courts: [
-        {
-          id: "court-3",
-          venue_id: "venue-2",
-          name: "Pista Panorâmica 01",
-          sport_type: "PADEL",
-          surface: "Vidro e Carpete",
-          is_indoor: true,
-          default_hourly_rate: 150.0,
-          discount_percentage: 10.0,
-          final_rate: 135.0,
-          promo_badge: "10% DESCONTO",
-          promo_subtext: "Incluso raquetes e bolas",
-          is_active: true,
-          image_url: PRESET_VENUE_IMAGES[3].url,
-        }
-      ]
-    }
-  ];
-
-  const fallbackSubscriptions: AdminSubscription[] = [
-    {
-      id: "sub-1",
-      organization_name: "Arena Morumbi Sports Hub",
-      document_number: "11.222.333/0001-44",
-      plan_name: "Enterprise Multi-Arena",
-      plan_tier: "ENTERPRISE",
-      status: "ACTIVE",
-      billing_cycle: "ANNUAL",
-      current_period_end: "2026-12-15T00:00:00Z",
-      mrr_amount: 12450.0,
-    },
-    {
-      id: "sub-2",
-      organization_name: "Barra Padel & Pickleball Club",
-      document_number: "22.333.444/0001-55",
-      plan_name: "Professional Growth",
-      plan_tier: "PRO",
-      status: "ACTIVE",
-      billing_cycle: "MONTHLY",
-      current_period_end: "2026-11-01T00:00:00Z",
-      mrr_amount: 8900.0,
-    }
-  ];
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [metricsData, subsData, venuesData, finData] = await Promise.allSettled([
+      const [metricsData, subsData, venuesData, finData, plansData] = await Promise.allSettled([
         api.getAdminMetrics(),
         api.getAdminSubscriptions(),
         api.getAdminVenues(),
         api.getAdminFinancialOverview(),
+        api.getAdminPlans(),
       ]);
 
       if (metricsData.status === "fulfilled" && metricsData.value) {
         setMetrics(metricsData.value);
       } else {
-        setMetrics(fallbackMetrics);
+        setMetrics(defaultMetrics);
       }
 
       if (subsData.status === "fulfilled" && subsData.value && subsData.value.length > 0) {
         setSubscriptions(subsData.value);
       } else {
-        setSubscriptions(fallbackSubscriptions);
+        setSubscriptions([]);
       }
 
       if (venuesData.status === "fulfilled" && venuesData.value && venuesData.value.length > 0) {
         setVenues(venuesData.value);
       } else {
-        setVenues(fallbackVenues);
+        setVenues([]);
+      }
+
+      if (plansData.status === "fulfilled" && plansData.value) {
+        setPlans(plansData.value);
+      } else {
+        setPlans([]);
       }
 
       if (finData.status === "fulfilled" && finData.value) {
         setAdminFinancial(finData.value);
       } else {
         setAdminFinancial({
-          gmv_volume: 38450.00,
-          platform_fee_revenue: 1922.50,
-          total_paid_orders: 284,
-          connected_venues_count: 2,
-          payment_gateway: "Mercado Pago Split & OAuth (Live Sandbox)",
+          gmv_volume: 0,
+          platform_fee_revenue: 0,
+          total_paid_orders: 0,
+          connected_venues_count: 0,
+          payment_gateway: "Mercado Pago Split & OAuth",
         });
       }
     } catch {
-      setMetrics(fallbackMetrics);
-      setSubscriptions(fallbackSubscriptions);
-      setVenues(fallbackVenues);
+      setMetrics(defaultMetrics);
+      setSubscriptions([]);
+      setVenues([]);
+      setPlans([]);
       setAdminFinancial({
-        gmv_volume: 38450.00,
-        platform_fee_revenue: 1922.50,
-        total_paid_orders: 284,
-        connected_venues_count: 2,
-        payment_gateway: "Mercado Pago Split & OAuth (Live Sandbox)",
+        gmv_volume: 0,
+        platform_fee_revenue: 0,
+        total_paid_orders: 0,
+        connected_venues_count: 0,
+        payment_gateway: "Mercado Pago Split & OAuth",
       });
     } finally {
       setLoading(false);
@@ -627,6 +546,106 @@ export default function SuperAdminPage() {
     }
   };
 
+  // Commercial Plans & Contracts Handlers (V4)
+  const handleOpenAddPlan = () => {
+    setEditingPlan(null);
+    setPlanForm({
+      tier: "START",
+      name: "",
+      description: "",
+      commercial_modality: "FIXED",
+      monthly_price: 99.90,
+      max_courts: 2,
+      commission_percentage: 0.0,
+      setup_fee: 0.0,
+      trial_days: 14,
+      promo_months: 0,
+      features: "",
+      is_active: true
+    });
+    setIsPlanModalOpen(true);
+  };
+
+  const handleOpenEditPlan = (plan: AdminPlan) => {
+    setEditingPlan(plan);
+    setPlanForm({
+      tier: plan.tier,
+      name: plan.name,
+      description: plan.description || "",
+      commercial_modality: plan.commercial_modality,
+      monthly_price: plan.monthly_price,
+      max_courts: plan.max_courts,
+      commission_percentage: plan.commission_percentage,
+      setup_fee: plan.setup_fee,
+      trial_days: plan.trial_days,
+      promo_months: plan.promo_months,
+      features: plan.features || "",
+      is_active: plan.is_active
+    });
+    setIsPlanModalOpen(true);
+  };
+
+  const handleSavePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      if (editingPlan) {
+        await api.updateAdminPlan(editingPlan.id, planForm);
+        showNotification("success", `Plano "${planForm.name}" atualizado com sucesso!`);
+      } else {
+        await api.createAdminPlan(planForm);
+        showNotification("success", `Novo plano "${planForm.name}" criado com sucesso!`);
+      }
+      setIsPlanModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao salvar plano comercial.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleTogglePlanStatus = async (plan: AdminPlan) => {
+    try {
+      await api.toggleAdminPlanStatus(plan.id, !plan.is_active);
+      showNotification("success", `Status do plano "${plan.name}" alterado com sucesso.`);
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao alterar status do plano.");
+    }
+  };
+
+  const handleOpenContractModal = (sub: AdminSubscription) => {
+    setEditingSubscription(sub);
+    setContractForm({
+      is_custom_contract: Boolean(sub.is_custom_contract),
+      custom_monthly_price: sub.custom_monthly_price ?? sub.mrr_amount,
+      custom_commission_percentage: sub.custom_commission_percentage ?? 0.0,
+      custom_max_courts: sub.custom_max_courts ?? 5,
+      setup_fee: sub.setup_fee ?? 0.0,
+      due_day: sub.due_day ?? 10,
+      status: sub.status,
+      plan_id: sub.plan_id
+    });
+    setIsContractModalOpen(true);
+  };
+
+  const handleSaveContract = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSubscription) return;
+    setSubmitting(true);
+    try {
+      await api.updateSubscriptionContract(editingSubscription.id, contractForm);
+      showNotification("success", `Contrato de "${editingSubscription.organization_name}" atualizado com sucesso!`);
+      setIsContractModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao atualizar contrato.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   // Handler: Create New Arena + Owner
   const handleCreateVenue = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -659,8 +678,8 @@ export default function SuperAdminPage() {
         courts: [
           {
             name: "Quadra 01 - Principal",
-            sport_type: "FUTEBOL",
-            surface: "Grama Sintética",
+            sport_type: "FOOTBALL",
+            surface: "SYNTHETIC_GRASS",
             is_indoor: false,
             default_hourly_rate: 100.0,
             discount_percentage: 10.0,
@@ -672,53 +691,8 @@ export default function SuperAdminPage() {
       });
       await loadData();
     } catch (err: any) {
-      // In case of local demo fallback update
-      const newMockVenue: AdminVenue = {
-        id: `venue-${Date.now()}`,
-        organization_id: `org-${Date.now()}`,
-        organization_name: `${createForm.name} Org`,
-        name: createForm.name,
-        slug: createForm.name.toLowerCase().replace(/[^a-z0-9]/g, "-"),
-        description: createForm.description,
-        phone: createForm.phone,
-        address_street: createForm.address_street,
-        address_number: createForm.address_number,
-        neighborhood: createForm.neighborhood,
-        city: createForm.city,
-        state: createForm.state,
-        postal_code: createForm.postal_code,
-        cover_image_url: createForm.cover_image_url || PRESET_VENUE_IMAGES[0].url,
-        rating_average: 5.0,
-        rating_count: 1,
-        is_active: true,
-        owner_name: createForm.owner_name,
-        owner_email: createForm.owner_email,
-        owner_phone: createForm.owner_phone,
-        subscription_plan: "Professional Growth",
-        subscription_status: "ACTIVE",
-        courts: (createForm.courts || []).map((c, idx) => {
-          const discount = c.discount_percentage || 0;
-          const finalVal = c.default_hourly_rate * (1 - discount / 100);
-          return {
-            id: `court-${Date.now()}-${idx}`,
-            venue_id: `venue-${Date.now()}`,
-            name: c.name,
-            sport_type: c.sport_type,
-            surface: c.surface,
-            is_indoor: !!c.is_indoor,
-            default_hourly_rate: c.default_hourly_rate,
-            discount_percentage: discount,
-            final_rate: Math.round(finalVal * 100) / 100,
-            promo_badge: c.promo_badge,
-            promo_subtext: c.promo_subtext,
-            is_active: true,
-            image_url: c.image_url || PRESET_VENUE_IMAGES[0].url,
-          };
-        }),
-      };
-      setVenues((prev) => [newMockVenue, ...prev]);
-      showNotification("success", `Arena "${createForm.name}" e Dono "${createForm.owner_name}" cadastrados com sucesso!`);
-      setIsCreateModalOpen(false);
+      console.error("Erro ao cadastrar arena no servidor:", err);
+      showNotification("error", err?.message || "Erro ao cadastrar arena no banco de dados. Verifique os dados e tente novamente.");
     } finally {
       setSubmitting(false);
     }
@@ -892,7 +866,7 @@ export default function SuperAdminPage() {
                 <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2">
                   <span className="text-sports-gradient">Painel SuperAdmin</span> <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 uppercase tracking-widest font-semibold">SaaS Master</span>
                 </h1>
-                <p className="text-sm text-slate-400 mt-0.5">
+                <p className="text-sm text-slate-300 mt-0.5">
                   Gestão global de arenas, proprietários, fotos, precificação dinâmica e faturamento MRR.
                 </p>
               </div>
@@ -979,11 +953,11 @@ export default function SuperAdminPage() {
             </div>
             <div className="mt-3">
               <div className="text-2xl font-black text-white tracking-tight">
-                R$ {(metrics?.monthly_recurring_revenue || fallbackMetrics.monthly_recurring_revenue).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                R$ {(metrics?.monthly_recurring_revenue ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
               </div>
               <div className="flex items-center gap-1.5 text-xs text-emerald-400 mt-1 font-medium">
                 <ArrowUpRight className="w-3.5 h-3.5" />
-                <span>+{(metrics?.mrr_growth_percentage || fallbackMetrics.mrr_growth_percentage)}% este mês</span>
+                <span>+{(metrics?.mrr_growth_percentage ?? 0)}% este mês</span>
               </div>
             </div>
           </div>
@@ -997,7 +971,7 @@ export default function SuperAdminPage() {
             </div>
             <div className="mt-3">
               <div className="text-2xl font-black text-white tracking-tight">
-                {venues.length} <span className="text-xs text-slate-500 font-normal">complexos</span>
+                {venues.length} <span className="text-xs text-slate-400 font-normal">complexos</span>
               </div>
               <div className="flex items-center gap-1.5 text-xs text-blue-400 mt-1 font-medium">
                 <Check className="w-3.5 h-3.5" />
@@ -1015,7 +989,7 @@ export default function SuperAdminPage() {
             </div>
             <div className="mt-3">
               <div className="text-2xl font-black text-white tracking-tight">
-                {venues.flatMap(v => v.courts || []).filter(c => Number(c.discount_percentage) > 0).length} <span className="text-xs text-slate-500 font-normal">em promoção</span>
+                {venues.flatMap(v => v.courts || []).filter(c => Number(c.discount_percentage) > 0).length} <span className="text-xs text-slate-400 font-normal">em promoção</span>
               </div>
               <div className="flex items-center gap-1.5 text-xs text-amber-400 mt-1 font-medium">
                 <Sparkles className="w-3.5 h-3.5" />
@@ -1033,7 +1007,7 @@ export default function SuperAdminPage() {
             </div>
             <div className="mt-3">
               <div className="text-2xl font-black text-white tracking-tight">
-                {venues.filter(v => v.owner_name).length} <span className="text-xs text-slate-500 font-normal">gestores</span>
+                {venues.filter(v => v.owner_name).length} <span className="text-xs text-slate-400 font-normal">gestores</span>
               </div>
               <div className="flex items-center gap-1.5 text-xs text-purple-400 mt-1 font-medium">
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1637,7 +1611,7 @@ export default function SuperAdminPage() {
             <div className="rounded-2xl bg-slate-900/70 border border-slate-800/90 overflow-hidden shadow-xl">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-950/80 text-slate-400 uppercase font-semibold tracking-wider border-b border-slate-800">
+                  <thead className="bg-slate-950/80 text-slate-300 uppercase font-bold tracking-wider border-b border-slate-800">
                     <tr>
                       <th className="py-3.5 px-4">Quadra & Modalidade</th>
                       <th className="py-3.5 px-4">Arena Pertencente</th>
@@ -1744,83 +1718,291 @@ export default function SuperAdminPage() {
 
         {/* TAB 3: MÉTRICAS SAAS & MRR */}
         {activeTab === "saas" && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-8">
+            {/* KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800">
                 <span className="text-xs text-slate-400 uppercase font-semibold">Total de Assinaturas</span>
                 <div className="text-2xl font-bold text-white mt-1">
-                  {metrics?.total_subscriptions || fallbackMetrics.total_subscriptions}
+                  {metrics?.total_subscriptions ?? 0}
                 </div>
                 <div className="text-xs text-emerald-400 mt-1">
-                  {metrics?.active_subscriptions || fallbackMetrics.active_subscriptions} ativas atualmente
+                  {metrics?.active_subscriptions ?? 0} ativas atualmente
                 </div>
               </div>
 
               <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800">
-                <span className="text-xs text-slate-400 uppercase font-semibold">Taxa de Cancelamento (Churn)</span>
-                <div className="text-2xl font-bold text-white mt-1">
-                  {metrics?.churn_rate_percentage || fallbackMetrics.churn_rate_percentage}%
+                <span className="text-xs text-slate-400 uppercase font-semibold">MRR Atual (Recorrente)</span>
+                <div className="text-2xl font-bold text-emerald-400 font-mono mt-1">
+                  R$ {(metrics?.monthly_recurring_revenue ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
                 </div>
                 <div className="text-xs text-slate-400 mt-1">
-                  Média do mercado: 4.5% (Excelente retenção)
+                  Faturamento mensal base
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800">
+                <span className="text-xs text-slate-400 uppercase font-semibold">Taxa de Churn</span>
+                <div className="text-2xl font-bold text-white mt-1">
+                  {metrics?.churn_rate_percentage ?? 0}%
+                </div>
+                <div className="text-xs text-slate-400 mt-1">
+                  Média mercado: 4.5% (Alta retenção)
                 </div>
               </div>
 
               <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800">
                 <span className="text-xs text-slate-400 uppercase font-semibold">Crescimento MRR</span>
-                <div className="text-2xl font-bold text-white mt-1">
-                  +{metrics?.mrr_growth_percentage || fallbackMetrics.mrr_growth_percentage}%
+                <div className="text-2xl font-bold text-teal-400 mt-1">
+                  +{metrics?.mrr_growth_percentage ?? 0}%
                 </div>
-                <div className="text-xs text-emerald-400 mt-1">
-                  Superou a meta mensal projetada
+                <div className="text-xs text-teal-400/80 mt-1">
+                  Evolução consistente
                 </div>
               </div>
             </div>
 
-            <div className="rounded-2xl bg-slate-900/70 border border-slate-800/90 overflow-hidden shadow-xl">
-              <div className="p-4 bg-slate-950/80 border-b border-slate-800 flex items-center justify-between">
-                <h3 className="font-bold text-white text-sm">Organizações e Planos SaaS Contratados</h3>
-                <span className="text-xs text-slate-400">Faturamento recorrente ativo</span>
+            {/* SEÇÃO 1: CATÁLOGO DE PLANOS COMERCIAIS FLEXÍVEIS V4 */}
+            <div className="rounded-2xl bg-slate-900/70 border border-slate-800/90 p-6 shadow-xl">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-slate-800">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                      Monetização Flexível V4
+                    </span>
+                    <h3 className="font-bold text-white text-lg">Catálogo de Planos Comerciais SaaS</h3>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Configure planos com mensalidade fixa (0% comissão por reserva), planos Flex por performance (comissão 5% a 8%), carência/trial e setup.
+                  </p>
+                </div>
+                <button
+                  onClick={handleOpenAddPlan}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-semibold text-xs shadow-lg shadow-emerald-500/20 transition transform active:scale-95"
+                >
+                  <Plus className="w-4 h-4" />
+                  Novo Plano Comercial
+                </button>
               </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mt-6">
+                {plans.map((p) => {
+                  const isCommissionModel = p.commercial_modality === "COMMISSION" || p.monthly_price === 0;
+                  const hasZeroCommission = p.commission_percentage === 0;
+
+                  return (
+                    <div
+                      key={p.id}
+                      className={`relative flex flex-col justify-between p-5 rounded-2xl border transition ${
+                        p.is_active 
+                          ? "bg-slate-950/60 border-slate-800 hover:border-emerald-500/40" 
+                          : "bg-slate-950/30 border-slate-900 opacity-60"
+                      }`}
+                    >
+                      <div>
+                        {/* Top badges */}
+                        <div className="flex items-center justify-between gap-2 mb-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                            isCommissionModel 
+                              ? "bg-amber-500/10 text-amber-400 border border-amber-500/20" 
+                              : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                          }`}>
+                            {isCommissionModel ? "Performance / Split" : "Mensalidade Fixa"}
+                          </span>
+
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            p.is_active ? "bg-emerald-500/20 text-emerald-300" : "bg-slate-800 text-slate-400"
+                          }`}>
+                            {p.is_active ? "ATIVO" : "INATIVO"}
+                          </span>
+                        </div>
+
+                        {/* Title & Tier */}
+                        <h4 className="text-base font-bold text-white flex items-center justify-between">
+                          {p.name}
+                          <span className="text-xs font-mono font-normal text-slate-400">({p.tier})</span>
+                        </h4>
+                        <p className="text-xs text-slate-400 mt-1 line-clamp-2 min-h-[32px]">
+                          {p.description || "Plano comercial para arenas esportivas."}
+                        </p>
+
+                        {/* Price & Commission Hero */}
+                        <div className="my-4 p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-baseline justify-between">
+                          <div>
+                            <span className="text-[10px] uppercase font-semibold text-slate-400 block">Mensalidade</span>
+                            <div className="text-xl font-bold font-mono text-white">
+                              R$ {p.monthly_price.toFixed(2)}
+                              <span className="text-xs font-normal text-slate-400">/mês</span>
+                            </div>
+                          </div>
+
+                          <div className="text-right">
+                            <span className="text-[10px] uppercase font-semibold text-slate-400 block">Comissão por Reserva</span>
+                            <span className={`inline-flex items-center gap-1 font-bold text-xs ${
+                              hasZeroCommission ? "text-emerald-400" : "text-amber-400"
+                            }`}>
+                              {hasZeroCommission ? "0.00% (ISENTO)" : `${p.commission_percentage.toFixed(2)}%`}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Terms Specs */}
+                        <div className="space-y-1.5 text-xs text-slate-300 mb-4">
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-400">Capacidade de quadras:</span>
+                            <span className="font-semibold text-white">
+                              {p.max_courts >= 900 ? "Quadras ilimitadas" : `Até ${p.max_courts} quadras`}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-400">Período de teste:</span>
+                            <span className="font-semibold text-white">
+                              {p.trial_days > 0 ? `${p.trial_days} dias grátis` : "Sem carência"}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-400">Taxa de setup/adesão:</span>
+                            <span className="font-semibold text-white">
+                              {p.setup_fee > 0 ? `R$ ${p.setup_fee.toFixed(2)}` : "R$ 0,00 (Grátis)"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Features chips */}
+                        {p.features && (
+                          <div className="pt-3 border-t border-slate-800/80">
+                            <div className="flex flex-wrap gap-1.5">
+                              {p.features.split(",").slice(0, 3).map((f, idx) => (
+                                <span key={idx} className="text-[10px] px-2 py-0.5 rounded-md bg-slate-900 text-slate-300 border border-slate-800">
+                                  ✓ {f.trim()}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Card Actions */}
+                      <div className="pt-4 mt-4 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePlanStatus(p)}
+                          className={`text-xs px-2.5 py-1.5 rounded-lg border font-medium transition ${
+                            p.is_active 
+                              ? "border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/30" 
+                              : "border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
+                          }`}
+                        >
+                          {p.is_active ? "Desativar" : "Ativar Plano"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditPlan(p)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-300 hover:border-emerald-500/30 border border-slate-700 text-white font-medium text-xs transition"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+                          Editar Regras
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* SEÇÃO 2: ASSINATURAS E CONTRATOS PERSONALIZADOS */}
+            <div className="rounded-2xl bg-slate-900/70 border border-slate-800/90 overflow-hidden shadow-xl">
+              <div className="p-5 bg-slate-950/80 border-b border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-white text-sm">Organizações, Assinaturas & Contratos Personalizados</h3>
+                  <p className="text-xs text-slate-400">
+                    Gerencie condições comerciais específicas para qualquer arena (comissão customizada, mensalidade, vencimento e limite de quadras).
+                  </p>
+                </div>
+                <span className="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                  {subscriptions.length} contratos registrados
+                </span>
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-950/60 text-slate-400 uppercase font-semibold tracking-wider border-b border-slate-800">
+                  <thead className="bg-slate-950/60 text-slate-300 uppercase font-bold tracking-wider border-b border-slate-800">
                     <tr>
                       <th className="py-3 px-4">Organização / Arena</th>
                       <th className="py-3 px-4">CNPJ / Documento</th>
-                      <th className="py-3 px-4">Plano</th>
+                      <th className="py-3 px-4">Plano Base</th>
+                      <th className="py-3 px-4">Modelo Comercial</th>
+                      <th className="py-3 px-4">Comissão Efetiva</th>
+                      <th className="py-3 px-4">Mensalidade Efetiva</th>
+                      <th className="py-3 px-4">Vencimento</th>
                       <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Ciclo</th>
-                      <th className="py-3 px-4">MRR</th>
+                      <th className="py-3 px-4 text-right">Ação</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-slate-200">
-                    {subscriptions.map((sub) => (
-                      <tr key={sub.id} className="hover:bg-slate-800/40 transition">
-                        <td className="py-3.5 px-4 font-semibold text-white">
-                          {sub.organization_name}
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-slate-400">
-                          {sub.document_number || "11.222.333/0001-44"}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                            {sub.plan_name}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300">
-                            {sub.status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-400">
-                          {sub.billing_cycle}
-                        </td>
-                        <td className="py-3.5 px-4 font-mono font-bold text-emerald-400">
-                          R$ {sub.mrr_amount.toFixed(2)}
-                        </td>
-                      </tr>
-                    ))}
+                    {subscriptions.map((sub) => {
+                      const isCustom = Boolean(sub.is_custom_contract);
+                      const effectiveComm = sub.effective_commission_percentage ?? 0.0;
+                      const effectivePrice = sub.effective_monthly_price ?? sub.mrr_amount;
+
+                      return (
+                        <tr key={sub.id} className="hover:bg-slate-800/40 transition">
+                          <td className="py-3.5 px-4 font-semibold text-white">
+                            {sub.organization_name}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-slate-400">
+                            {sub.document_number || "11.222.333/0001-44"}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                              {sub.plan_name}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {isCustom ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                ★ Contrato Personalizado
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-xs">Padrão do Plano</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-bold">
+                            <span className={effectiveComm === 0 ? "text-emerald-400" : "text-amber-400"}>
+                              {effectiveComm === 0 ? "0.00% (Isento)" : `${effectiveComm.toFixed(2)}%`}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-bold text-white">
+                            R$ {effectivePrice.toFixed(2)}
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-400">
+                            Dia {sub.due_day || 10}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              sub.status === "ACTIVE" 
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : sub.status === "TRIAL"
+                                ? "bg-blue-500/20 text-blue-300"
+                                : "bg-rose-500/20 text-rose-300"
+                            }`}>
+                              {sub.status}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenContractModal(sub)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-purple-500/20 hover:text-purple-300 hover:border-purple-500/30 border border-slate-700 text-white font-medium text-xs transition"
+                            >
+                              <Edit3 className="w-3 h-3 text-purple-400" />
+                              Personalizar Contrato
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2082,7 +2264,7 @@ export default function SuperAdminPage() {
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-800/60 text-slate-400 uppercase font-semibold">
+                  <thead className="bg-slate-800/60 text-slate-300 uppercase font-bold">
                     <tr>
                       <th className="py-3 px-4 rounded-l-xl">Complexo / Arena</th>
                       <th className="py-3 px-4">Proprietário / Gestor</th>
@@ -2380,7 +2562,7 @@ export default function SuperAdminPage() {
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">Modalidade</label>
                       <select
-                        value={createForm.courts?.[0]?.sport_type || "FUTEBOL"}
+                        value={createForm.courts?.[0]?.sport_type || "FOOTBALL"}
                         onChange={(e) => {
                           const updated = [...(createForm.courts || [])];
                           updated[0] = { ...updated[0], sport_type: e.target.value };
@@ -2388,11 +2570,12 @@ export default function SuperAdminPage() {
                         }}
                         className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
                       >
-                        <option value="FUTEBOL">Futebol Society</option>
+                        <option value="FOOTBALL">Futebol Society</option>
                         <option value="BEACH_TENNIS">Beach Tennis</option>
                         <option value="PADEL">Padel</option>
-                        <option value="TENIS">Tênis</option>
-                        <option value="VOLEI">Vôlei de Praia</option>
+                        <option value="TENNIS">Tênis</option>
+                        <option value="FUTSAL">Futsal</option>
+                        <option value="VOLLEYBALL">Vôlei de Praia</option>
                       </select>
                     </div>
 
@@ -3335,6 +3518,367 @@ export default function SuperAdminPage() {
                     className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-lg shadow-rose-600/20 transition disabled:opacity-50"
                   >
                     {submitting ? "Processando..." : "Confirmar Rejeição"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: NOVO / EDITAR PLANO COMERCIAL (V4) */}
+        {isPlanModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div className="relative w-full max-w-xl my-8 bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    <Sparkles className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-white">
+                      {editingPlan ? `Editar Plano: ${editingPlan.name}` : "Novo Plano Comercial SaaS"}
+                    </h2>
+                    <p className="text-xs text-slate-400">Configure mensalidade, comissão, trial e regras comerciais</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsPlanModalOpen(false)}
+                  className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSavePlan} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Nome Comercial do Plano *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={planForm.name}
+                      onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                      placeholder="Ex: Plano Start ou Plano Pro"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Identificador / Tier *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      disabled={Boolean(editingPlan)}
+                      value={planForm.tier}
+                      onChange={(e) => setPlanForm({ ...planForm, tier: e.target.value.toUpperCase().replace(/\s+/g, "_") })}
+                      placeholder="Ex: START, PRO, FLEX"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-emerald-500 disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Descrição Comercial
+                  </label>
+                  <input
+                    type="text"
+                    value={planForm.description || ""}
+                    onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })}
+                    placeholder="Ex: Ideal para centros esportivos consolidados com até 5 quadras."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Modalidade *
+                    </label>
+                    <select
+                      value={planForm.commercial_modality}
+                      onChange={(e) => setPlanForm({ ...planForm, commercial_modality: e.target.value as any })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value="FIXED">Mensalidade Fixa</option>
+                      <option value="COMMISSION">Performance (Comissão)</option>
+                      <option value="HYBRID">Híbrido</option>
+                      <option value="CUSTOM">Customizado</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Mensalidade (R$) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      value={planForm.monthly_price}
+                      onChange={(e) => setPlanForm({ ...planForm, monthly_price: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Comissão / Reserva (%) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      required
+                      value={planForm.commission_percentage}
+                      onChange={(e) => setPlanForm({ ...planForm, commission_percentage: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                    />
+                    <span className="text-[10px] text-slate-500">0.00% = Isenção total</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Limite de Quadras *
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={planForm.max_courts}
+                      onChange={(e) => setPlanForm({ ...planForm, max_courts: parseInt(e.target.value) || 1 })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                    />
+                    <span className="text-[10px] text-slate-500">≥ 900 = Ilimitadas</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Dias de Teste (Trial)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={planForm.trial_days || 0}
+                      onChange={(e) => setPlanForm({ ...planForm, trial_days: parseInt(e.target.value) || 0 })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Setup / Adesão (R$)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={planForm.setup_fee || 0}
+                      onChange={(e) => setPlanForm({ ...planForm, setup_fee: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Recursos Inclusos (separados por vírgula)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={planForm.features || ""}
+                    onChange={(e) => setPlanForm({ ...planForm, features: e.target.value })}
+                    placeholder="Ex: 0% de comissão por reserva, Suporte WhatsApp, Gestão de mensalistas, Split Mercado Pago"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="flex items-center gap-3 pt-2">
+                  <input
+                    type="checkbox"
+                    id="planIsActive"
+                    checked={planForm.is_active}
+                    onChange={(e) => setPlanForm({ ...planForm, is_active: e.target.checked })}
+                    className="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-500 bg-slate-950 border-slate-800"
+                  />
+                  <label htmlFor="planIsActive" className="text-xs text-slate-300">
+                    Plano ativo para novas contratações no SaaS
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsPlanModalOpen(false)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition disabled:opacity-50"
+                  >
+                    {submitting ? "Salvando..." : editingPlan ? "Atualizar Plano" : "Criar Plano"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: PERSONALIZAR CONTRATO ESPECÍFICO (V4) */}
+        {isContractModalOpen && editingSubscription && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div className="relative w-full max-w-lg my-8 bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                    <Building className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold text-white">Personalizar Contrato Comercial</h2>
+                    <p className="text-xs text-purple-400 font-semibold">{editingSubscription.organization_name}</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsContractModalOpen(false)}
+                  className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveContract} className="space-y-4">
+                {/* Custom toggle */}
+                <div className="p-3 rounded-2xl bg-slate-950/80 border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-bold text-white block">Regime de Contrato Especial</span>
+                    <span className="text-[11px] text-slate-400">
+                      Substitui as taxas padrões do plano por condições negociadas diretamente
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={contractForm.is_custom_contract}
+                    onChange={(e) => setContractForm({ ...contractForm, is_custom_contract: e.target.checked })}
+                    className="w-5 h-5 rounded text-purple-500 focus:ring-purple-500 bg-slate-900 border-slate-700"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Mensalidade Negociada (R$)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={contractForm.custom_monthly_price ?? ""}
+                      onChange={(e) => setContractForm({
+                        ...contractForm,
+                        custom_monthly_price: e.target.value === "" ? null : parseFloat(e.target.value)
+                      })}
+                      placeholder="Ex: 250.00"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-purple-500"
+                    />
+                    <span className="text-[10px] text-slate-500">Deixe em branco para usar o valor do plano</span>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Comissão Customizada (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="100"
+                      value={contractForm.custom_commission_percentage ?? ""}
+                      onChange={(e) => setContractForm({
+                        ...contractForm,
+                        custom_commission_percentage: e.target.value === "" ? null : parseFloat(e.target.value)
+                      })}
+                      placeholder="Ex: 0.00 ou 2.50"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-purple-500"
+                    />
+                    <span className="text-[10px] text-slate-500">0.00% = isenção total de comissão</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Limite Customizado de Quadras
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={contractForm.custom_max_courts ?? ""}
+                      onChange={(e) => setContractForm({
+                        ...contractForm,
+                        custom_max_courts: e.target.value === "" ? null : parseInt(e.target.value)
+                      })}
+                      placeholder="Ex: 8"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Dia de Vencimento da Fatura
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="31"
+                      value={contractForm.due_day ?? 10}
+                      onChange={(e) => setContractForm({
+                        ...contractForm,
+                        due_day: parseInt(e.target.value) || 10
+                      })}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Status da Assinatura
+                  </label>
+                  <select
+                    value={contractForm.status ?? "ACTIVE"}
+                    onChange={(e) => setContractForm({ ...contractForm, status: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="ACTIVE">ACTIVE (Ativo)</option>
+                    <option value="TRIAL">TRIAL (Em Período de Teste)</option>
+                    <option value="PAST_DUE">PAST_DUE (Vencido / Pendente)</option>
+                    <option value="CANCELLED">CANCELLED (Cancelado)</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsContractModalOpen(false)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-lg shadow-purple-600/20 transition disabled:opacity-50"
+                  >
+                    {submitting ? "Salvando..." : "Salvar Contrato Customizado"}
                   </button>
                 </div>
               </form>

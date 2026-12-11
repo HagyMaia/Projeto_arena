@@ -1,0 +1,415 @@
+import asyncio
+import json
+import os
+import random
+import sys
+import unittest
+import uuid
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+sys.path.insert(0, os.path.abspath("."))
+
+os.environ["ENVIRONMENT"] = "testing"
+os.environ["MERCADOPAGO_SANDBOX"] = "true"
+
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from app.core.database import AsyncSessionLocal
+from app.core.security import create_access_token
+from app.main import app
+from app.models.arena_request import ArenaRequest
+from app.models.booking import Booking
+from app.models.payment import Payment, PaymentEventLog, VenuePaymentAccount
+from app.models.user import User
+from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
+from app.services.mercadopago_service import (
+    MercadoPagoService,
+    decrypt_token,
+    encrypt_token,
+)
+
+
+class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
+    """
+    Testes de integração ponta a ponta:
+    1. Cadastro de arena público (/cadastrar-arena -> /arena-requests)
+    2. Aprovação pelo SuperAdmin (/admin -> /arena-requests/{id}/approve)
+    3. Criação direta de arena com proprietário (/admin/venues-with-owner)
+    4. Vinculação da conta Mercado Pago por arena com Fernet
+    5. Revalidação e reconexão de credenciais Mercado Pago
+    6. Criação de reserva e geração de cobrança Pix BACEN
+    7. Webhook de confirmação automática (PENDING -> PAID / CONFIRMED)
+    8. Visão financeira consolidada do Gestor (/manager)
+    9. Estorno integral com liberação da agenda
+    """
+
+    async def asyncSetUp(self):
+        from app.core.database import engine
+        await engine.dispose()
+        self.transport = ASGITransport(app=app)
+        self.client = AsyncClient(transport=self.transport, base_url="http://testserver")
+
+        # Gerar tokens de autenticação JWT para os diferentes perfis
+        self.superadmin_user_id = f"test_super_{uuid.uuid4().hex[:6]}"
+        self.superadmin_token = create_access_token(
+            subject=self.superadmin_user_id,
+            role="SUPERADMIN"
+        )
+        self.manager_user_id = f"test_mgr_{uuid.uuid4().hex[:6]}"
+        self.manager_token = create_access_token(
+            subject=self.manager_user_id,
+            role="MANAGER"
+        )
+        self.player_user_id = f"test_player_{uuid.uuid4().hex[:6]}"
+        self.player_token = create_access_token(
+            subject=self.player_user_id,
+            role="PLAYER"
+        )
+
+        # Garantir que os usuários existem no banco para relacionamentos de chave estrangeira
+        async with AsyncSessionLocal() as db:
+            for uid, role, prefix, full_name in [
+                (self.superadmin_user_id, "SUPERADMIN", "super", "Super Administrador"),
+                (self.manager_user_id, "MANAGER", "manager", "Gestor de Arena"),
+                (self.player_user_id, "PLAYER", "atleta", "Atleta de Teste ArenaGo"),
+            ]:
+                p_res = await db.execute(select(User).where(User.id == uid))
+                if not p_res.scalar_one_or_none():
+                    user = User(
+                        id=uid,
+                        email=f"{prefix}_{uuid.uuid4().hex[:4]}@arenago.test",
+                        full_name=full_name,
+                        phone="11999998888",
+                        hashed_password="hash_test_password",
+                        role=role,
+                        is_active=True
+                    )
+                    db.add(user)
+            await db.commit()
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        from app.core.database import engine
+        await engine.dispose()
+
+    async def test_01_public_arena_request_and_admin_approval_flow(self):
+        """
+        Testa o fluxo completo do formulário público de cadastro de arena
+        e a posterior aprovação pelo SuperAdmin com inicialização automática do Mercado Pago.
+        """
+        unique_suffix = uuid.uuid4().hex[:6]
+        arena_name = f"Arena Beach Prime {unique_suffix}"
+        manager_email = f"gestor_{unique_suffix}@arenaprime.com"
+
+        # 1. Submissão pública da solicitação
+        payload = {
+            "responsible_name": "Gestor Responsável Prime",
+            "email": manager_email,
+            "whatsapp": "92991234567",
+            "document_type": "CNPJ",
+            "document_number": f"{random.randint(10, 99)}.{random.randint(100, 999)}.{random.randint(100, 999)}/0001-{random.randint(10, 99)}",
+            "arena_name": arena_name,
+            "description": "Complexo esportivo com quadras de beach tennis e society.",
+            "postal_code": "69050-000",
+            "address_street": "Avenida Djalma Batista",
+            "address_number": "1000",
+            "neighborhood": "Chapada",
+            "city": "Manaus",
+            "state": "AM",
+            "sports_modalities": ["Beach Tennis", "Futebol Society"],
+            "court_count": 2,
+            "operating_hours_info": "Segunda a Sábado das 06h às 23h, Domingo das 07h às 20h",
+            "additional_notes": "Solicitação com prioridade de teste."
+        }
+
+        resp = await self.client.post("/api/v1/arena-requests", json=payload)
+        self.assertEqual(resp.status_code, 201, f"Erro ao criar solicitação: {resp.text}")
+        data = resp.json()
+        request_id = data["id"]
+        self.assertEqual(data["status"], "PENDING")
+        self.assertIn("REQ-2026-", data["request_number"])
+        self.assertIn("whatsapp_url", data)
+
+        # 2. Aprovação pelo SuperAdmin
+        approve_resp = await self.client.post(
+            f"/api/v1/arena-requests/{request_id}/approve",
+            headers={"Authorization": f"Bearer {self.superadmin_token}"},
+            json={"decision_notes": "Aprovado via teste automatizado de integração."}
+        )
+        self.assertEqual(approve_resp.status_code, 200, f"Erro ao aprovar: {approve_resp.text}")
+        approve_data = approve_resp.json()
+        self.assertTrue(approve_data["success"])
+        venue_id = approve_data["venue_id"]
+
+        # 3. Verificar persistência no banco de dados (Neon PostgreSQL)
+        async with AsyncSessionLocal() as db:
+            # Validar Arena
+            v_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+            venue = v_res.scalar_one_or_none()
+            self.assertIsNotNone(venue)
+            self.assertTrue(venue.is_published)
+            self.assertFalse(venue.is_deleted)
+            self.assertTrue(venue.is_active)
+
+            # Validar Quadras criadas com normalização correta
+            courts_res = await db.execute(select(Court).where(Court.venue_id == venue_id))
+            courts = courts_res.scalars().all()
+            self.assertEqual(len(courts), 2)
+            for c in courts:
+                self.assertIn(c.sport_type, ["BEACH_TENNIS", "FOOTBALL"])
+                self.assertIn(c.surface, ["SAND", "SYNTHETIC_GRASS"])
+
+            # Validar Horários de Funcionamento (7 dias)
+            hours_res = await db.execute(select(OperatingHour).where(OperatingHour.venue_id == venue_id))
+            hours = hours_res.scalars().all()
+            self.assertEqual(len(hours), 7)
+
+            # Validar Contato Oficial de WhatsApp
+            wa_res = await db.execute(select(WhatsAppContact).where(WhatsAppContact.venue_id == venue_id))
+            contacts = wa_res.scalars().all()
+            self.assertTrue(len(contacts) >= 1)
+            self.assertTrue(contacts[0].is_primary)
+            self.assertEqual(contacts[0].phone_number, "92991234567")
+
+            # Validar Conta Mercado Pago vinculada com criptografia Fernet
+            vpa_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id))
+            vpa = vpa_res.scalar_one_or_none()
+            self.assertIsNotNone(vpa, "VenuePaymentAccount deve ser criada automaticamente na aprovação")
+            self.assertEqual(vpa.status, "CONNECTED")
+            self.assertIsNotNone(vpa.encrypted_access_token)
+            # Garantir que descriptografa com sucesso
+            decrypted = decrypt_token(vpa.encrypted_access_token)
+            self.assertTrue(len(decrypted) > 5)
+
+        print("  [OK] Fluxo de Solicitação e Aprovação de Arena com Mercado Pago validado.")
+
+    async def test_02_admin_direct_venue_creation(self):
+        """
+        Valida o endpoint do painel de administração para criação direta de arenas
+        (/api/v1/admin/venues-with-owner), confirmando que a arena já nasce publicada
+        e com VenuePaymentAccount inicializada.
+        """
+        suffix = uuid.uuid4().hex[:6]
+        payload = {
+            "name": f"Complexo Poliesportivo Direto {suffix}",
+            "description": "Arena criada diretamente pelo painel administrativo.",
+            "phone": "92999887766",
+            "address_street": "Rua Recife",
+            "address_number": "500",
+            "neighborhood": "Adrianópolis",
+            "city": "Manaus",
+            "state": "AM",
+            "postal_code": "69057-002",
+            "owner_name": "Gestor Administrativo",
+            "owner_email": f"gestor_{suffix}@adminarenago.com",
+            "owner_phone": "92999887766",
+            "owner_password": "SenhaSegura123!",
+            "plan_tier": "PRO",
+            "courts": [
+                {
+                    "name": "Quadra Central Padel 1",
+                    "sport_type": "PADEL",
+                    "surface": "SYNTHETIC_GRASS",
+                    "is_indoor": True,
+                    "default_hourly_rate": 140.0
+                }
+            ]
+        }
+
+        resp = await self.client.post(
+            "/api/v1/admin/venues-with-owner",
+            headers={"Authorization": f"Bearer {self.superadmin_token}"},
+            json=payload
+        )
+        self.assertEqual(resp.status_code, 201, f"Erro ao criar arena direta: {resp.text}")
+        data = resp.json()
+        venue_id = data.get("venue", {}).get("id") or data["id"]
+
+        async with AsyncSessionLocal() as db:
+            # Conferir Venue
+            v_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+            venue = v_res.scalar_one_or_none()
+            self.assertIsNotNone(venue)
+            self.assertTrue(venue.is_published)
+            self.assertFalse(venue.is_deleted)
+
+            # Conferir Quadra
+            c_res = await db.execute(select(Court).where(Court.venue_id == venue_id))
+            court = c_res.scalars().first()
+            self.assertEqual(court.sport_type, "PADEL")
+
+            # Conferir VenuePaymentAccount
+            vpa_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id))
+            vpa = vpa_res.scalar_one_or_none()
+            self.assertIsNotNone(vpa)
+            self.assertEqual(vpa.status, "CONNECTED")
+            decrypted = decrypt_token(vpa.encrypted_access_token)
+            self.assertIn("TEST-ACCESS", decrypted)
+
+        print("  [OK] Criação direta no painel admin com VenuePaymentAccount validada.")
+
+    async def test_03_mercado_pago_reconnect_and_oauth_endpoints(self):
+        """
+        Valida a obtenção da conta de pagamentos da arena, a URL oficial OAuth,
+        a reconexão e a validação de permissões/credenciais.
+        """
+        # 1. Pegar uma arena existente
+        async with AsyncSessionLocal() as db:
+            v_res = await db.execute(select(Venue).limit(1))
+            venue = v_res.scalar_one_or_none()
+            self.assertIsNotNone(venue)
+            venue_id = venue.id
+
+        # 2. Consultar status da conta Mercado Pago
+        acc_resp = await self.client.get(
+            f"/api/v1/payments/manager/account?venue_id={venue_id}",
+            headers={"Authorization": f"Bearer {self.superadmin_token}"}
+        )
+        self.assertEqual(acc_resp.status_code, 200)
+        acc_data = acc_resp.json()
+        self.assertTrue(acc_data["connected"])
+        self.assertIn("auth_url", acc_data)
+        self.assertIn("https://auth.mercadopago.com/authorization", acc_data["auth_url"])
+
+        # 3. Testar endpoint de reconexão / revalidação de credenciais
+        reconn_resp = await self.client.post(
+            f"/api/v1/payments/manager/reconnect?venue_id={venue_id}",
+            headers={"Authorization": f"Bearer {self.superadmin_token}"}
+        )
+        self.assertEqual(reconn_resp.status_code, 200)
+        reconn_data = reconn_resp.json()
+        self.assertTrue(reconn_data["success"])
+        self.assertTrue(reconn_data["connected"])
+        self.assertIn("validada com sucesso", reconn_data["message"].lower())
+
+        print("  [OK] Endpoints de Mercado Pago OAuth e Reconexão validados.")
+
+    async def test_04_full_booking_pix_payment_and_confirmation_flow(self):
+        """
+        Valida o fluxo ponta a ponta do marketplace:
+        1. Criação do intent de pagamento e reserva temporária
+        2. Validação da cobrança Pix BACEN (EMV e QR Code)
+        3. Confirmação automática via Webhook do Mercado Pago
+        4. Transição de status para CONFIRMED e PAID
+        5. Atualização da visão financeira do Gestor
+        6. Estorno integral pelo Gestor
+        """
+        # Obter quadra ativa
+        async with AsyncSessionLocal() as db:
+            c_res = await db.execute(
+                select(Court)
+                .join(Court.venue)
+                .where(Venue.is_published == True, Venue.is_active == True)
+                .options(selectinload(Court.venue))
+                .limit(1)
+            )
+            court = c_res.scalar_one_or_none()
+            self.assertIsNotNone(court)
+            court_id = court.id
+            venue_id = court.venue_id
+
+        # Definir horário futuro
+        now = datetime.now(timezone.utc)
+        random_days = random.randint(35, 180)
+        start_time = (now + timedelta(days=random_days)).replace(hour=14, minute=0, second=0, microsecond=0)
+        end_time = start_time + timedelta(hours=1)
+
+        # 1. Gerar intenção de pagamento Pix
+        intent_payload = {
+            "court_id": court_id,
+            "start_time": start_time.isoformat(),
+            "end_time": end_time.isoformat(),
+            "payment_method": "PIX",
+            "booking_type": "ONLINE_SINGLE",
+            "notes": "Reserva automatizada de teste."
+        }
+
+        intent_resp = await self.client.post(
+            "/api/v1/payments/create-intent",
+            headers={"Authorization": f"Bearer {self.player_token}"},
+            json=intent_payload
+        )
+        self.assertEqual(intent_resp.status_code, 201, f"Erro no intent: {intent_resp.text}")
+        intent_data = intent_resp.json()
+        booking_id = intent_data["booking_id"]
+        payment_id = intent_data["payment_id"]
+
+        self.assertIn(intent_data["status"], ["PENDING", "PENDING_PAYMENT"])
+        self.assertTrue(intent_data["pix_code"].startswith("00020126580014br.gov.bcb.pix"))
+        self.assertTrue(bool(intent_data["pix_qr_code"]))
+        self.assertTrue(intent_data["amount"] > 0)
+
+        # 2. Consultar status antes do pagamento (deve estar PENDING)
+        status_resp = await self.client.get(f"/api/v1/payments/status/{booking_id}")
+        self.assertEqual(status_resp.status_code, 200)
+        self.assertFalse(status_resp.json()["is_confirmed"])
+        self.assertEqual(status_resp.json()["payment_status"], "PENDING")
+
+        # 3. Simular disparo do Webhook oficial do Mercado Pago aprovado
+        MercadoPagoService.simulate_payment_approval(booking_id, amount=float(intent_data["amount"]))
+        webhook_payload = {
+            "action": "payment.created",
+            "data": {
+                "id": booking_id
+            }
+        }
+        # Dispara via webhook
+        webhook_resp = await self.client.post(
+            f"/api/v1/payments/webhook?data.id={booking_id}&id={booking_id}",
+            json=webhook_payload
+        )
+        self.assertEqual(webhook_resp.status_code, 200)
+
+        # 4. Verificar se a reserva e o pagamento transitaram para CONFIRMED e PAID
+        status_after_resp = await self.client.get(f"/api/v1/payments/status/{booking_id}")
+        self.assertEqual(status_after_resp.status_code, 200)
+        status_after = status_after_resp.json()
+        self.assertTrue(status_after["is_confirmed"])
+        self.assertEqual(status_after["booking_status"], "CONFIRMED")
+        self.assertEqual(status_after["payment_status"], "PAID")
+        self.assertIsNotNone(status_after["voucher_code"])
+
+        # 5. Conferir visão financeira do Gestor (/manager)
+        overview_resp = await self.client.get(
+            f"/api/v1/payments/manager/financial-overview?venue_id={venue_id}",
+            headers={"Authorization": f"Bearer {self.superadmin_token}"}
+        )
+        self.assertEqual(overview_resp.status_code, 200)
+        overview_data = overview_resp.json()
+        self.assertTrue(overview_data["metrics"]["gross_revenue"] > 0)
+        self.assertTrue(overview_data["metrics"]["count_paid"] >= 1)
+
+        # Localizar a transação da nossa reserva na lista
+        matching_tx = [t for t in overview_data["transactions"] if t["booking_id"] == booking_id]
+        self.assertEqual(len(matching_tx), 1)
+        self.assertEqual(matching_tx[0]["status"], "PAID")
+
+        # 6. Testar Estorno Integral pelo Gestor
+        refund_resp = await self.client.post(
+            f"/api/v1/payments/{booking_id}/refund",
+            headers={"Authorization": f"Bearer {self.superadmin_token}"}
+        )
+        self.assertEqual(refund_resp.status_code, 200)
+        refund_data = refund_resp.json()
+        self.assertTrue(refund_data["success"])
+
+        # Verificar se status da reserva virou CANCELLED e pagamento REFUNDED
+        async with AsyncSessionLocal() as db:
+            b_res = await db.execute(select(Booking).where(Booking.id == booking_id))
+            b = b_res.scalar_one_or_none()
+            self.assertEqual(b.status, "CANCELLED")
+            self.assertEqual(b.payment_status, "REFUNDED")
+
+            p_res = await db.execute(select(Payment).where(Payment.id == payment_id))
+            p = p_res.scalar_one_or_none()
+            self.assertEqual(p.status, "REFUNDED")
+            self.assertIsNotNone(p.refunded_at)
+
+        print("  [OK] Fluxo de Reserva, Cobrança Pix, Webhook, Dashboard Gestor e Estorno validado com sucesso!")
+
+
+if __name__ == "__main__":
+    unittest.main()

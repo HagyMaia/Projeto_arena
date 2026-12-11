@@ -125,16 +125,84 @@ export interface AdminMetrics {
   mrr_growth_percentage: number;
 }
 
+export interface AdminPlan {
+  id: string;
+  tier: string;
+  name: string;
+  description?: string | null;
+  commercial_modality: "FIXED" | "COMMISSION" | "HYBRID" | "CUSTOM";
+  monthly_price: number;
+  max_courts: number;
+  commission_percentage: number;
+  setup_fee: number;
+  trial_days: number;
+  promo_months: number;
+  features?: string | null;
+  is_active: boolean;
+}
+
 export interface AdminSubscription {
   id: string;
+  organization_id?: string;
   organization_name: string;
   document_number?: string;
+  plan_id?: string;
   plan_name: string;
   plan_tier: string;
   status: "ACTIVE" | "TRIAL" | "CANCELLED" | "PAST_DUE";
   billing_cycle: "MONTHLY" | "QUARTERLY" | "ANNUAL";
   current_period_end: string;
   mrr_amount: number;
+  is_custom_contract?: boolean;
+  custom_monthly_price?: number | null;
+  custom_commission_percentage?: number | null;
+  custom_max_courts?: number | null;
+  setup_fee?: number;
+  trial_end_date?: string | null;
+  due_day?: number;
+  effective_commission_percentage?: number;
+  effective_monthly_price?: number;
+}
+
+export interface CreateAdminPlanPayload {
+  tier: string;
+  name: string;
+  description?: string;
+  commercial_modality: "FIXED" | "COMMISSION" | "HYBRID" | "CUSTOM";
+  monthly_price: number;
+  max_courts: number;
+  commission_percentage: number;
+  setup_fee?: number;
+  trial_days?: number;
+  promo_months?: number;
+  features?: string;
+  is_active?: boolean;
+}
+
+export interface UpdateAdminPlanPayload {
+  name?: string;
+  description?: string;
+  commercial_modality?: "FIXED" | "COMMISSION" | "HYBRID" | "CUSTOM";
+  monthly_price?: number;
+  max_courts?: number;
+  commission_percentage?: number;
+  setup_fee?: number;
+  trial_days?: number;
+  promo_months?: number;
+  features?: string;
+  is_active?: boolean;
+}
+
+export interface UpdateSubscriptionContractPayload {
+  is_custom_contract: boolean;
+  custom_monthly_price?: number | null;
+  custom_commission_percentage?: number | null;
+  custom_max_courts?: number | null;
+  setup_fee?: number;
+  trial_end_date?: string | null;
+  due_day?: number;
+  status?: string;
+  plan_id?: string;
 }
 
 export interface AdminCourt {
@@ -230,7 +298,9 @@ export interface ArenaRequestCreatePayload {
   sports_modalities?: string[];
   court_count?: number;
   operating_hours_description?: string;
+  operating_hours_info?: string;
   description?: string;
+  additional_notes?: string;
 }
 
 export interface ArenaRequestSubmitResponse {
@@ -357,13 +427,14 @@ export function getStoredToken(): string | null {
   return localStorage.getItem("arenago_token");
 }
 
-export function setStoredToken(token: string, role?: string, fullName?: string, email?: string, userId?: string) {
+export function setStoredToken(token: string, role?: string, fullName?: string, email?: string, userId?: string, avatarUrl?: string) {
   if (typeof window === "undefined") return;
   localStorage.setItem("arenago_token", token);
   if (role) localStorage.setItem("arenago_role", role);
   if (fullName) localStorage.setItem("arenago_name", fullName);
   if (email) localStorage.setItem("arenago_email", email);
   if (userId) localStorage.setItem("arenago_user_id", userId);
+  if (avatarUrl) localStorage.setItem("arenago_avatar", avatarUrl);
 }
 
 export function clearStoredToken() {
@@ -373,17 +444,19 @@ export function clearStoredToken() {
   localStorage.removeItem("arenago_name");
   localStorage.removeItem("arenago_email");
   localStorage.removeItem("arenago_user_id");
+  localStorage.removeItem("arenago_avatar");
 }
 
-export function getStoredUser(): { id?: string; role: string; name: string; email?: string } | null {
+export function getStoredUser(): { id?: string; role: string; name: string; email?: string; avatarUrl?: string } | null {
   if (typeof window === "undefined") return null;
   const token = localStorage.getItem("arenago_token");
   const role = localStorage.getItem("arenago_role");
   const name = localStorage.getItem("arenago_name");
   const email = localStorage.getItem("arenago_email");
+  const avatarUrl = localStorage.getItem("arenago_avatar") || undefined;
   const id = localStorage.getItem("arenago_user_id") || undefined;
   if (!token || !role) return null;
-  return { id, role, name: name || "Usuário", email: email || undefined };
+  return { id, role, name: name || "Usuário", email: email || undefined, avatarUrl };
 }
 
 
@@ -517,7 +590,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(bodyPayload),
     });
-    setStoredToken(res.access_token, res.role, res.full_name, res.email || (!isJwt ? credentialOrEmail : undefined), res.user_id);
+    setStoredToken(res.access_token, res.role, res.full_name, res.email || (!isJwt ? credentialOrEmail : undefined), res.user_id, res.avatar_url);
     return res;
   },
 
@@ -619,6 +692,37 @@ export const api = {
     if (planTier) query.append("plan_tier", planTier);
     const qs = query.toString() ? `?${query.toString()}` : "";
     return request<AdminSubscription[]>(`/admin/subscriptions${qs}`);
+  },
+
+  async getAdminPlans(): Promise<AdminPlan[]> {
+    return request<AdminPlan[]>("/admin/plans");
+  },
+
+  async createAdminPlan(payload: CreateAdminPlanPayload): Promise<AdminPlan> {
+    return request<AdminPlan>("/admin/plans", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateAdminPlan(planId: string, payload: UpdateAdminPlanPayload): Promise<AdminPlan> {
+    return request<AdminPlan>(`/admin/plans/${planId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async toggleAdminPlanStatus(planId: string, isActive: boolean): Promise<any> {
+    return request(`/admin/plans/${planId}/status?is_active=${isActive}`, {
+      method: "PATCH",
+    });
+  },
+
+  async updateSubscriptionContract(subscriptionId: string, payload: UpdateSubscriptionContractPayload): Promise<any> {
+    return request(`/admin/subscriptions/${subscriptionId}/contract`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
   },
 
   async getAdminVenues(): Promise<AdminVenue[]> {
@@ -828,6 +932,19 @@ export const api = {
   async disconnectManagerPaymentAccount(venueId: string): Promise<{ success: boolean; message: string }> {
     return request<{ success: boolean; message: string }>(`/payments/manager/disconnect?venue_id=${venueId}`, {
       method: "DELETE",
+    });
+  },
+
+  async reconnectManagerPaymentAccount(venueId: string): Promise<{ success: boolean; message: string; connected?: boolean; account_email?: string; live_mode?: boolean }> {
+    return request<{ success: boolean; message: string; connected?: boolean; account_email?: string; live_mode?: boolean }>("/payments/manager/reconnect", {
+      method: "POST",
+      body: JSON.stringify({ venue_id: venueId }),
+    });
+  },
+
+  async testConfirmPayment(bookingId: string): Promise<{ success: boolean; booking_id: string; booking_status: string; payment_status: string; voucher_code: string }> {
+    return request<{ success: boolean; booking_id: string; booking_status: string; payment_status: string; voucher_code: string }>(`/payments/test-confirm/${bookingId}`, {
+      method: "POST",
     });
   },
 

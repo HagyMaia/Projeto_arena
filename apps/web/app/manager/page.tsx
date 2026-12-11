@@ -96,6 +96,59 @@ export default function ManagerDashboardPage() {
   const [editingContact, setEditingContact] = useState<WhatsAppContact | null>(null);
   const [contactFeedback, setContactFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   
+  const showNotification = (type: "success" | "error", text: string) => {
+    setContactFeedback({ type, text });
+    setTimeout(() => setContactFeedback(null), 4000);
+  };
+
+  // URL Parameter Detection for Mercado Pago OAuth callback and tab selection
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    const connectedParam = params.get("connected");
+    const codeParam = params.get("code");
+    const venueIdParam = params.get("venue_id");
+    const errorParam = params.get("error");
+    const errorDesc = params.get("error_description");
+
+    if (errorParam) {
+      showNotification("error", `Erro de autorização Mercado Pago: ${errorDesc || errorParam}`);
+    }
+
+    if (tabParam === "financial") {
+      setActiveTab("financial");
+    }
+
+    if (venueIdParam) {
+      setSelectedVenueId(venueIdParam);
+    }
+
+    if (connectedParam === "true") {
+      setActiveTab("financial");
+      showNotification("success", "Conta Mercado Pago conectada com sucesso!");
+      loadFinancialData(venueIdParam || undefined);
+    } else if (codeParam) {
+      setActiveTab("financial");
+      const targetV = venueIdParam || selectedVenueId;
+      if (targetV) {
+        api.connectManagerPaymentAccount(targetV, codeParam)
+          .then((res) => {
+            showNotification("success", res.message || "Conta Mercado Pago vinculada com sucesso!");
+            loadFinancialData(targetV);
+          })
+          .catch((err: any) => {
+            showNotification("error", err.message || "Erro ao conectar conta com código OAuth.");
+          });
+      }
+    }
+
+    if (connectedParam || codeParam || tabParam || errorParam) {
+      const cleanUrl = window.location.pathname;
+      window.history.replaceState({}, document.title, cleanUrl);
+    }
+  }, []);
+  
   // Contact Form
   const [contactForm, setContactForm] = useState<CreateWhatsAppContactPayload>({
     department: "Reservas",
@@ -106,51 +159,18 @@ export default function ManagerDashboardPage() {
     is_active: true
   });
 
-  // Fallback demo timeline if API is starting
-  const fallbackTimeline: ManagerTimelineResponse = {
+  // Timeline vazia por padrão
+  const emptyTimeline: ManagerTimelineResponse = {
     date: currentDate,
-    timeline: [
-      {
-        venue_id: "v1",
-        venue_name: "Beach Arena Itaim",
-        courts: [
-          {
-            court_id: "c1",
-            court_name: "Quadra Central 1 (Areia Coberta)",
-            sport_type: "BEACH_TENNIS",
-            surface: "Areia Especial Climatizada",
-            is_indoor: true,
-            slots: [
-              { hour: "08:00", end_hour: "09:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 150 },
-              { hour: "09:00", end_hour: "10:00", status: "BOOKED", color: "#0F172A", booking_id: "b1", customer_name: "Lucas Ferreira", booking_type: "ONLINE_SINGLE", label: "09:00 - 10:00 • Lucas Ferreira (avulsa)", total_amount: 150 },
-              { hour: "10:00", end_hour: "11:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 150 },
-              { hour: "11:00", end_hour: "12:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 150 },
-              { hour: "14:00", end_hour: "15:00", status: "BOOKED", color: "#0F172A", booking_id: "b2", customer_name: "Marcelo Rossi (Mensalista)", booking_type: "RECURRING_MONTHLY", label: "14:00 - 15:00 • Marcelo Rossi (mensalista)", total_amount: 150 },
-              { hour: "15:00", end_hour: "16:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 150 },
-              { hour: "18:00", end_hour: "19:00", status: "BOOKED", color: "#0F172A", booking_id: "b3", customer_name: "Renata Silveira", booking_type: "ONLINE_SINGLE", label: "18:00 - 19:00 • Renata Silveira (avulsa)", total_amount: 150 },
-              { hour: "19:00", end_hour: "20:00", status: "BOOKED", color: "#0F172A", booking_id: "b4", customer_name: "Turma Beach 4x4", booking_type: "ONLINE_SINGLE", label: "19:00 - 20:00 • Turma Beach 4x4 (avulsa)", total_amount: 150 },
-              { hour: "20:00", end_hour: "21:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 150 },
-            ]
-          },
-          {
-            court_id: "c2",
-            court_name: "Quadra 2 Externa Sol & Brisa",
-            sport_type: "BEACH_TENNIS",
-            surface: "Areia Branca Tratada",
-            is_indoor: false,
-            slots: [
-              { hour: "08:00", end_hour: "09:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 130 },
-              { hour: "09:00", end_hour: "10:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 130 },
-              { hour: "10:00", end_hour: "11:00", status: "BOOKED", color: "#0F172A", booking_id: "b5", customer_name: "Felipe Andreoli", booking_type: "ONLINE_SINGLE", label: "10:00 - 11:00 • Felipe Andreoli (avulsa)", total_amount: 130 },
-              { hour: "16:00", end_hour: "17:00", status: "BOOKED", color: "#0F172A", booking_id: "b6", customer_name: "Gabriel Medina Friends", booking_type: "ONLINE_SINGLE", label: "16:00 - 17:00 • Gabriel Medina (avulsa)", total_amount: 130 },
-              { hour: "17:00", end_hour: "18:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 130 },
-              { hour: "18:00", end_hour: "19:00", status: "AVAILABLE", color: "#059669", label: "Disponível • Horário livre", hourly_rate: 130 },
-              { hour: "19:00", end_hour: "20:00", status: "BOOKED", color: "#0F172A", booking_id: "b7", customer_name: "Torneio Noturno", booking_type: "ONLINE_SINGLE", label: "19:00 - 20:00 • Torneio Noturno", total_amount: 130 },
-            ]
-          }
-        ]
-      }
-    ]
+    timeline: []
+  };
+
+  const defaultStats = {
+    today: currentDate,
+    total_bookings_today: 0,
+    revenue_today: 0,
+    occupancy_rate_percentage: 0,
+    active_courts_count: 0,
   };
 
   const loadData = async () => {
@@ -179,19 +199,13 @@ export default function ManagerDashboardPage() {
       if (tData) {
         setTimelineData(tData);
       } else {
-        setTimelineData(fallbackTimeline);
+        setTimelineData(emptyTimeline);
       }
 
       if (sData) {
         setStats(sData);
       } else {
-        setStats({
-          today: currentDate,
-          total_bookings_today: 18,
-          revenue_today: 2450.0,
-          occupancy_rate_percentage: 68.5,
-          active_courts_count: 4,
-        });
+        setStats(defaultStats);
       }
 
       if (vData && vData.length > 0) {
@@ -205,14 +219,8 @@ export default function ManagerDashboardPage() {
         }
       }
     } catch {
-      setTimelineData(fallbackTimeline);
-      setStats({
-        today: currentDate,
-        total_bookings_today: 18,
-        revenue_today: 2450.0,
-        occupancy_rate_percentage: 68.5,
-        active_courts_count: 4,
-      });
+      setTimelineData(emptyTimeline);
+      setStats(defaultStats);
     } finally {
       setLoading(false);
     }
@@ -256,86 +264,15 @@ export default function ManagerDashboardPage() {
       } else {
         setFinancialOverview({
           metrics: {
-            gross_revenue: 2840.0,
-            net_revenue: 2755.0,
-            platform_fees: 85.0,
-            count_paid: 14,
-            count_pending: 2,
-            count_refunded: 1,
-            total_transactions: 17
+            gross_revenue: 0.0,
+            net_revenue: 0.0,
+            platform_fees: 0.0,
+            count_paid: 0,
+            count_pending: 0,
+            count_refunded: 0,
+            total_transactions: 0
           },
-          transactions: [
-            {
-              payment_id: "pay-1",
-              booking_id: "b1",
-              booking_code: "AG-B1A98F",
-              amount: 150.0,
-              platform_fee: 4.5,
-              net_amount: 145.5,
-              payment_method: "PIX",
-              status: "PAID",
-              payer_name: "Lucas Ferreira",
-              payer_email: "lucas.ferreira@gmail.com",
-              court_name: "Quadra Central 1",
-              start_time: "09:00",
-              end_time: "10:00",
-              paid_at: "Hoje às 08:55",
-              created_at: "Hoje às 08:52",
-              mp_payment_id: "MP-98472918"
-            },
-            {
-              payment_id: "pay-2",
-              booking_id: "b3",
-              booking_code: "AG-E7832C",
-              amount: 150.0,
-              platform_fee: 4.5,
-              net_amount: 145.5,
-              payment_method: "PIX",
-              status: "PAID",
-              payer_name: "Renata Silveira",
-              payer_email: "renata.silveira@uol.com.br",
-              court_name: "Quadra Central 1",
-              start_time: "18:00",
-              end_time: "19:00",
-              paid_at: "Hoje às 11:20",
-              created_at: "Hoje às 11:18",
-              mp_payment_id: "MP-98473022"
-            },
-            {
-              payment_id: "pay-3",
-              booking_id: "b4",
-              booking_code: "AG-C49201",
-              amount: 150.0,
-              platform_fee: 4.5,
-              net_amount: 145.5,
-              payment_method: "CREDIT_CARD",
-              status: "PAID",
-              payer_name: "Turma Beach 4x4",
-              payer_email: "marcelo.beach@gmail.com",
-              court_name: "Quadra Central 1",
-              start_time: "19:00",
-              end_time: "20:00",
-              paid_at: "Hoje às 12:45",
-              created_at: "Hoje às 12:43",
-              mp_payment_id: "MP-98473551"
-            },
-            {
-              payment_id: "pay-4",
-              booking_id: "b5",
-              booking_code: "AG-F12093",
-              amount: 130.0,
-              platform_fee: 3.9,
-              net_amount: 126.1,
-              payment_method: "PIX",
-              status: "PENDING",
-              payer_name: "Felipe Andreoli",
-              payer_email: "felipe.andreoli@hotmail.com",
-              court_name: "Quadra 2 Externa",
-              start_time: "10:00",
-              end_time: "11:00",
-              created_at: "Hoje às 14:10"
-            }
-          ]
+          transactions: []
         });
       }
 
@@ -343,12 +280,11 @@ export default function ManagerDashboardPage() {
         setPaymentAccount(account);
       } else {
         setPaymentAccount({
-          connected: true,
-          account_name: "Beach Arena Itaim - Financeiro",
-          account_email: "financeiro@beacharenaitaim.com.br",
-          public_key: "APP_USR-782194829104812-092",
+          connected: false,
+          account_name: "",
+          account_email: "",
+          public_key: "",
           live_mode: false,
-          connected_at: "Hoje às 10:00"
         });
       }
     } catch (e) {
@@ -364,12 +300,18 @@ export default function ManagerDashboardPage() {
     }
   }, [activeTab, financialFilter]);
 
-  const handleConnectPaymentAccount = async () => {
+  const handleConnectPaymentAccount = async (useOAuth = false) => {
     const targetVenueId = selectedVenueId || (managerVenues[0]?.id);
     if (!targetVenueId) {
       showNotification("error", "Selecione uma arena antes de configurar.");
       return;
     }
+
+    if (useOAuth && paymentAccount?.auth_url) {
+      window.location.href = paymentAccount.auth_url;
+      return;
+    }
+
     setActionLoading(true);
     try {
       const res = await api.connectManagerPaymentAccount(targetVenueId);
@@ -377,6 +319,24 @@ export default function ManagerDashboardPage() {
       loadFinancialData(targetVenueId);
     } catch (err: any) {
       showNotification("error", err.message || "Erro ao conectar Mercado Pago.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleReconnectPaymentAccount = async () => {
+    const targetVenueId = selectedVenueId || (managerVenues[0]?.id);
+    if (!targetVenueId) {
+      showNotification("error", "Selecione uma arena antes de configurar.");
+      return;
+    }
+    setActionLoading(true);
+    try {
+      const res = await api.reconnectManagerPaymentAccount(targetVenueId);
+      showNotification("success", res.message || "Conexão Mercado Pago revalidada com sucesso!");
+      loadFinancialData(targetVenueId);
+    } catch (err: any) {
+      showNotification("error", err.message || "Erro ao revalidar Mercado Pago.");
     } finally {
       setActionLoading(false);
     }
@@ -443,10 +403,6 @@ export default function ManagerDashboardPage() {
   };
 
   // WhatsApp Actions
-  const showNotification = (type: "success" | "error", text: string) => {
-    setContactFeedback({ type, text });
-    setTimeout(() => setContactFeedback(null), 4000);
-  };
 
   const handleOpenAddContact = () => {
     setEditingContact(null);
@@ -1195,7 +1151,7 @@ export default function ManagerDashboardPage() {
                     <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block">Conta Recebedora</span>
                       <strong className="text-slate-800 dark:text-slate-100 truncate block mt-0.5 font-mono">
-                        {paymentAccount.account_email || "gestor@mercadopago.com"}
+                        {paymentAccount.account_email || "Conta conectada"}
                       </strong>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
@@ -1229,7 +1185,7 @@ export default function ManagerDashboardPage() {
                     <button
                       type="button"
                       disabled={actionLoading}
-                      onClick={handleConnectPaymentAccount}
+                      onClick={handleReconnectPaymentAccount}
                       className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200 dark:border-slate-700 transition flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5 text-emerald-500" />
@@ -1246,15 +1202,28 @@ export default function ManagerDashboardPage() {
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={actionLoading}
-                    onClick={handleConnectPaymentAccount}
-                    className="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md shadow-emerald-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Conectar Mercado Pago Oficial</span>
-                  </button>
+                  <div className="flex flex-col gap-2">
+                    {paymentAccount?.auth_url && (
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={() => handleConnectPaymentAccount(true)}
+                        className="w-full py-3 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-md shadow-sky-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        <span>Autorizar via Mercado Pago</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleConnectPaymentAccount(false)}
+                      className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Conectar Sandbox / Teste</span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -1369,18 +1338,18 @@ export default function ManagerDashboardPage() {
 
             {/* Table Content */}
             {financialLoading ? (
-              <div className="p-12 text-center text-xs text-slate-500">
+              <div className="p-12 text-center text-xs text-slate-500 dark:text-slate-300">
                 <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-emerald-500" />
                 Carregando movimentações financeiras...
               </div>
             ) : (!financialOverview?.transactions || financialOverview.transactions.length === 0) ? (
-              <div className="p-12 text-center text-xs text-slate-500">
+              <div className="p-12 text-center text-xs text-slate-500 dark:text-slate-300">
                 Nenhuma transação encontrada para os filtros selecionados.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200 dark:border-slate-800">
+                  <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 uppercase text-[10px] font-bold tracking-wider border-b border-slate-200 dark:border-slate-800">
                     <tr>
                       <th className="px-4 py-3">Código / MP ID</th>
                       <th className="px-4 py-3">Jogador</th>

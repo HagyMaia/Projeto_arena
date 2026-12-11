@@ -48,6 +48,51 @@ def decrypt_token(encrypted_token: str) -> str:
 
 class MercadoPagoService:
     BASE_URL = "https://api.mercadopago.com"
+    _simulated_payments: Dict[str, Dict[str, Any]] = {}
+
+    @classmethod
+    def register_simulated_payment(cls, mp_payment_id: str, amount: float, status: str = "pending") -> Dict[str, Any]:
+        info = {
+            "id": mp_payment_id,
+            "status": status,
+            "status_detail": "pending_waiting_transfer" if status == "pending" else "accredited",
+            "currency_id": "BRL",
+            "transaction_amount": float(amount),
+            "date_created": datetime.now(timezone.utc).isoformat()
+        }
+        if status == "approved":
+            info["date_approved"] = datetime.now(timezone.utc).isoformat()
+        cls._simulated_payments[mp_payment_id] = info
+        return info
+
+    @classmethod
+    def simulate_payment_approval(cls, mp_payment_id: str, amount: Optional[float] = None) -> Dict[str, Any]:
+        existing = cls._simulated_payments.get(mp_payment_id, {})
+        trans_amount = amount if amount is not None else existing.get("transaction_amount", 100.0)
+        info = {
+            "id": mp_payment_id,
+            "status": "approved",
+            "status_detail": "accredited",
+            "currency_id": "BRL",
+            "transaction_amount": float(trans_amount),
+            "date_approved": datetime.now(timezone.utc).isoformat()
+        }
+        cls._simulated_payments[mp_payment_id] = info
+        return info
+
+    @classmethod
+    def simulate_payment_cancellation(cls, mp_payment_id: str) -> Dict[str, Any]:
+        existing = cls._simulated_payments.get(mp_payment_id, {})
+        info = {
+            "id": mp_payment_id,
+            "status": "cancelled",
+            "status_detail": "by_user",
+            "currency_id": "BRL",
+            "transaction_amount": existing.get("transaction_amount", 100.0),
+            "date_cancelled": datetime.now(timezone.utc).isoformat()
+        }
+        cls._simulated_payments[mp_payment_id] = info
+        return info
 
     @classmethod
     def get_oauth_authorization_url(cls, venue_id: str, state_token: str) -> str:
@@ -115,6 +160,71 @@ class MercadoPagoService:
                 "account_email": data.get("email"),
                 "account_name": data.get("name") or "Conta Mercado Pago"
             }
+
+    @classmethod
+    async def refresh_access_token(cls, refresh_token: str) -> Optional[Dict[str, Any]]:
+        """
+        Renova o access_token usando o refresh_token oficial.
+        """
+        if not refresh_token or refresh_token.startswith("TEST-") or settings.MERCADOPAGO_SANDBOX:
+            return {
+                "access_token": f"TEST-ACCESS-TOKEN-REFRESHED",
+                "refresh_token": refresh_token,
+                "public_key": "TEST-PUBLIC-KEY-ARENAGO"
+            }
+
+        payload = {
+            "client_secret": settings.MERCADOPAGO_CLIENT_SECRET,
+            "client_id": settings.MERCADOPAGO_CLIENT_ID,
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token
+        }
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(f"{cls.BASE_URL}/oauth/token", data=payload)
+                if resp.status_code == 200:
+                    return resp.json()
+        except Exception as e:
+            logger.error(f"Erro ao renovar token Mercado Pago: {e}")
+        return None
+
+    @classmethod
+    async def validate_account_credentials(cls, access_token: str) -> Dict[str, Any]:
+        """
+        Valida se o access_token do gestor é válido e possui permissões necessárias.
+        """
+        if not access_token or access_token.startswith("TEST-") or settings.MERCADOPAGO_SANDBOX:
+            return {
+                "valid": True,
+                "sandbox": True,
+                "account_id": "test_account",
+                "message": "Credenciais válidas (modo sandbox/teste)."
+            }
+
+        headers = {"Authorization": f"Bearer {access_token}"}
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(f"{cls.BASE_URL}/users/me", headers=headers)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    return {
+                        "valid": True,
+                        "sandbox": False,
+                        "account_id": str(data.get("id")),
+                        "email": data.get("email"),
+                        "first_name": data.get("first_name"),
+                        "last_name": data.get("last_name"),
+                        "message": "Credenciais do Mercado Pago validadas com sucesso."
+                    }
+                return {
+                    "valid": False,
+                    "sandbox": False,
+                    "error_code": resp.status_code,
+                    "message": f"Token inválido ou expirado (HTTP {resp.status_code})."
+                }
+        except Exception as e:
+            logger.error(f"Erro ao validar credenciais do Mercado Pago: {e}")
+            return {"valid": False, "error": str(e), "message": "Falha de conexão com a API do Mercado Pago."}
 
     @classmethod
     async def create_pix_payment(
@@ -191,9 +301,11 @@ class MercadoPagoService:
             f"62240520ARENAGO{booking_code}PAYMENT6304"
         )
         qr_image_url = f"https://api.qrserver.com/v1/create-qr-code/?size=280x280&data={pix_code}"
+        sim_id = f"mp_pix_{booking_id[:8]}"
+        cls.register_simulated_payment(sim_id, float(amount), status="pending")
 
         return {
-            "mp_payment_id": f"mp_pix_{booking_id[:8]}",
+            "mp_payment_id": sim_id,
             "status": "pending",
             "pix_code": pix_code,
             "pix_qr_code": qr_image_url,
@@ -324,16 +436,19 @@ class MercadoPagoService:
         Consulta o status oficial do pagamento diretamente na API do Mercado Pago.
         NUNCA confia em alegações ou retornos do cliente!
         """
+        if mp_payment_id in cls._simulated_payments:
+            return cls._simulated_payments[mp_payment_id]
+
         token = access_token or settings.MERCADOPAGO_ACCESS_TOKEN
         if not token or token.startswith("TEST-") or mp_payment_id.startswith("mp_"):
-            # Para ambiente de teste / simulado
+            # Para ambiente de teste / simulado não cadastrado
             return {
                 "id": mp_payment_id,
-                "status": "approved",
-                "status_detail": "accredited",
+                "status": "pending",
+                "status_detail": "pending_waiting_transfer",
                 "currency_id": "BRL",
                 "transaction_amount": 100.0,
-                "date_approved": datetime.now(timezone.utc).isoformat()
+                "date_created": datetime.now(timezone.utc).isoformat()
             }
 
         headers = {"Authorization": f"Bearer {token}"}

@@ -12,10 +12,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_password_hash, require_roles
 from app.models.arena_request import ArenaRequest
 from app.models.organization import Organization, OrganizationMember
+from app.models.payment import VenuePaymentAccount
 from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
@@ -24,6 +26,7 @@ from app.schemas.arena_request import (
     ArenaRequestDecisionPayload,
     ArenaRequestResponse,
 )
+from app.services.mercadopago_service import encrypt_token
 
 router = APIRouter(prefix="/arena-requests", tags=["Solicitações de Cadastro de Arenas"])
 
@@ -155,7 +158,7 @@ async def submit_arena_request(
         state=data.state.strip().upper() if data.state else "AM",
         sports_modalities=modalities_json,
         court_count=data.court_count,
-        operating_hours_info=data.operating_hours_info.strip() if data.operating_hours_info else None,
+        operating_hours_info=(data.operating_hours_info or data.operating_hours_description or "").strip() or None,
         additional_notes=data.additional_notes.strip() if data.additional_notes else None,
     )
 
@@ -236,15 +239,21 @@ async def approve_arena_request(
     if slug_check.scalar_one_or_none():
         base_slug = f"{base_slug}-{uuid.uuid4().hex[:4]}"
 
-    # 2. Criar Organização
-    org = Organization(
-        name=f"{req.arena_name} Gestão Esportiva",
-        document_number=req.document_number,
-        phone=req.whatsapp,
-        email=req.email
-    )
-    db.add(org)
-    await db.flush()
+    # 2. Criar ou Recuperar Organização
+    org = None
+    if req.document_number:
+        org_check = await db.execute(select(Organization).where(Organization.document_number == req.document_number))
+        org = org_check.scalar_one_or_none()
+    
+    if not org:
+        org = Organization(
+            name=f"{req.arena_name} Gestão Esportiva",
+            document_number=req.document_number,
+            phone=req.whatsapp,
+            email=req.email
+        )
+        db.add(org)
+        await db.flush()
 
     # 3. Criar ou Atualizar Usuário Gestor
     user_res = await db.execute(select(User).where(User.email == req.email))
@@ -387,7 +396,24 @@ async def approve_arena_request(
         )
         db.add(court)
 
-    # 9. Atualizar Status da Solicitação
+    # 9. Inicializar Conta de Pagamento (Mercado Pago) da Arena
+    existing_acc = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue.id))
+    if not existing_acc.scalar_one_or_none():
+        payment_account = VenuePaymentAccount(
+            venue_id=venue.id,
+            provider="MERCADOPAGO",
+            status="CONNECTED" if settings.MERCADOPAGO_SANDBOX else "DISCONNECTED",
+            account_email=req.email,
+            account_name=f"{req.arena_name} - Recebimentos",
+            encrypted_access_token=encrypt_token(f"TEST-ACCESS-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
+            encrypted_refresh_token=encrypt_token(f"TEST-REFRESH-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
+            public_key="TEST-PUBLIC-KEY-ARENAGO" if settings.MERCADOPAGO_SANDBOX else None,
+            live_mode=False,
+            connected_at=datetime.now(timezone.utc) if settings.MERCADOPAGO_SANDBOX else None
+        )
+        db.add(payment_account)
+
+    # 10. Atualizar Status da Solicitação
     admin_id = payload.get("sub") if payload else None
     req.status = "APPROVED"
     req.converted_venue_id = venue.id

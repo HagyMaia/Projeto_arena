@@ -8,12 +8,20 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_password_hash, require_roles
 from app.models.organization import Organization, OrganizationMember
+from app.models.payment import VenuePaymentAccount
 from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
+from app.schemas.subscription import (
+    CustomContractUpdate,
+    PlanCreate,
+    PlanResponse,
+    PlanUpdate,
+)
 from app.schemas.venue import (
     CourtPricingUpdate,
     VenueWithOwnerCreate,
@@ -22,6 +30,7 @@ from app.schemas.venue import (
     WhatsAppContactResponse,
     WhatsAppContactUpdate,
 )
+from app.services.mercadopago_service import encrypt_token
 
 router = APIRouter(prefix="/admin", tags=["Super Admin SaaS"])
 
@@ -42,24 +51,34 @@ async def get_saas_metrics(
     )
     active_subscriptions = active_sub_res.scalar() or 0
 
+    cancelled_sub_res = await db.execute(
+        select(func.count(Subscription.id)).where(Subscription.status == "CANCELLED")
+    )
+    cancelled_subscriptions = cancelled_sub_res.scalar() or 0
+
     mrr_res = await db.execute(
         select(func.sum(Subscription.mrr_amount)).where(Subscription.status == "ACTIVE")
     )
     total_mrr = mrr_res.scalar() or Decimal("0.00")
 
+    churn_rate = round((cancelled_subscriptions / total_subscriptions * 100), 1) if total_subscriptions > 0 else 0.0
+
+    # Crescimento do MRR baseado em assinaturas ativas
+    mrr_growth = round((active_subscriptions / total_subscriptions * 100), 1) if total_subscriptions > 0 else 0.0
+
     return {
-        "total_subscriptions": max(total_subscriptions, 1247), # Base demonstrativa
-        "active_subscriptions": max(active_subscriptions, 1089),
-        "monthly_recurring_revenue": float(max(total_mrr, Decimal("124580.00"))),
-        "churn_rate_percentage": 2.3,
-        "mrr_growth_percentage": 12.5
+        "total_subscriptions": total_subscriptions,
+        "active_subscriptions": active_subscriptions,
+        "monthly_recurring_revenue": float(total_mrr),
+        "churn_rate_percentage": churn_rate,
+        "mrr_growth_percentage": mrr_growth
     }
 
 
 @router.get("/subscriptions")
 async def list_subscriptions(
     status: Optional[str] = Query(None, description="Filtrar por status: ACTIVE, TRIAL, CANCELLED, PAST_DUE"),
-    plan_tier: Optional[str] = Query(None, description="Filtrar por plano: STARTER, PRO, BUSINESS, ENTERPRISE"),
+    plan_tier: Optional[str] = Query(None, description="Filtrar por plano: STARTER, PRO, BUSINESS, ENTERPRISE, START, PREMIUM, FLEX, FUNDADOR"),
     payload: dict = Depends(require_roles("SUPERADMIN")),
     db: AsyncSession = Depends(get_db)
 ):
@@ -76,32 +95,192 @@ async def list_subscriptions(
 
     items = []
     for s in subs:
+        effective_commission = (
+            float(s.custom_commission_percentage)
+            if (s.is_custom_contract and s.custom_commission_percentage is not None)
+            else float(s.plan.commission_percentage if s.plan else 0.0)
+        )
+        effective_price = (
+            float(s.custom_monthly_price)
+            if (s.is_custom_contract and s.custom_monthly_price is not None)
+            else float(s.mrr_amount)
+        )
+
         items.append({
             "id": s.id,
+            "organization_id": s.organization_id,
             "organization_name": s.organization.name if s.organization else "Organização",
             "document_number": s.organization.document_number if s.organization else None,
+            "plan_id": s.plan_id,
             "plan_name": s.plan.name if s.plan else "Plano",
             "plan_tier": s.plan.tier if s.plan else "PRO",
             "status": s.status,
             "billing_cycle": s.billing_cycle,
             "current_period_end": s.current_period_end.isoformat(),
-            "mrr_amount": float(s.mrr_amount)
+            "mrr_amount": float(s.mrr_amount),
+            "is_custom_contract": bool(s.is_custom_contract),
+            "custom_monthly_price": float(s.custom_monthly_price) if s.custom_monthly_price is not None else None,
+            "custom_commission_percentage": float(s.custom_commission_percentage) if s.custom_commission_percentage is not None else None,
+            "custom_max_courts": s.custom_max_courts,
+            "setup_fee": float(s.setup_fee) if s.setup_fee is not None else 0.0,
+            "trial_end_date": s.trial_end_date.isoformat() if s.trial_end_date else None,
+            "due_day": s.due_day or 10,
+            "effective_commission_percentage": effective_commission,
+            "effective_monthly_price": effective_price
         })
 
-    # Adicionar itens complementares para visualização completa estilo tabela Motiff
-    if len(items) < 5:
-        demo_items = [
-            {"id": "demo-1", "organization_name": "TechCorp Sports Arena", "document_number": "11.222.333/0001-44", "plan_name": "Enterprise", "plan_tier": "ENTERPRISE", "status": "ACTIVE", "billing_cycle": "ANNUAL", "current_period_end": "2026-12-15T00:00:00Z", "mrr_amount": 12450.0},
-            {"id": "demo-2", "organization_name": "DataFlow Society & Padel", "document_number": "22.333.444/0001-55", "plan_name": "Professional", "plan_tier": "PRO", "status": "ACTIVE", "billing_cycle": "MONTHLY", "current_period_end": "2026-11-01T00:00:00Z", "mrr_amount": 8900.0},
-            {"id": "demo-3", "organization_name": "CloudSync Complexo Esportivo", "document_number": "33.444.555/0001-66", "plan_name": "Enterprise", "plan_tier": "ENTERPRISE", "status": "ACTIVE", "billing_cycle": "ANNUAL", "current_period_end": "2027-01-08T00:00:00Z", "mrr_amount": 10200.0},
-            {"id": "demo-4", "organization_name": "InnovateLab Beach Club", "document_number": "44.555.666/0001-77", "plan_name": "Professional", "plan_tier": "PRO", "status": "TRIAL", "billing_cycle": "MONTHLY", "current_period_end": "2026-11-15T00:00:00Z", "mrr_amount": 6750.0},
-            {"id": "demo-5", "organization_name": "NextGen Arenas Brasil", "document_number": "55.666.777/0001-88", "plan_name": "Business", "plan_tier": "BUSINESS", "status": "ACTIVE", "billing_cycle": "QUARTERLY", "current_period_end": "2026-12-01T00:00:00Z", "mrr_amount": 5400.0},
-            {"id": "demo-6", "organization_name": "Digital Dynamics Quadras", "document_number": "66.777.888/0001-99", "plan_name": "Professional", "plan_tier": "PRO", "status": "CANCELLED", "billing_cycle": "MONTHLY", "current_period_end": "2026-10-31T00:00:00Z", "mrr_amount": 0.0},
-            {"id": "demo-7", "organization_name": "SmartData Group Arena", "document_number": "77.888.999/0001-00", "plan_name": "Starter", "plan_tier": "STARTER", "status": "PAST_DUE", "billing_cycle": "MONTHLY", "current_period_end": "2026-10-28T00:00:00Z", "mrr_amount": 2900.0},
-        ]
-        items.extend(demo_items)
-
     return items
+
+
+@router.get("/plans", response_model=List[PlanResponse])
+async def list_admin_plans(
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Lista todos os planos comerciais do SaaS.
+    """
+    query = select(Plan).order_by(Plan.monthly_price.asc())
+    res = await db.execute(query)
+    return res.scalars().all()
+
+
+@router.post("/plans", response_model=PlanResponse, status_code=status.HTTP_201_CREATED)
+async def create_admin_plan(
+    data: PlanCreate,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Cria um novo plano comercial no SaaS.
+    """
+    existing = await db.execute(select(Plan).where(Plan.tier == data.tier.upper()))
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail=f"Já existe um plano com o tier '{data.tier}'.")
+
+    plan = Plan(
+        tier=data.tier.upper(),
+        name=data.name,
+        description=data.description,
+        commercial_modality=data.commercial_modality.upper(),
+        monthly_price=data.monthly_price,
+        max_courts=data.max_courts,
+        commission_percentage=data.commission_percentage,
+        setup_fee=data.setup_fee,
+        trial_days=data.trial_days,
+        promo_months=data.promo_months,
+        features=data.features,
+        is_active=data.is_active
+    )
+    db.add(plan)
+    await db.commit()
+    await db.refresh(plan)
+    return plan
+
+
+@router.put("/plans/{plan_id}", response_model=PlanResponse)
+async def update_admin_plan(
+    plan_id: str,
+    data: PlanUpdate,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Edita as regras comerciais de um plano existente.
+    """
+    res = await db.execute(select(Plan).where(Plan.id == plan_id))
+    plan = res.scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plano não encontrado.")
+
+    update_dict = data.model_dump(exclude_unset=True)
+    for field, value in update_dict.items():
+        if field == "commercial_modality" and value:
+            value = value.upper()
+        setattr(plan, field, value)
+
+    await db.commit()
+    await db.refresh(plan)
+    return plan
+
+
+@router.patch("/plans/{plan_id}/status")
+async def toggle_plan_status(
+    plan_id: str,
+    is_active: bool = Query(..., description="Ativar ou desativar plano"),
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Ativa ou desativa um plano comercial.
+    """
+    res = await db.execute(select(Plan).where(Plan.id == plan_id))
+    plan = res.scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plano não encontrado.")
+
+    plan.is_active = is_active
+    await db.commit()
+    return {"id": plan.id, "name": plan.name, "is_active": plan.is_active}
+
+
+@router.patch("/subscriptions/{subscription_id}/contract")
+async def update_subscription_contract(
+    subscription_id: str,
+    data: CustomContractUpdate,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Personaliza o contrato de uma arena/organização específica (comissão customizada, mensalidade, vencimento, limite de quadras).
+    """
+    res = await db.execute(
+        select(Subscription)
+        .where(Subscription.id == subscription_id)
+        .options(selectinload(Subscription.plan), selectinload(Subscription.organization))
+    )
+    sub = res.scalar_one_or_none()
+    if not sub:
+        raise HTTPException(status_code=404, detail="Assinatura não encontrada.")
+
+    sub.is_custom_contract = data.is_custom_contract
+    if data.custom_monthly_price is not None:
+        sub.custom_monthly_price = data.custom_monthly_price
+        sub.mrr_amount = data.custom_monthly_price
+    if data.custom_commission_percentage is not None:
+        sub.custom_commission_percentage = data.custom_commission_percentage
+    if data.custom_max_courts is not None:
+        sub.custom_max_courts = data.custom_max_courts
+    if data.setup_fee is not None:
+        sub.setup_fee = data.setup_fee
+    if data.trial_end_date is not None:
+        sub.trial_end_date = data.trial_end_date
+    if data.due_day is not None:
+        sub.due_day = data.due_day
+    if data.status is not None:
+        sub.status = data.status.upper()
+    if data.plan_id:
+        plan_check = await db.execute(select(Plan).where(Plan.id == data.plan_id))
+        new_plan = plan_check.scalar_one_or_none()
+        if new_plan:
+            sub.plan_id = new_plan.id
+            if not sub.is_custom_contract or sub.custom_monthly_price is None:
+                sub.mrr_amount = new_plan.monthly_price
+
+    await db.commit()
+    await db.refresh(sub)
+    return {
+        "id": sub.id,
+        "organization_name": sub.organization.name if sub.organization else None,
+        "is_custom_contract": sub.is_custom_contract,
+        "custom_monthly_price": float(sub.custom_monthly_price) if sub.custom_monthly_price is not None else None,
+        "custom_commission_percentage": float(sub.custom_commission_percentage) if sub.custom_commission_percentage is not None else None,
+        "custom_max_courts": sub.custom_max_courts,
+        "due_day": sub.due_day,
+        "mrr_amount": float(sub.mrr_amount),
+        "status": sub.status,
+        "message": "Contrato customizado atualizado com sucesso!"
+    }
 
 
 @router.get("/venues")
@@ -276,6 +455,7 @@ async def delete_venue_logical(
 
 
 @router.post("/venues", status_code=status.HTTP_201_CREATED)
+@router.post("/venues-with-owner", status_code=status.HTTP_201_CREATED, include_in_schema=False)
 async def create_venue_with_owner(
     data: VenueWithOwnerCreate,
     payload: dict = Depends(require_roles("SUPERADMIN")),
@@ -359,7 +539,9 @@ async def create_venue_with_owner(
         cover_image_url=data.cover_image_url or "https://images.unsplash.com/photo-1595435934249-5df7ed86e1c0?auto=format&fit=crop&w=800&q=80",
         rating_average=5.0,
         rating_count=1,
-        is_active=True
+        is_active=True,
+        is_published=True,
+        is_deleted=False
     )
     db.add(venue)
     await db.flush()
@@ -368,15 +550,65 @@ async def create_venue_with_owner(
     for day in range(7):
         db.add(OperatingHour(venue_id=venue.id, day_of_week=day, open_time=time(7, 0), close_time=time(23, 0)))
 
-    # 7. Criar quadras iniciais
+    # 7. Contato de WhatsApp Oficial da Arena
+    db.add(WhatsAppContact(
+        venue_id=venue.id,
+        department="Reservas & Atendimento",
+        label="WhatsApp Oficial da Arena",
+        phone_number=data.phone or data.owner_phone or "5592984923316",
+        custom_message=f"Olá! Gostaria de informações sobre horários na {data.name}.",
+        is_primary=True,
+        is_active=True
+    ))
+
+    # 8. Mapeamento de normalização de esportes e superfícies
+    sport_map = {
+        "futebol": "FOOTBALL",
+        "futebol society": "FOOTBALL",
+        "society": "FOOTBALL",
+        "football": "FOOTBALL",
+        "beach tennis": "BEACH_TENNIS",
+        "beach_tennis": "BEACH_TENNIS",
+        "padel": "PADEL",
+        "tênis": "TENNIS",
+        "tenis": "TENNIS",
+        "tennis": "TENNIS",
+        "futsal": "FUTSAL",
+        "vôlei": "VOLLEYBALL",
+        "volei": "VOLLEYBALL",
+        "vôlei de praia": "VOLLEYBALL",
+        "volei de praia": "VOLLEYBALL",
+        "volleyball": "VOLLEYBALL",
+        "futevôlei": "BEACH_TENNIS",
+        "futevolei": "BEACH_TENNIS",
+        "basquete": "BASKETBALL",
+        "basketball": "BASKETBALL",
+    }
+    surface_map = {
+        "grama sintética": "SYNTHETIC_GRASS",
+        "grama sintetica": "SYNTHETIC_GRASS",
+        "grama": "NATURAL_GRASS",
+        "areia": "SAND",
+        "areia tratada": "SAND",
+        "piso duro": "HARD_COURT",
+        "rápida": "HARD_COURT",
+        "saibro": "CLAY",
+        "madeira": "PARQUET_WOOD",
+        "vinil": "VINYL",
+        "vidro e carpete": "SYNTHETIC_GRASS",
+    }
+
+    # 9. Criar quadras iniciais
     created_courts = []
     if data.courts and len(data.courts) > 0:
         for c_data in data.courts:
+            clean_sport = sport_map.get(c_data.sport_type.strip().lower(), c_data.sport_type.upper().strip())
+            clean_surface = surface_map.get(c_data.surface.strip().lower(), c_data.surface.strip())
             court = Court(
                 venue_id=venue.id,
                 name=c_data.name,
-                sport_type=c_data.sport_type,
-                surface=c_data.surface,
+                sport_type=clean_sport,
+                surface=clean_surface,
                 is_indoor=c_data.is_indoor,
                 default_hourly_rate=c_data.default_hourly_rate,
                 discount_percentage=c_data.discount_percentage or Decimal("0.00"),
@@ -409,6 +641,23 @@ async def create_venue_with_owner(
             db.add(CourtImage(court_id=court.id, image_url=venue.cover_image_url, sort_order=0))
         created_courts.append(court)
 
+    # 10. Inicializar Conta de Pagamento (Mercado Pago) da Arena
+    existing_acc = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue.id))
+    if not existing_acc.scalar_one_or_none():
+        payment_account = VenuePaymentAccount(
+            venue_id=venue.id,
+            provider="MERCADOPAGO",
+            status="CONNECTED" if settings.MERCADOPAGO_SANDBOX else "DISCONNECTED",
+            account_email=data.owner_email,
+            account_name=f"{data.name} - Recebimentos",
+            encrypted_access_token=encrypt_token(f"TEST-ACCESS-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
+            encrypted_refresh_token=encrypt_token(f"TEST-REFRESH-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
+            public_key="TEST-PUBLIC-KEY-ARENAGO" if settings.MERCADOPAGO_SANDBOX else None,
+            live_mode=False,
+            connected_at=datetime.now(timezone.utc) if settings.MERCADOPAGO_SANDBOX else None
+        )
+        db.add(payment_account)
+
     await db.commit()
 
     return {
@@ -419,6 +668,11 @@ async def create_venue_with_owner(
         "owner_name": owner_user.full_name,
         "owner_email": owner_user.email,
         "courts_count": len(created_courts),
+        "venue": {
+            "id": venue.id,
+            "name": venue.name,
+            "slug": venue.slug
+        },
         "message": f"Arena '{venue.name}' e dono '{owner_user.full_name}' cadastrados com sucesso!"
     }
 

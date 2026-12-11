@@ -4,6 +4,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.security import get_password_hash
 from app.models.booking import Booking
 from app.models.organization import Organization, OrganizationMember
@@ -15,8 +16,109 @@ from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppCo
 logger = logging.getLogger(__name__)
 
 
+COMMERCIAL_PLANS_V4 = [
+    {
+        "tier": "START",
+        "name": "Plano Start",
+        "description": "Ideal para arenas iniciantes com até 2 quadras e isenção total de comissão por reserva.",
+        "commercial_modality": "FIXED",
+        "monthly_price": Decimal("99.90"),
+        "max_courts": 2,
+        "commission_percentage": Decimal("0.00"),
+        "setup_fee": Decimal("0.00"),
+        "trial_days": 14,
+        "promo_months": 0,
+        "features": "Até 2 quadras, 0% de comissão por reserva, Suporte WhatsApp, Painel financeiro, 14 dias grátis",
+        "is_active": True
+    },
+    {
+        "tier": "PRO",
+        "name": "Plano Pro (Mais Popular)",
+        "description": "Para centros esportivos consolidados com até 5 quadras e isenção total de comissão.",
+        "commercial_modality": "FIXED",
+        "monthly_price": Decimal("179.90"),
+        "max_courts": 5,
+        "commission_percentage": Decimal("0.00"),
+        "setup_fee": Decimal("0.00"),
+        "trial_days": 14,
+        "promo_months": 0,
+        "features": "Até 5 quadras, 0% de comissão por reserva, Gestão de mensalistas, Split Mercado Pago, Múltiplos operadores",
+        "is_active": True
+    },
+    {
+        "tier": "PREMIUM",
+        "name": "Plano Premium",
+        "description": "Para grandes complexos esportivos com quadras ilimitadas, relatórios DRE e 0% comissão.",
+        "commercial_modality": "FIXED",
+        "monthly_price": Decimal("299.90"),
+        "max_courts": 999,
+        "commission_percentage": Decimal("0.00"),
+        "setup_fee": Decimal("0.00"),
+        "trial_days": 14,
+        "promo_months": 0,
+        "features": "Quadras ilimitadas, 0% de comissão por reserva, Relatórios executivos e DRE, Suporte VIP prioritário",
+        "is_active": True
+    },
+    {
+        "tier": "FLEX",
+        "name": "Plano Flex (Performance)",
+        "description": "Mensalidade zero e comissão de 6% aplicada apenas sobre reservas realizadas.",
+        "commercial_modality": "COMMISSION",
+        "monthly_price": Decimal("0.00"),
+        "max_courts": 999,
+        "commission_percentage": Decimal("6.00"),
+        "setup_fee": Decimal("0.00"),
+        "trial_days": 0,
+        "promo_months": 0,
+        "features": "R$ 0 mensalidade fixa, Quadras ilimitadas, 6% de comissão sobre agendamentos pagos, Sem fidelidade",
+        "is_active": True
+    },
+    {
+        "tier": "FUNDADOR",
+        "name": "Plano Fundador (Promocional)",
+        "description": "Edição limitada: 30 dias grátis, até 4 quadras e 0% comissão com desconto de lançamento.",
+        "commercial_modality": "FIXED",
+        "monthly_price": Decimal("129.90"),
+        "max_courts": 4,
+        "commission_percentage": Decimal("0.00"),
+        "setup_fee": Decimal("0.00"),
+        "trial_days": 30,
+        "promo_months": 6,
+        "features": "Até 4 quadras, 0% de comissão, 30 dias de teste grátis, Condição garantida por 12 meses",
+        "is_active": True
+    }
+]
+
+
+async def ensure_flexible_commercial_plans(db: AsyncSession):
+    for plan_info in COMMERCIAL_PLANS_V4:
+        res = await db.execute(select(Plan).where(Plan.tier == plan_info["tier"]))
+        existing = res.scalar_one_or_none()
+        if not existing:
+            new_plan = Plan(**plan_info)
+            db.add(new_plan)
+        else:
+            existing.name = plan_info["name"]
+            existing.description = plan_info["description"]
+            existing.commercial_modality = plan_info["commercial_modality"]
+            existing.monthly_price = plan_info["monthly_price"]
+            existing.max_courts = plan_info["max_courts"]
+            existing.commission_percentage = plan_info["commission_percentage"]
+            existing.setup_fee = plan_info["setup_fee"]
+            existing.trial_days = plan_info["trial_days"]
+            existing.promo_months = plan_info["promo_months"]
+            existing.features = plan_info["features"]
+            existing.is_active = plan_info["is_active"]
+    await db.commit()
+
 
 async def seed_initial_data(db: AsyncSession):
+    await ensure_flexible_commercial_plans(db)
+
+    if settings.is_production:
+        logger.info("Ambiente de produção: seeding de dados e usuários demonstrativos ignorado.")
+        return
+
     # Verificar se já existem dados
     result = await db.execute(select(User).limit(1))
     if result.scalar_one_or_none():

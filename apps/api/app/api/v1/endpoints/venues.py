@@ -7,9 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.models.booking import Booking
+from app.models.booking import Booking, CourtBlock
 from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
 from app.schemas.booking import SlotAvailability
+from app.services.operating_hours_service import (
+    generate_operational_hourly_slots,
+    get_venue_day_operating_hours,
+)
 from app.schemas.venue import (
     CourtResponse,
     CourtSchedule,
@@ -86,7 +90,10 @@ async def get_venue_schedule(
 
     query = select(Venue).where(
         (Venue.id == id_or_slug) | (Venue.slug == id_or_slug)
-    ).options(selectinload(Venue.courts).selectinload(Court.images))
+    ).options(
+        selectinload(Venue.courts).selectinload(Court.images),
+        selectinload(Venue.operating_hours)
+    )
     
     result = await db.execute(query)
     venue = result.scalar_one_or_none()
@@ -108,8 +115,22 @@ async def get_venue_schedule(
     )
     all_bookings = bookings_res.scalars().all()
 
+    # Buscar bloqueios de manutenção / eventos de todas as quadras da arena para o dia
+    blocks_res = await db.execute(
+        select(CourtBlock).where(
+            CourtBlock.court_id.in_(court_ids),
+            CourtBlock.start_time <= day_end,
+            CourtBlock.end_time >= day_start
+        )
+    )
+    all_blocks = blocks_res.scalars().all()
+
     courts_schedule = []
     address_str = f"{venue.address_street}, n. {venue.address_number}, {venue.neighborhood}, {venue.city} - {venue.state}"
+
+    # Obter slots dinâmicos a partir do horário de funcionamento real da arena para o dia
+    op_hour = get_venue_day_operating_hours(venue.operating_hours, target_date)
+    operational_slots = generate_operational_hourly_slots(op_hour, target_date)
 
     court_images = {
         "FOOTBALL": "https://images.unsplash.com/photo-1529900248673-982855519db1?auto=format&fit=crop&w=600&q=80",
@@ -123,6 +144,7 @@ async def get_venue_schedule(
             continue
 
         court_bookings = [b for b in all_bookings if b.court_id == court.id]
+        court_blocks = [bk for bk in all_blocks if bk.court_id == court.id]
 
         slots = []
         base_rate = court.default_hourly_rate
@@ -130,19 +152,16 @@ async def get_venue_schedule(
         has_custom_discount = discount_pct > Decimal("0.00")
         custom_rate = round(base_rate * (Decimal(1) - (discount_pct / Decimal(100))), 2) if has_custom_discount else base_rate
 
-        for hour in range(7, 24):
-            slot_start = datetime.combine(target_date, time(hour, 0), tzinfo=timezone.utc)
-            # Lida com virada da meia-noite se for 23h
-            if hour == 23:
-                next_day = target_date + timedelta(days=1)
-                slot_end = datetime.combine(next_day, time(0, 0), tzinfo=timezone.utc)
-                time_label = "23:00 às 00:00"
-            else:
-                slot_end = datetime.combine(target_date, time(hour + 1, 0), tzinfo=timezone.utc)
-                time_label = f"{hour:02d}:00 às {(hour + 1):02d}:00"
+        for slot_info in operational_slots:
+            hour = slot_info["hour"]
+            slot_start = slot_info["start_time"]
+            slot_end = slot_info["end_time"]
+            time_label = slot_info["time_label"]
 
-            # Checagem real de sobreposição de intervalo
+            # Checagem real de sobreposição de intervalo para reservas e bloqueios
             is_booked = any(b.start_time < slot_end and b.end_time > slot_start for b in court_bookings)
+            is_blocked = any(bk.start_time < slot_end and bk.end_time > slot_start for bk in court_blocks)
+            is_unavailable = is_booked or is_blocked
 
             # Dinâmica de preços: aplica desconto personalizado do admin se houver, ou regras padrão
             current_rate = base_rate
@@ -150,7 +169,9 @@ async def get_venue_schedule(
             badge = None
             has_discount = False
 
-            if has_custom_discount:
+            if is_blocked:
+                badge = "MANUTENÇÃO"
+            elif has_custom_discount:
                 current_rate = custom_rate
                 has_discount = True
                 badge = court.promo_badge or f"-{int(discount_pct)}%"
@@ -168,8 +189,8 @@ async def get_venue_schedule(
                     start_time=slot_start,
                     end_time=slot_end,
                     time_label=time_label,
-                    is_available=not is_booked,
-                    is_booked=is_booked,
+                    is_available=not is_unavailable,
+                    is_booked=is_unavailable,
                     hourly_rate=current_rate,
                     original_rate=original_rate,
                     badge=badge,
@@ -243,7 +264,11 @@ async def get_court_slots(
 ):
     target_date = target_date or date or datetime.now(timezone.utc).date()
 
-    court_res = await db.execute(select(Court).where(Court.id == court_id, Court.is_active.is_(True)))
+    court_res = await db.execute(
+        select(Court)
+        .where(Court.id == court_id, Court.is_active.is_(True))
+        .options(selectinload(Court.venue).selectinload(Venue.operating_hours))
+    )
     court = court_res.scalar_one_or_none()
     if not court:
         raise HTTPException(status_code=404, detail="Quadra não encontrada.")
@@ -261,11 +286,26 @@ async def get_court_slots(
     )
     booked_slots = bookings_res.scalars().all()
 
+    blocks_res = await db.execute(
+        select(CourtBlock).where(
+            CourtBlock.court_id == court_id,
+            CourtBlock.start_time <= day_end,
+            CourtBlock.end_time >= day_start
+        )
+    )
+    court_blocks = blocks_res.scalars().all()
+
+    op_hour = get_venue_day_operating_hours(court.venue.operating_hours, target_date) if (court.venue and court.venue.operating_hours) else None
+    operational_slots = generate_operational_hourly_slots(op_hour, target_date)
+
     slots = []
-    for hour in range(7, 23):
-        slot_start = datetime.combine(target_date, time(hour, 0), tzinfo=timezone.utc)
-        slot_end = datetime.combine(target_date, time(hour + 1, 0), tzinfo=timezone.utc)
-        is_avail = not any(b.start_time < slot_end and b.end_time > slot_start for b in booked_slots)
+    for slot_info in operational_slots:
+        slot_start = slot_info["start_time"]
+        slot_end = slot_info["end_time"]
+
+        is_booked = any(b.start_time < slot_end and b.end_time > slot_start for b in booked_slots)
+        is_blocked = any(bk.start_time < slot_end and bk.end_time > slot_start for bk in court_blocks)
+        is_avail = not (is_booked or is_blocked)
 
         slots.append(
             SlotAvailability(

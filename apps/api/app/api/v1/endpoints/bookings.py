@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.security import get_current_user_payload
-from app.models.booking import Booking
+from app.models.booking import Booking, CourtBlock
 from app.models.user import User
 from app.models.venue import Court, Venue
 from app.schemas.booking import BookingCreate, BookingResponse
@@ -94,6 +94,26 @@ async def check_booking_availability(
             court_name=c_name,
             venue_name=v_name,
             message="O horário selecionado não está mais disponível pois já foi reservado ou está em processo de pagamento."
+        )
+
+    # 4. Verificar se há bloqueio administrativo (manutenção / reformas)
+    block_query = select(CourtBlock).where(
+        CourtBlock.court_id == req.court_id,
+        or_(
+            and_(CourtBlock.start_time <= start_dt, CourtBlock.end_time > start_dt),
+            and_(CourtBlock.start_time < end_dt, CourtBlock.end_time >= end_dt),
+            and_(CourtBlock.start_time >= start_dt, CourtBlock.end_time <= end_dt)
+        )
+    )
+    block_result = await db.execute(block_query)
+    existing_block = block_result.scalar_one_or_none()
+    if existing_block:
+        return CheckAvailabilityResponse(
+            available=False,
+            court_id=court.id,
+            court_name=c_name,
+            venue_name=v_name,
+            message=f"A quadra está bloqueada para manutenção ou evento: {existing_block.reason or 'Bloqueio administrativo'}."
         )
 
     return CheckAvailabilityResponse(
@@ -216,15 +236,44 @@ async def list_my_bookings(
     return out
 
 
+async def verify_booking_manager_access(booking: Booking, payload: dict, db: AsyncSession):
+    """
+    Garante isolamento estrito multi-tenant:
+    - Jogador só acessa suas próprias reservas.
+    - SuperAdmin acessa globalmente.
+    - Gestor só acessa reservas de arenas pertencentes à sua organização.
+    """
+    role = payload.get("role")
+    user_id = payload.get("sub")
+    if role == "SUPERADMIN" or booking.user_id == user_id:
+        return
+    if role != "MANAGER":
+        raise HTTPException(status_code=403, detail="Não autorizado a gerenciar esta reserva.")
+
+    c_res = await db.execute(
+        select(Court).where(Court.id == booking.court_id).options(selectinload(Court.venue))
+    )
+    court = c_res.scalar_one_or_none()
+    if not court or not court.venue:
+        raise HTTPException(status_code=403, detail="Acesso negado: arena não identificada para esta reserva.")
+
+    from app.models.organization import OrganizationMember
+    mem_res = await db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == court.venue.organization_id,
+            OrganizationMember.user_id == user_id
+        )
+    )
+    if not mem_res.scalar_one_or_none():
+        raise HTTPException(status_code=403, detail="Acesso negado: você não tem permissão para gerenciar reservas desta arena.")
+
+
 @router.get("/{booking_id}", response_model=BookingResponse)
 async def get_booking_details(
     booking_id: str,
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    user_id = payload.get("sub")
-    role = payload.get("role")
-
     query = select(Booking).where(Booking.id == booking_id).options(selectinload(Booking.payment))
     result = await db.execute(query)
     booking = result.scalar_one_or_none()
@@ -232,9 +281,7 @@ async def get_booking_details(
     if not booking:
         raise HTTPException(status_code=404, detail="Reserva não encontrada.")
 
-    # Apenas o próprio usuário ou gestores/admins podem visualizar
-    if booking.user_id != user_id and role not in ["MANAGER", "SUPERADMIN"]:
-        raise HTTPException(status_code=403, detail="Não autorizado a visualizar esta reserva.")
+    await verify_booking_manager_access(booking, payload, db)
 
     return booking
 
@@ -245,17 +292,13 @@ async def cancel_booking(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    user_id = payload.get("sub")
-    role = payload.get("role")
-
     result = await db.execute(select(Booking).where(Booking.id == booking_id))
     booking = result.scalar_one_or_none()
 
     if not booking:
         raise HTTPException(status_code=404, detail="Reserva não encontrada.")
 
-    if booking.user_id != user_id and role not in ["MANAGER", "SUPERADMIN"]:
-        raise HTTPException(status_code=403, detail="Não autorizado a cancelar esta reserva.")
+    await verify_booking_manager_access(booking, payload, db)
 
     if booking.status in ["CANCELLED", "COMPLETED"]:
         raise HTTPException(status_code=400, detail=f"A reserva já está {booking.status.lower()}.")
@@ -281,9 +324,6 @@ async def resend_confirmation_email(
     Reenvia o e-mail de confirmação de agendamento com o modelo oficial.
     Permite especificar um e-mail de destino alternativo ou utiliza o do usuário autenticado.
     """
-    user_id = payload.get("sub")
-    role = payload.get("role")
-
     query = (
         select(Booking)
         .where(Booking.id == booking_id)
@@ -295,8 +335,7 @@ async def resend_confirmation_email(
     if not booking:
         raise HTTPException(status_code=404, detail="Reserva não encontrada.")
 
-    if booking.user_id != user_id and role not in ["MANAGER", "SUPERADMIN"]:
-        raise HTTPException(status_code=403, detail="Não autorizado a gerenciar esta reserva.")
+    await verify_booking_manager_access(booking, payload, db)
 
     u_res = await db.execute(select(User).where(User.id == booking.user_id))
     user = u_res.scalar_one_or_none()

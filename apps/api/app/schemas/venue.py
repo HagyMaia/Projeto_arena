@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class CourtBase(BaseModel):
@@ -33,8 +33,7 @@ class CourtResponse(CourtBase):
     is_active: bool
     image_url: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class VenueBase(BaseModel):
@@ -66,8 +65,7 @@ class VenueResponse(VenueBase):
     is_active: bool
     courts: List[CourtResponse] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class VenueWithOwnerCreate(BaseModel):
@@ -183,7 +181,6 @@ class WhatsAppContactResponse(WhatsAppContactBase):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 

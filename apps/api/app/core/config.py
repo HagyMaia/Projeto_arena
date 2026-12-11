@@ -61,6 +61,18 @@ class Settings(BaseSettings):
     MERCADOPAGO_SANDBOX: bool = os.getenv("MERCADOPAGO_SANDBOX", "true").lower() in ("true", "1", "yes")
     ENCRYPTION_KEY: str = os.getenv("ENCRYPTION_KEY", "")
 
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.lower() in ("production", "prod")
+
+    def validate_production_security(self) -> None:
+        """Valida que configurações inseguras não estejam ativas em produção comercial."""
+        if self.is_production:
+            if not self.SECRET_KEY or self.SECRET_KEY == "arenago_super_jwt_secret_key_change_in_production":
+                raise RuntimeError("ERRO CRÍTICO DE SEGURANÇA: SECRET_KEY padrão não permitida em ambiente de produção!")
+            if not self.MERCADOPAGO_ACCESS_TOKEN and not self.MERCADOPAGO_SANDBOX:
+                raise RuntimeError("ERRO DE CONFIGURAÇÃO: MERCADOPAGO_ACCESS_TOKEN deve ser informado em produção live!")
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

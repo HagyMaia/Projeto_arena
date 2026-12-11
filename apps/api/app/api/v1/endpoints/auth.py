@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
@@ -28,7 +28,7 @@ async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
         hashed_password=get_password_hash(user_in.password),
         full_name=user_in.full_name,
         phone=user_in.phone,
-        role=user_in.role if user_in.role in ["PLAYER", "MANAGER"] else "PLAYER"
+        role="PLAYER"  # Auto-cadastro público atribui exclusivamente o papel PLAYER
     )
     db.add(user)
     await db.commit()
@@ -87,6 +87,7 @@ async def get_me(
 
 import base64
 import json
+import secrets
 from pydantic import BaseModel
 from typing import Optional
 
@@ -123,35 +124,59 @@ async def google_login(payload: GoogleLoginRequest, db: AsyncSession = Depends(g
     """
     email = payload.email
     name = payload.name
+    picture = None
 
-    # Se recebeu credential JWT do Google Identity Services, decodifica as claims
+    # Se recebeu credential JWT do Google Identity Services, decodifica as claims com validação
     if payload.credential:
         claims = decode_google_id_token(payload.credential)
         if claims:
+            # Validar expiração do token Google
+            exp = claims.get("exp")
+            if exp and datetime.now(timezone.utc).timestamp() > exp:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Token do Google expirado. Realize novo login."
+                )
             email = claims.get("email") or email
             name = claims.get("name") or claims.get("given_name") or name
+            picture = claims.get("picture")
 
-    # Normalização e valores padrão para testes
-    email = (email or "jogador.google@arenago.com.br").strip().lower()
+    # Validação de e-mail estrita - sem fallbacks inseguros
+    if not email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Credencial do Google inválida ou e-mail não informado."
+        )
+
+    email = email.strip().lower()
     name = (name or "Atleta ArenaGo (Google)").strip()
 
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
     if not user:
+        # Senha criptografada aleatória para impedir login direto não autorizado
+        random_pass = secrets.token_urlsafe(32)
         user = User(
             email=email,
-            hashed_password=get_password_hash("GoogleAuthSecuredPass_2026"),
+            hashed_password=get_password_hash(random_pass),
             full_name=name,
-            role="PLAYER",
+            role="PLAYER",  # Novos usuários criados via Google sempre recebem perfil PLAYER
+            avatar_url=picture,
             is_active=True
         )
         db.add(user)
         await db.commit()
         await db.refresh(user)
     else:
-        # Se usuário já existia mas nome era genérico, atualiza para o nome real do Google
+        # Atualiza nome e foto de perfil legítimos se disponíveis
+        updated = False
         if name and (user.full_name == "Atleta ArenaGo (Google)" or not user.full_name):
             user.full_name = name
+            updated = True
+        if picture and not user.avatar_url:
+            user.avatar_url = picture
+            updated = True
+        if updated:
             await db.commit()
             await db.refresh(user)
 
@@ -167,7 +192,8 @@ async def google_login(payload: GoogleLoginRequest, db: AsyncSession = Depends(g
         "role": user.role,
         "user_id": user.id,
         "full_name": user.full_name,
-        "email": user.email
+        "email": user.email,
+        "avatar_url": user.avatar_url
     }
 
 

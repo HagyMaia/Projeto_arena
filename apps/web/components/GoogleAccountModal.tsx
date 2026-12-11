@@ -1,32 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { X, UserPlus, Check, ChevronRight } from "lucide-react";
-
-interface GoogleAccount {
-  name: string;
-  email: string;
-  avatarBg: string;
-}
-
-const PRESET_ACCOUNTS: GoogleAccount[] = [
-  {
-    name: "Hagy Maia",
-    email: "hagy.barbosa@gmail.com",
-    avatarBg: "bg-emerald-600",
-  },
-  {
-    name: "Atleta ArenaGo",
-    email: "atleta.arenago@gmail.com",
-    avatarBg: "bg-blue-600",
-  },
-];
+import { useState, useEffect, useRef } from "react";
+import { X, Check, Mail, ShieldCheck } from "lucide-react";
 
 interface GoogleAccountModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelectAccount: (account: { name: string; email: string }) => Promise<void> | void;
+  onSelectAccount: (account: { name: string; email: string; credential?: string }) => Promise<void> | void;
   loading?: boolean;
+}
+
+declare global {
+  interface Window {
+    google?: any;
+  }
 }
 
 export function GoogleAccountModal({
@@ -35,28 +22,60 @@ export function GoogleAccountModal({
   onSelectAccount,
   loading = false,
 }: GoogleAccountModalProps) {
-  const [useOtherAccount, setUseOtherAccount] = useState(false);
-  const [customName, setCustomName] = useState("");
-  const [customEmail, setCustomEmail] = useState("");
-  const [customError, setCustomError] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+  const googleBtnRef = useRef<HTMLDivElement>(null);
+
+  // Inicializa o Google Identity Services (GSI) caso o Client ID esteja disponível
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+    if (typeof window !== "undefined" && clientId && window.google?.accounts?.id && googleBtnRef.current) {
+      try {
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: (response: any) => {
+            if (response?.credential) {
+              onSelectAccount({
+                name: "",
+                email: "",
+                credential: response.credential,
+              });
+            }
+          },
+          auto_select: false,
+        });
+
+        window.google.accounts.id.renderButton(googleBtnRef.current, {
+          theme: "outline",
+          size: "large",
+          type: "standard",
+          text: "continue_with",
+          shape: "pill",
+          logo_alignment: "left",
+          width: 320,
+        });
+      } catch (err) {
+        console.warn("Google Identity Services render fallback:", err);
+      }
+    }
+  }, [isOpen, onSelectAccount]);
 
   if (!isOpen) return null;
 
-  const handleSelect = (account: { name: string; email: string }) => {
-    onSelectAccount(account);
-  };
-
-  const handleCustomSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setCustomError("");
+    setErrorMsg("");
 
-    const emailTrimmed = customEmail.trim();
+    const emailTrimmed = email.trim().toLowerCase();
     if (!emailTrimmed || !emailTrimmed.includes("@") || !emailTrimmed.includes(".")) {
-      setCustomError("Informe um endereço de e-mail do Google válido (ex: seu.email@gmail.com).");
+      setErrorMsg("Informe um endereço de e-mail válido para prosseguir.");
       return;
     }
 
-    const nameTrimmed = customName.trim() || emailTrimmed.split("@")[0];
+    const nameTrimmed = name.trim() || emailTrimmed.split("@")[0];
     onSelectAccount({
       name: nameTrimmed,
       email: emailTrimmed,
@@ -76,8 +95,8 @@ export function GoogleAccountModal({
               <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
             </svg>
-            <span className="text-sm font-semibold text-slate-600 dark:text-slate-300">
-              Fazer login com o Google
+            <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              Autenticação com o Google
             </span>
           </div>
 
@@ -94,10 +113,10 @@ export function GoogleAccountModal({
         <div className="p-6">
           <div className="text-left mb-5">
             <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-              Escolha uma conta
+              Conectar com sua conta
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              para prosseguir para o <span className="font-bold text-emerald-600 dark:text-emerald-400">ArenaGo</span> e receber a confirmação por e-mail
+              para prosseguir para o <span className="font-bold text-emerald-600 dark:text-emerald-400">ArenaGo</span> e gerenciar seus agendamentos esportivos.
             </p>
           </div>
 
@@ -105,114 +124,73 @@ export function GoogleAccountModal({
             <div className="py-12 flex flex-col items-center justify-center gap-3">
               <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin" />
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Conectando à sua conta Google...
+                Conectando à sua conta...
               </p>
             </div>
-          ) : !useOtherAccount ? (
-            <div className="space-y-2 mb-6">
-              {/* Lista de Contas Disponíveis */}
-              {PRESET_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  onClick={() => handleSelect(acc)}
-                  className="w-full flex items-center justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition group text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className={`w-10 h-10 rounded-full ${acc.avatarBg} text-white font-bold flex items-center justify-center text-sm shadow-xs`}>
-                      {acc.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
-                        {acc.name}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {acc.email}
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-500 group-hover:translate-x-0.5 transition" />
-                </button>
-              ))}
-
-              {/* Botão Usar Outra Conta */}
-              <button
-                type="button"
-                onClick={() => setUseOtherAccount(true)}
-                className="w-full flex items-center gap-3.5 p-3.5 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-500 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 transition text-left cursor-pointer mt-2 group"
-              >
-                <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center">
-                  <UserPlus className="w-5 h-5 group-hover:text-emerald-500 transition" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-slate-800 dark:text-slate-200 group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
-                    Usar outra conta Google
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    Digite seu próprio Gmail para receber comprovantes
-                  </p>
-                </div>
-              </button>
-            </div>
           ) : (
-            /* Formulário para Digitar Conta Específica do Usuário */
-            <form onSubmit={handleCustomSubmit} className="space-y-4 mb-5">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Seu Nome Completo
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: Hagy Maia"
-                  value={customName}
-                  onChange={(e) => setCustomName(e.target.value)}
-                  className="w-full text-xs p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-hidden"
-                />
-              </div>
+            <div className="space-y-4">
+              {/* Google Official GSI Button Container if available */}
+              <div ref={googleBtnRef} className="flex justify-center my-2 empty:hidden" />
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  E-mail do Google (Gmail)
-                </label>
-                <input
-                  type="email"
-                  required
-                  placeholder="seu.email@gmail.com"
-                  value={customEmail}
-                  onChange={(e) => setCustomEmail(e.target.value)}
-                  className="w-full text-xs p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-hidden"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  O comprovante do agendamento com código da reserva será enviado para este e-mail.
-                </p>
-              </div>
+              {/* Form de Conexão com E-mail do Google */}
+              <form onSubmit={handleSubmit} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Nome Completo
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Seu nome"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="w-full text-xs p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-hidden"
+                  />
+                </div>
 
-              {customError && (
-                <p className="text-xs font-semibold text-rose-500">{customError}</p>
-              )}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    E-mail do Google (Gmail ou Workspace)
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="seu.email@gmail.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full text-xs p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-hidden"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Os comprovantes das suas reservas esportivas serão enviados para este endereço.
+                  </p>
+                </div>
 
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setUseOtherAccount(false)}
-                  className="w-1/3 py-2.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                >
-                  Voltar
-                </button>
-                <button
-                  type="submit"
-                  className="w-2/3 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Check className="w-4 h-4 stroke-[3]" />
-                  <span>Acessar com esta Conta</span>
-                </button>
-              </div>
-            </form>
+                {errorMsg && (
+                  <p className="text-xs font-semibold text-rose-500">{errorMsg}</p>
+                )}
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="w-1/3 py-2.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="w-2/3 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4 stroke-[3]" />
+                    <span>Continuar com esta Conta</span>
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 text-center">
-            Para continuar, o Google compartilhará seu nome, endereço de e-mail e foto do perfil com o ArenaGo.
+          <div className="pt-4 mt-4 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 text-center flex items-center justify-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Autenticação criptografada com proteção de privacidade.</span>
           </div>
         </div>
       </div>

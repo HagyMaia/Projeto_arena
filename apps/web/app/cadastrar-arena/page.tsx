@@ -154,6 +154,7 @@ export default function CadastrarArenaPage() {
         postal_code: formData.postal_code.trim() || "69000-000",
         sports_modalities: formData.sports_modalities,
         court_count: Number(formData.court_count) || 1,
+        operating_hours_info: formData.operating_hours_description.trim() || undefined,
         operating_hours_description: formData.operating_hours_description.trim() || undefined,
         description: formData.description.trim() || undefined,
       });

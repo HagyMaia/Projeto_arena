@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import admin, arena_requests, auth, bookings, manager, payments, venues
+from app.api.v1.endpoints import admin, arena_requests, auth, bookings, manager, payments, realtime, venues
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
@@ -10,3 +10,4 @@ api_router.include_router(manager.router)
 api_router.include_router(admin.router)
 api_router.include_router(payments.router)
 api_router.include_router(arena_requests.router)
+api_router.include_router(realtime.router)

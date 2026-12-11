@@ -2,15 +2,18 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 from fastapi import HTTPException, status
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.redis_client import DistributedLock
-from app.models.booking import Booking
+from app.models.booking import Booking, CourtBlock
+from app.models.organization import Organization
 from app.models.payment import Payment, PaymentEventLog
+from app.models.subscription import Plan, Subscription
 from app.models.venue import Court, Venue
 from app.schemas.booking import BookingCreate
+from app.services.realtime_service import RealtimeBroadcaster
 
 
 async def expire_unpaid_bookings(db: AsyncSession) -> int:
@@ -26,6 +29,8 @@ async def expire_unpaid_bookings(db: AsyncSession) -> int:
             Booking.expires_at.is_not(None),
             Booking.expires_at < now
         )
+        .with_for_update(skip_locked=True)
+        .options(selectinload(Booking.court))
     )
     result = await db.execute(stmt)
     expired_bookings = result.scalars().all()
@@ -54,6 +59,20 @@ async def expire_unpaid_bookings(db: AsyncSession) -> int:
 
     if count > 0:
         await db.commit()
+        for b in expired_bookings:
+            venue_id = b.court.venue_id if b.court else None
+            try:
+                await RealtimeBroadcaster.broadcast(
+                    "BOOKING_EXPIRED",
+                    {
+                        "booking_id": b.id,
+                        "venue_id": venue_id,
+                        "court_id": b.court_id,
+                        "status": "AVAILABLE"
+                    }
+                )
+            except Exception:
+                pass
 
     return count
 
@@ -80,7 +99,14 @@ async def create_booking_with_lock(
     # Expiração preventiva para liberar horários de holds vencidos
     await expire_unpaid_bookings(db)
 
-    # 1. Chave de Lock para a quadra e o horário solicitado
+    # 1. Advisory Lock Transacional compartilhado por quadra no PostgreSQL
+    # Garante serialização atômica entre reservas, bloqueios, mensalistas e balcão em múltiplos workers
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
+        {"lock_key": f"court_occupancy_{data.court_id}"}
+    )
+
+    # Lock Distribuído auxiliar via Redis (se disponível)
     lock_key = f"court:{data.court_id}:slot:{data.start_time.isoformat()}"
     async with DistributedLock(lock_key, ttl_seconds=15) as lock_acquired:
         if not lock_acquired:
@@ -93,7 +119,12 @@ async def create_booking_with_lock(
         result = await db.execute(
             select(Court)
             .where(Court.id == data.court_id, Court.is_active.is_(True))
-            .options(selectinload(Court.venue))
+            .options(
+                selectinload(Court.venue)
+                .selectinload(Venue.organization)
+                .selectinload(Organization.subscription)
+                .selectinload(Subscription.plan)
+            )
         )
         court = result.scalar_one_or_none()
         if not court:
@@ -124,6 +155,23 @@ async def create_booking_with_lock(
                 detail="A quadra selecionada já possui uma reserva confirmada ou em andamento neste horário."
             )
 
+        # 3.1. Verificar bloqueios administrativos de quadra (manutenção / eventos)
+        block_query = select(CourtBlock).where(
+            CourtBlock.court_id == data.court_id,
+            or_(
+                and_(CourtBlock.start_time <= data.start_time, CourtBlock.end_time > data.start_time),
+                and_(CourtBlock.start_time < data.end_time, CourtBlock.end_time >= data.end_time),
+                and_(CourtBlock.start_time >= data.start_time, CourtBlock.end_time <= data.end_time)
+            )
+        )
+        block_result = await db.execute(block_query)
+        existing_block = block_result.scalar_one_or_none()
+        if existing_block:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"A quadra está bloqueada para manutenção ou evento: {existing_block.reason or 'Bloqueio administrativo'}."
+            )
+
         # 4. Calcular valor total seguro pelo backend com descontos oficiais
         duration_hours = Decimal((data.end_time - data.start_time).total_seconds() / 3600.0)
         base_rate = court.default_hourly_rate
@@ -131,26 +179,79 @@ async def create_booking_with_lock(
         effective_rate = base_rate * (Decimal("1.00") - (discount_pct / Decimal("100.00")))
         total_amount = round(effective_rate * duration_hours, 2)
 
-        # 5. Criar a reserva com status PENDING e hold configurável de 10 minutos
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+        # 5. Separação rigorosa dos ciclos de vida da reserva e do pagamento:
+        # - Reserva presencial de balcão é confirmada para a quadra, mas payment_status só é PAID se o operador efetivamente registrou o pagamento.
+        # - Mensalistas têm horário confirmado, mas cobrança vinculada ao ciclo do contrato mensal (sem duplicidade).
+        # - Reservas online têm hold de 10 min e só são PAID após webhook oficial do gateway.
+        booking_type = data.booking_type or "ONLINE_SINGLE"
+        is_counter = booking_type in ("BALCAO_SINGLE", "OFFLINE_MANUAL")
+        is_monthly = booking_type == "MONTHLY_RECURRING"
+        is_covered_by_plan = bool(getattr(data, "is_covered_by_monthly_contract", False))
+        is_explicitly_paid = bool(getattr(data, "is_paid", False))
+
+        if is_counter:
+            booking_status = "CONFIRMED"
+            expires_at = None
+            if is_explicitly_paid:
+                payment_status = "PAID"
+                paid_at = datetime.now(timezone.utc)
+            else:
+                payment_status = "PENDING"
+                paid_at = None
+        elif is_monthly:
+            booking_status = "CONFIRMED"
+            expires_at = None
+            if is_explicitly_paid or is_covered_by_plan:
+                payment_status = "PAID"
+                paid_at = datetime.now(timezone.utc)
+            else:
+                payment_status = "PENDING"
+                paid_at = None
+        else:
+            booking_status = "PENDING"
+            payment_status = "PENDING"
+            expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+            paid_at = None
+
         new_booking = Booking(
             court_id=data.court_id,
             user_id=user_id,
-            booking_type=data.booking_type or "ONLINE_SINGLE",
+            booking_type=booking_type,
             start_time=data.start_time,
             end_time=data.end_time,
             total_amount=total_amount,
-            status="PENDING",
-            payment_method=data.payment_method or "PIX",
-            payment_status="PENDING",
+            status=booking_status,
+            payment_method=data.payment_method or ("CASH_AT_VENUE" if is_counter else "PIX"),
+            payment_status=payment_status,
             notes=data.notes,
             expires_at=expires_at
         )
         db.add(new_booking)
         await db.flush()
 
-        # 6. Criar registro inicial de pagamento
-        platform_fee = round(total_amount * Decimal("0.05"), 2)
+        # 6. Criar registro financeiro correspondente com taxa de comissão dinâmica
+        # Evita duplicidade de comissões/receita quando a reserva é coberta por plano mensalista já contratado
+        fee_rate = Decimal("0.00")
+        if is_covered_by_plan:
+            fee_rate = Decimal("0.00")
+        else:
+            # Consultar comissão comercial do plano ou contrato customizado da arena
+            org = court.venue.organization if (court.venue and court.venue.organization) else None
+            sub = org.subscription if org else None
+
+            if sub and sub.is_custom_contract and sub.custom_commission_percentage is not None:
+                fee_rate = Decimal(str(sub.custom_commission_percentage)) / Decimal("100")
+            elif sub and sub.plan and sub.plan.commission_percentage is not None:
+                fee_rate = Decimal(str(sub.plan.commission_percentage)) / Decimal("100")
+            else:
+                fee_rate = Decimal("0.00")
+
+        # Se comissão for 0% (Planos START, PRO, PREMIUM, FUNDADOR), a taxa da plataforma é estritamente R$ 0,00
+        if fee_rate <= Decimal("0.00"):
+            platform_fee = Decimal("0.00")
+        else:
+            platform_fee = round(total_amount * fee_rate, 2)
+
         net_amount = total_amount - platform_fee
         payment = Payment(
             booking_id=new_booking.id,
@@ -159,18 +260,32 @@ async def create_booking_with_lock(
             platform_fee=platform_fee,
             gateway_fee=Decimal("0.00"),
             net_venue_amount=net_amount,
-            payment_method=data.payment_method or "PIX",
-            status="PENDING",
+            payment_method=new_booking.payment_method,
+            status=payment_status,
+            paid_at=paid_at,
             expires_at=expires_at
         )
         db.add(payment)
         
         # Log de auditoria
+        event_name = (
+            "BOOKING_CREATED_CONFIRMED_PAID" if payment_status == "PAID"
+            else ("BOOKING_CREATED_CONFIRMED_UNPAID" if is_counter or is_monthly else "BOOKING_CREATED_PENDING_HOLD")
+        )
+        event_payload = (
+            f"Reserva confirmada e paga para {court.name} - R${total_amount} ({booking_type})"
+            if payment_status == "PAID"
+            else (
+                f"Reserva confirmada com pagamento pendente para {court.name} - R${total_amount} ({booking_type})"
+                if is_counter or is_monthly
+                else f"Hold temporário criado para {court.name} - R${total_amount} até {expires_at.isoformat()}"
+            )
+        )
         log = PaymentEventLog(
             booking_id=new_booking.id,
             payment_id=payment.id,
-            event_type="BOOKING_CREATED_PENDING_HOLD",
-            payload=f"Hold temporário criado para {court.name} - R${total_amount} até {expires_at.isoformat()}",
+            event_type=event_name,
+            payload=event_payload,
             status="SUCCESS"
         )
         db.add(log)

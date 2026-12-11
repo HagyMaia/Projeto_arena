@@ -27,7 +27,7 @@ import { getOfficialSupportWhatsAppUrl, OFFICIAL_SUPPORT_PHONE_RAW } from "@/lib
 
 export default function Navbar() {
   const pathname = usePathname();
-  const [user, setUser] = useState<{ role: string; name: string } | null>(null);
+  const [user, setUser] = useState<{ role: string; name: string; email?: string; avatar_url?: string } | null>(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -398,8 +398,14 @@ export default function Navbar() {
                 className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition shadow-xs cursor-pointer"
                 aria-label="Abrir menu do usuário"
               >
-                <div className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs">
-                  {user ? user.name[0].toUpperCase() : <UserIcon className="w-3.5 h-3.5" />}
+                <div className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs overflow-hidden shrink-0">
+                  {user?.avatar_url ? (
+                    <img src={user.avatar_url} alt={user.name} className="w-full h-full object-cover" />
+                  ) : user ? (
+                    user.name[0].toUpperCase()
+                  ) : (
+                    <UserIcon className="w-3.5 h-3.5" />
+                  )}
                 </div>
                 <div className="text-left hidden sm:block">
                   <span className="font-semibold block leading-tight text-slate-900 dark:text-white max-w-[120px] truncate">
@@ -424,12 +430,25 @@ export default function Navbar() {
                             Conta de Atleta
                           </span>
                         </div>
-                        <p className="font-bold text-sm text-slate-900 dark:text-white mt-0.5 truncate">
-                          {user.name}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          Área Exclusiva do Cliente
-                        </p>
+                        <div className="flex items-center gap-2.5 mt-2">
+                          {user.avatar_url ? (
+                            <img src={user.avatar_url} alt={user.name} className="w-9 h-9 rounded-full object-cover border border-emerald-500/40" />
+                          ) : (
+                            <div className="w-9 h-9 rounded-full bg-emerald-600 text-white font-bold flex items-center justify-center text-sm">
+                              {user.name[0].toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                              {user.name}
+                            </p>
+                            {user.email && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {user.email}
+                              </p>
+                            )}
+                          </div>
+                        </div>
                       </div>
 
                       <div className="py-1 px-2 space-y-0.5">
@@ -560,12 +579,25 @@ export default function Navbar() {
                             {isSuperAdmin ? "Super Admin SaaS" : "Gestor de Arena"}
                           </span>
                         </div>
-                        <p className="font-bold text-sm text-slate-900 dark:text-white mt-0.5 truncate">
-                          {user.name}
-                        </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Acesso Total: Painéis de Gestão + Visão do Cliente
-                        </p>
+                        <div className="flex items-center gap-2.5 mt-2">
+                          {user.avatar_url ? (
+                            <img src={user.avatar_url} alt={user.name} className="w-9 h-9 rounded-full object-cover border border-emerald-500/40" />
+                          ) : (
+                            <div className="w-9 h-9 rounded-full bg-emerald-600 text-white font-bold flex items-center justify-center text-sm">
+                              {user.name[0].toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                              {user.name}
+                            </p>
+                            {user.email && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {user.email}
+                              </p>
+                            )}
+                          </div>
+                        </div>
                       </div>
 
                       {/* Painéis Administrativos */}

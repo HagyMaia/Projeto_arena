@@ -72,6 +72,7 @@ function CheckoutContent() {
 
   // Intent recuperado da sessão
   const [intent, setIntent] = useState<CheckoutIntent | null>(null);
+  const [intentLoaded, setIntentLoaded] = useState(false);
 
   // Coluna 1: Detalhes do Agendamento
   const [notes, setNotes] = useState("");
@@ -156,45 +157,15 @@ function CheckoutContent() {
           }
         } catch {}
       }
+      setIntentLoaded(true);
     }
   }, [router]);
 
-  // Intent ativo (ou fallback realista da Arena Show se acessado diretamente)
-  const activeIntent: CheckoutIntent = useMemo(() => {
-    if (intent) return intent;
-    return {
-      venue: {
-        id: "d402f250-1148-4865-bad9-d32a9db37388",
-        name: "ARENA SHOW",
-        slug: "arena-show",
-        address: "Avenida Natan Xavier, n. 1.685, Novo Aleixo",
-        city: "Manaus",
-        state: "AM",
-      },
-      court: {
-        id: "ca93dedf-cc2b-467c-b92c-c155e70caad2",
-        name: "Campo Rei Pelé - Arena Show - Campo Society 40 x 18 m de jogo. Com grama sintética e área totalmente coberta.",
-        sportType: "Futebol",
-        address: "Avenida Natan Xavier, n. 1.685, Novo Aleixo , Manaus - Amazonas",
-      },
-      date: "2026-10-18",
-      dateFormatted: "domingo, 18 de outubro de 2026",
-      slots: [
-        { hour: 18, startTime: "18:00", endTime: "19:00", timeLabel: "18:00 às 19:00", price: 120 },
-        { hour: 19, startTime: "19:00", endTime: "20:00", timeLabel: "19:00 às 20:00", price: 120 },
-      ],
-      timeRangeLabel: "18:00 às 20:00",
-      totalHours: 2,
-      subtotal: 240,
-      discount: 10,
-      totalAmount: 230,
-      startISO: "2026-10-18T18:00:00",
-      endISO: "2026-10-18T20:00:00",
-    };
-  }, [intent]);
+  const activeIntent = intent;
 
   // Checagem em tempo real de conflitos de disponibilidade para evitar reservas duplicadas
   const checkSlotsAvailability = async () => {
+    if (!activeIntent) return;
     const courtId = activeIntent.court?.id;
     const start = activeIntent.startISO || `${activeIntent.date}T${activeIntent.slots[0]?.startTime || "18:00"}:00`;
     const end = activeIntent.endISO || `${activeIntent.date}T${activeIntent.slots[activeIntent.slots.length - 1]?.endTime || "20:00"}:00`;
@@ -235,6 +206,9 @@ function CheckoutContent() {
 
   // Cálculo financeiro final com complementos e cupom
   const { subtotalBase, complementsTotal, totalDiscounts, finalToPay } = useMemo(() => {
+    if (!activeIntent) {
+      return { subtotalBase: 0, complementsTotal: 0, totalDiscounts: 0, finalToPay: 0 };
+    }
     const base = activeIntent.subtotal || 240;
     const multiHourDisc = activeIntent.discount || 10;
     const compTotal = complements.filter(c => c.selected).reduce((acc, c) => acc + c.price, 0);
@@ -270,8 +244,8 @@ function CheckoutContent() {
         if (statusRes.is_confirmed) {
           clearInterval(pollInterval);
           setIsAutoPolling(false);
-          const playerEmail = currentUser?.email || (typeof window !== "undefined" ? localStorage.getItem("arenago_email") : null) || "jogador@arenago.com.br";
-          const playerName = currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("arenago_name") : null) || "Jogador ArenaGo";
+          const playerEmail = currentUser?.email || (typeof window !== "undefined" ? localStorage.getItem("arenago_email") : null) || "";
+          const playerName = currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("arenago_name") : null) || "Jogador";
           
           setConfirmedBooking({
             id: currentBookingId,
@@ -311,6 +285,7 @@ function CheckoutContent() {
 
   // Iniciar Cobrança Pix oficial via Mercado Pago
   const handleInitiatePixPayment = async () => {
+    if (!activeIntent) return;
     setIsProcessing(true);
     setPaymentError(null);
 
@@ -363,10 +338,11 @@ function CheckoutContent() {
 
   // Processar Pagamento com Cartão via Mercado Pago
   const handleExecuteCardPayment = async () => {
+    if (!activeIntent) return;
     setIsProcessing(true);
     setPaymentError(null);
-    const playerEmail = currentUser?.email || (typeof window !== "undefined" ? localStorage.getItem("arenago_email") : null) || "jogador@arenago.com.br";
-    const playerName = currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("arenago_name") : null) || "Jogador ArenaGo";
+    const playerEmail = currentUser?.email || (typeof window !== "undefined" ? localStorage.getItem("arenago_email") : null) || "";
+    const playerName = currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("arenago_name") : null) || "Jogador";
 
     const start = activeIntent.startISO || `${activeIntent.date}T${activeIntent.slots[0]?.startTime || "18:00"}:00`;
     const end = activeIntent.endISO || `${activeIntent.date}T${activeIntent.slots[activeIntent.slots.length - 1]?.endTime || "20:00"}:00`;
@@ -441,8 +417,8 @@ function CheckoutContent() {
     setIsProcessing(true);
     try {
       const statusRes = await api.getPaymentStatus(currentBookingId);
-      const playerEmail = currentUser?.email || (typeof window !== "undefined" ? localStorage.getItem("arenago_email") : null) || "jogador@arenago.com.br";
-      const playerName = currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("arenago_name") : null) || "Jogador ArenaGo";
+      const playerEmail = currentUser?.email || (typeof window !== "undefined" ? localStorage.getItem("arenago_email") : null) || "";
+      const playerName = currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("arenago_name") : null) || "Jogador";
 
       if (statusRes.is_confirmed) {
         if (typeof window !== "undefined") {
@@ -521,6 +497,34 @@ function CheckoutContent() {
       setCardModalOpen(true);
     }
   };
+
+  if (intentLoaded && !activeIntent) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4 text-center">
+        <div className="max-w-md w-full bg-slate-800 rounded-3xl p-8 border border-slate-700 shadow-2xl space-y-4">
+          <ArenaGoLogo size="lg" className="mx-auto" />
+          <h2 className="text-xl font-bold text-white mt-4">Nenhum agendamento selecionado</h2>
+          <p className="text-sm text-slate-400">
+            Você ainda não selecionou uma quadra e horário para finalizar a reserva.
+          </p>
+          <Link
+            href="/marketplace"
+            className="inline-flex items-center justify-center gap-2 w-full py-3.5 px-6 rounded-xl btn-coral-gradient text-white font-bold text-sm shadow-lg transition cursor-pointer"
+          >
+            Explorar Arenas e Quadras
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!activeIntent) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center text-white">
+        <p className="text-sm text-slate-400">Carregando agendamento...</p>
+      </div>
+    );
+  }
 
   // Código PIX Copia e Cola exibido
   const activePixString = dynamicPixCode || `00020126580014br.gov.bcb.pix0136arenago-pagamentos@arenago.com.br520400005303986540${finalToPay.toFixed(2)}5802BR5916ARENAGO TECH LTDA6009SAO PAULO62140510ARENAGO${activeIntent.date.replace(/-/g, "")}6304`;

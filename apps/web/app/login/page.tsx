@@ -153,11 +153,13 @@ function LoginContent() {
     setGoogleModalOpen(true);
   };
 
-  const handleSelectGoogleAccount = async (account: { name: string; email: string }) => {
+  const handleSelectGoogleAccount = async (account: { name: string; email: string; credential?: string }) => {
     setLoading(true);
     setErrorMsg("");
     try {
-      const data = await api.googleLogin(account.email, account.name);
+      const data = account.credential
+        ? await api.googleLogin(account.credential)
+        : await api.googleLogin(account.email, account.name);
       setSuccessMsg(`Autenticado com sucesso via Google, ${data.full_name}!`);
       setGoogleModalOpen(false);
       setTimeout(() => {
@@ -168,7 +170,7 @@ function LoginContent() {
         } else if (data.role === "SUPERADMIN") {
           router.push("/admin");
         } else {
-          router.push("/");
+          router.push("/player");
         }
       }, 700);
     } catch (err: any) {
@@ -210,14 +212,27 @@ function LoginContent() {
       {/* Main Container */}
       <div className="relative z-10 w-full max-w-4xl bg-white dark:bg-[#0F172A] rounded-3xl shadow-2xl overflow-hidden grid grid-cols-1 md:grid-cols-2 border border-slate-200 dark:border-slate-800 transition-colors">
         
-        {/* ================= LEFT SIDE: Sports collage & Emerald Badges ================= */}
-        <div className="bg-gradient-to-br from-[#0F172A] via-[#132238] to-[#047857] p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden text-white min-h-[460px]">
+        {/* ================= LEFT SIDE: Sports collage & Emerald Badges (Desktop Only) ================= */}
+        <div className="hidden md:flex bg-gradient-to-br from-[#0F172A] via-[#132238] to-[#047857] p-6 sm:p-8 flex-col justify-between relative overflow-hidden text-white min-h-[500px]">
           {/* Subtle sport icon pattern in background */}
           <div className="absolute inset-0 opacity-15 bg-[radial-gradient(circle_at_20%_20%,white_2px,transparent_3px)] [background-size:24px_24px] pointer-events-none" />
           <div className="absolute top-0 right-0 -mr-16 -mt-16 w-64 h-64 bg-[#ff7043]/20 rounded-full blur-3xl pointer-events-none" />
           <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-64 h-64 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
 
-          {/* Collage of 4 sports photos + rounded badges */}
+          {/* Slogan comercial V4 */}
+          <div className="relative z-10 mb-4">
+            <span className="text-[10px] font-extrabold tracking-widest text-emerald-400 uppercase bg-emerald-950/60 px-3 py-1 rounded-full border border-emerald-500/30">
+              Plataforma Oficial
+            </span>
+            <h2 className="text-xl lg:text-2xl font-black text-white mt-2 leading-tight">
+              ArenaGo — Conectando pessoas, arenas e esporte.
+            </h2>
+            <p className="text-xs text-slate-300 mt-1">
+              Futebol • Vôlei • Futevôlei • Beach Tennis • Padel
+            </p>
+          </div>
+
+          {/* Collage of sports photos + rounded badges */}
           <div className="relative z-10 grid grid-cols-2 gap-4 h-full items-center">
             
             {/* Column 1 */}
@@ -593,10 +608,19 @@ function LoginContent() {
             </form>
           )}
           {/* Security & Terms Note */}
-          <div className="w-full max-w-xs mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 text-center">
+          <div className="w-full max-w-xs mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 text-center space-y-2">
             <div className="flex items-center justify-center gap-2 text-slate-500 dark:text-slate-400 text-xs">
               <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span>Ambiente seguro com criptografia de ponta</span>
+            </div>
+            <div className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center justify-center gap-2">
+              <Link href="/termos" className="hover:text-slate-600 dark:hover:text-slate-300 underline">
+                Termos de Uso
+              </Link>
+              <span>•</span>
+              <Link href="/privacidade" className="hover:text-slate-600 dark:hover:text-slate-300 underline">
+                Política de Privacidade
+              </Link>
             </div>
           </div>
 

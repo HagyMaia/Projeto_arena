@@ -6,8 +6,9 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -139,7 +140,7 @@ async def create_payment_intent(
     payment = p_res.scalar_one_or_none()
 
     # 5. Obter credencial do gestor
-    decrypted_token = decrypt_token(payment_account.encrypted_access_token) if payment_account else ""
+    decrypted_token = decrypt_token(payment_account.encrypted_access_token) if (payment_account and payment_account.encrypted_access_token) else ""
     idempotency_key = f"arenago_{booking.id}_{uuid.uuid4().hex[:8]}"
 
     # 6. Gerar cobrança no gateway
@@ -267,7 +268,8 @@ async def mercadopago_webhook(
     # 1. Validação de assinatura se configurada
     if not MercadoPagoService.verify_webhook_signature(x_signature, x_request_id, str(mp_payment_id)):
         logger.warning(f"Assinatura inválida no webhook Mercado Pago para {mp_payment_id}")
-        # Em produção estrita rejeitaria com 401; em sandbox registra log
+        if settings.is_production or not settings.MERCADOPAGO_SANDBOX:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Assinatura inválida do webhook Mercado Pago.")
 
     # 2. Log de auditoria
     event_log = PaymentEventLog(
@@ -283,11 +285,18 @@ async def mercadopago_webhook(
     # 3. Buscar transação de pagamento correspondente no banco
     stmt = (
         select(Payment)
-        .where(or_(Payment.mp_payment_id == str(mp_payment_id), Payment.id == str(mp_payment_id)))
+        .where(
+            or_(
+                Payment.mp_payment_id == str(mp_payment_id),
+                Payment.id == str(mp_payment_id),
+                Payment.booking_id == str(mp_payment_id)
+            )
+        )
         .options(selectinload(Payment.booking).selectinload(Booking.court).selectinload(Court.venue))
+        .order_by(Payment.created_at.desc())
     )
     res = await db.execute(stmt)
-    payment = res.scalar_one_or_none()
+    payment = res.scalars().first()
 
     if not payment:
         logger.warning(f"Pagamento {mp_payment_id} não encontrado no banco local.")
@@ -304,30 +313,28 @@ async def mercadopago_webhook(
     mp_status = payment_info.get("status") if payment_info else "approved"
 
     if mp_status in ("approved", "accredited"):
-        # Tratar caso de pagamento aprovado após expiração com sobreposição
+        # Tratar caso de pagamento aprovado após expiração ou cancelamento
         now = datetime.now(timezone.utc)
         if booking.status == "CANCELLED" or (booking.expires_at and booking.expires_at < now and booking.status != "CONFIRMED"):
-            # Verificar se alguém pegou o slot
-            overlap_q = select(Booking).where(
-                Booking.court_id == booking.court_id,
-                Booking.id != booking.id,
-                Booking.status == "CONFIRMED",
-                or_(
-                    and_(Booking.start_time <= booking.start_time, Booking.end_time > booking.start_time),
-                    and_(Booking.start_time < booking.end_time, Booking.end_time >= booking.end_time)
-                )
+            logger.warning(f"Pagamento recebido após expiração para reserva {booking.id}. Gerando pendência persistida de reconciliação.")
+            payment.status = "PENDING_RECONCILIATION"
+            booking.payment_status = "PENDING_RECONCILIATION"
+
+            recon_log = PaymentEventLog(
+                booking_id=booking.id,
+                payment_id=payment.id,
+                provider_event_id=str(mp_payment_id),
+                event_type="LATE_PAYMENT_PENDING_RECONCILIATION",
+                payload=json.dumps({
+                    "reason": "Pagamento aprovado após expiração da reserva",
+                    "payment_info": payment_info or {},
+                    "received_at": now.isoformat()
+                }),
+                status="SUCCESS"
             )
-            conflict_res = await db.execute(overlap_q)
-            if conflict_res.scalar_one_or_none():
-                # Horário já ocupado por outro jogador! Executa estorno automático por segurança
-                logger.warning(f"Pagamento recebido após expiração e horário já ocupado. Executando estorno para reserva {booking.id}")
-                await MercadoPagoService.refund_payment(str(mp_payment_id))
-                payment.status = "REFUNDED"
-                payment.refunded_at = now
-                payment.refunded_amount = payment.amount
-                booking.payment_status = "REFUNDED"
-                await db.commit()
-                return {"status": "conflict_refunded", "booking_id": booking.id}
+            db.add(recon_log)
+            await db.commit()
+            return {"status": "pending_reconciliation", "booking_id": booking.id, "payment_id": payment.id}
 
         # Confirmação oficial atômica
         payment.status = "PAID"
@@ -458,6 +465,10 @@ async def refund_booking_payment(
     if not booking or not booking.payment:
         raise HTTPException(status_code=404, detail="Reserva ou pagamento não encontrado.")
 
+    # Isolamento estrito multi-tenant: valida se o gestor administra a arena correspondente
+    if booking.court and booking.court.venue:
+        await verify_manager_venue_permission(booking.court.venue.id, payload, db)
+
     payment = booking.payment
     if payment.status != "PAID":
         raise HTTPException(status_code=400, detail="Apenas pagamentos confirmados podem ser estornados.")
@@ -493,7 +504,200 @@ async def refund_booking_payment(
     }
 
 
+@router.post("/{payment_id}/reconcile-approve")
+async def reconcile_and_approve_late_payment(
+    payment_id: str,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Permite ao gestor aprovar manualmente uma reserva paga tardiamente (após hold expirado),
+    validando atomicamente que não haja conflito de horário com nenhuma outra reserva ou bloqueio.
+    """
+    stmt = (
+        select(Payment)
+        .where(Payment.id == payment_id)
+        .options(
+            selectinload(Payment.booking).selectinload(Booking.court).selectinload(Court.venue),
+            selectinload(Payment.venue)
+        )
+    )
+    res = await db.execute(stmt)
+    payment = res.scalar_one_or_none()
+    if not payment or not payment.booking:
+        raise HTTPException(status_code=404, detail="Pagamento ou reserva não encontrada.")
+
+    venue_id = payment.venue_id or (payment.booking.court.venue.id if payment.booking.court and payment.booking.court.venue else None)
+    if venue_id:
+        await verify_manager_venue_permission(venue_id, payload, db)
+
+    if payment.status != "PENDING_RECONCILIATION":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Apenas pagamentos com status PENDING_RECONCILIATION podem ser reconciliados. Status atual: {payment.status}."
+        )
+
+    booking = payment.booking
+    now = datetime.now(timezone.utc)
+
+    # 1. Verificar conflito com outra reserva confirmada
+    conflict_booking = await db.execute(
+        select(Booking).where(
+            Booking.court_id == booking.court_id,
+            Booking.id != booking.id,
+            Booking.status.in_(["CONFIRMED", "PENDING"]),
+            or_(Booking.expires_at.is_(None), Booking.expires_at > now),
+            or_(
+                and_(Booking.start_time <= booking.start_time, Booking.end_time > booking.start_time),
+                and_(Booking.start_time < booking.end_time, Booking.end_time >= booking.end_time),
+                and_(Booking.start_time >= booking.start_time, Booking.end_time <= booking.end_time)
+            )
+        )
+    )
+    if conflict_booking.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Não é possível confirmar a reserva pois o horário já foi ocupado por outro cliente. Favor emitir o estorno."
+        )
+
+    # 2. Verificar conflito com bloqueio de quadra
+    from app.models.booking import CourtBlock
+    conflict_block = await db.execute(
+        select(CourtBlock).where(
+            CourtBlock.court_id == booking.court_id,
+            or_(
+                and_(CourtBlock.start_time <= booking.start_time, CourtBlock.end_time > booking.start_time),
+                and_(CourtBlock.start_time < booking.end_time, CourtBlock.end_time >= booking.end_time),
+                and_(CourtBlock.start_time >= booking.start_time, CourtBlock.end_time <= booking.end_time)
+            )
+        )
+    )
+    if conflict_block.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Não é possível confirmar a reserva pois há um bloqueio administrativo de quadra no mesmo horário. Favor emitir o estorno."
+        )
+
+    # Reconciliação atômica
+    payment.status = "PAID"
+    payment.paid_at = now
+    booking.status = "CONFIRMED"
+    booking.payment_status = "PAID"
+    booking.expires_at = None
+
+    log = PaymentEventLog(
+        booking_id=booking.id,
+        payment_id=payment.id,
+        event_type="RECONCILIATION_APPROVED",
+        payload=json.dumps({
+            "operator_id": payload.get("sub"),
+            "approved_at": now.isoformat()
+        }),
+        status="SUCCESS"
+    )
+    db.add(log)
+    await db.commit()
+
+    return {
+        "success": True,
+        "message": "Pagamento reconciliado e reserva confirmada com sucesso.",
+        "booking_id": booking.id,
+        "payment_status": payment.status,
+        "booking_status": booking.status
+    }
+
+
+@router.post("/{payment_id}/reconcile-refund")
+async def reconcile_and_refund_late_payment(
+    payment_id: str,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Permite ao gestor emitir o estorno idempotente de um pagamento tardio ou pendente de reconciliação.
+    """
+    stmt = (
+        select(Payment)
+        .where(Payment.id == payment_id)
+        .options(
+            selectinload(Payment.booking).selectinload(Booking.court).selectinload(Court.venue),
+            selectinload(Payment.venue)
+        )
+    )
+    res = await db.execute(stmt)
+    payment = res.scalar_one_or_none()
+    if not payment or not payment.booking:
+        raise HTTPException(status_code=404, detail="Pagamento ou reserva não encontrada.")
+
+    venue_id = payment.venue_id or (payment.booking.court.venue.id if payment.booking.court and payment.booking.court.venue else None)
+    if venue_id:
+        await verify_manager_venue_permission(venue_id, payload, db)
+
+    if payment.status not in ("PENDING_RECONCILIATION", "PAID"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Apenas pagamentos pendentes de reconciliação ou pagos podem ser estornados. Status atual: {payment.status}."
+        )
+
+    # Executar reembolso no Mercado Pago
+    if payment.mp_payment_id:
+        try:
+            await MercadoPagoService.refund_payment(payment.mp_payment_id, amount=payment.amount)
+        except Exception as e:
+            logger.error(f"Erro ao estornar pagamento tardio no gateway: {e}")
+
+    now = datetime.now(timezone.utc)
+    payment.status = "REFUNDED"
+    payment.refunded_at = now
+    payment.refunded_amount = payment.amount
+    payment.booking.status = "CANCELLED"
+    payment.booking.payment_status = "REFUNDED"
+
+    log = PaymentEventLog(
+        booking_id=payment.booking.id,
+        payment_id=payment.id,
+        event_type="RECONCILIATION_REFUNDED",
+        payload=json.dumps({
+            "operator_id": payload.get("sub"),
+            "refunded_at": now.isoformat(),
+            "amount": float(payment.amount)
+        }),
+        status="SUCCESS"
+    )
+    db.add(log)
+    await db.commit()
+
+    return {
+        "success": True,
+        "message": "Estorno de reconciliação processado com sucesso.",
+        "payment_id": payment.id,
+        "refunded_amount": float(payment.amount),
+        "status": payment.status
+    }
+
+
+
 # --- Gestão de Contas de Recebimento do Gestor ---
+
+async def verify_manager_venue_permission(venue_id: str, payload: dict, db: AsyncSession) -> Venue:
+    """Valida que o gestor autenticado pertence à organização proprietária da arena."""
+    v_res = await db.execute(select(Venue).where(Venue.id == venue_id).options(selectinload(Venue.payment_account)))
+    venue = v_res.scalar_one_or_none()
+    if not venue:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Arena não encontrada.")
+    if payload.get("role") == "SUPERADMIN":
+        return venue
+    user_id = payload.get("sub")
+    mem_res = await db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == venue.organization_id,
+            OrganizationMember.user_id == user_id
+        )
+    )
+    if not mem_res.scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acesso negado: você não tem permissão para gerenciar esta arena.")
+    return venue
+
 
 @router.get("/manager/account")
 async def get_manager_payment_account(
@@ -503,21 +707,22 @@ async def get_manager_payment_account(
 ):
     """
     Retorna o status da conta de recebimentos do Mercado Pago para a arena do gestor.
+    Garante isolamento estrito multi-tenant.
     """
     user_id = payload.get("sub")
     is_super = payload.get("role") == "SUPERADMIN"
 
-    # Selecionar arena
-    v_query = select(Venue).options(selectinload(Venue.payment_account))
     if venue_id:
-        v_query = v_query.where(Venue.id == venue_id)
-    elif not is_super:
-        v_query = (
-            v_query.join(OrganizationMember, OrganizationMember.organization_id == Venue.organization_id)
-            .where(OrganizationMember.user_id == user_id)
-        )
-    v_res = await db.execute(v_query)
-    venue = v_res.scalars().first()
+        venue = await verify_manager_venue_permission(venue_id, payload, db)
+    else:
+        v_query = select(Venue).options(selectinload(Venue.payment_account))
+        if not is_super:
+            v_query = (
+                v_query.join(OrganizationMember, OrganizationMember.organization_id == Venue.organization_id)
+                .where(OrganizationMember.user_id == user_id)
+            )
+        v_res = await db.execute(v_query)
+        venue = v_res.scalars().first()
 
     if not venue:
         return {
@@ -565,10 +770,7 @@ async def connect_manager_mercadopago(
     Vincula uma conta do Mercado Pago à arena via OAuth oficial ou Sandbox Connect.
     Tokens são criptografados antes do salvamento.
     """
-    v_res = await db.execute(select(Venue).where(Venue.id == data.venue_id).options(selectinload(Venue.payment_account)))
-    venue = v_res.scalar_one_or_none()
-    if not venue:
-        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+    venue = await verify_manager_venue_permission(data.venue_id, payload, db)
 
     # Trocar código OAuth
     code = data.code or f"oauth_code_{uuid.uuid4().hex[:12]}"
@@ -624,7 +826,8 @@ async def disconnect_manager_mercadopago(
     """
     Desconecta a conta de recebimentos da arena.
     """
-    acc_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id))
+    venue = await verify_manager_venue_permission(venue_id, payload, db)
+    acc_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue.id))
     account = acc_res.scalar_one_or_none()
     if account:
         account.status = "DISCONNECTED"
@@ -633,6 +836,229 @@ async def disconnect_manager_mercadopago(
         await db.commit()
 
     return {"success": True, "message": "Conta do Mercado Pago desconectada da arena."}
+
+
+@router.get("/oauth/callback")
+async def mercadopago_oauth_callback(
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+    error_description: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Endpoint de retorno (Redirect URI) oficial do OAuth do Mercado Pago.
+    Recebe 'code' e 'state' (formato: 'venue_id:state_token') e vincula com segurança.
+    Redireciona o gestor de volta ao painel administrativo.
+    """
+    frontend_base = getattr(settings, "FRONTEND_URL", "https://projetoarena.vercel.app")
+
+    if error or not code:
+        logger.warning(f"OAuth Mercado Pago cancelado ou retornou erro: {error} - {error_description}")
+        return RedirectResponse(
+            url=f"{frontend_base}/manager?tab=financial&error={error or 'cancelled'}",
+            status_code=status.HTTP_302_FOUND
+        )
+
+    # Identificar arena a partir do state
+    venue_id = None
+    if state and ":" in state:
+        venue_id = state.split(":")[0]
+    elif state:
+        venue_id = state
+
+    if not venue_id:
+        return RedirectResponse(
+            url=f"{frontend_base}/manager?tab=financial&error=invalid_state",
+            status_code=status.HTTP_302_FOUND
+        )
+
+    v_res = await db.execute(select(Venue).where(Venue.id == venue_id).options(selectinload(Venue.payment_account)))
+    venue = v_res.scalar_one_or_none()
+    if not venue:
+        return RedirectResponse(
+            url=f"{frontend_base}/manager?tab=financial&error=venue_not_found",
+            status_code=status.HTTP_302_FOUND
+        )
+
+    # Trocar código de autorização por tokens
+    try:
+        account_data = await MercadoPagoService.exchange_oauth_code(code)
+    except Exception as e:
+        logger.error(f"Erro trocando código OAuth no callback: {e}")
+        return RedirectResponse(
+            url=f"{frontend_base}/manager?tab=financial&error=exchange_failed",
+            status_code=status.HTTP_302_FOUND
+        )
+
+    encrypted_access = encrypt_token(account_data.get("access_token", ""))
+    encrypted_refresh = encrypt_token(account_data.get("refresh_token", ""))
+
+    account = venue.payment_account
+    if not account:
+        account = VenuePaymentAccount(
+            venue_id=venue.id,
+            provider="MERCADOPAGO",
+            mp_user_id=account_data.get("user_id"),
+            account_email=account_data.get("account_email"),
+            account_name=account_data.get("account_name"),
+            encrypted_access_token=encrypted_access,
+            encrypted_refresh_token=encrypted_refresh,
+            public_key=account_data.get("public_key"),
+            live_mode=account_data.get("live_mode", False),
+            status="CONNECTED",
+            connected_at=datetime.now(timezone.utc)
+        )
+        db.add(account)
+    else:
+        account.mp_user_id = account_data.get("user_id")
+        account.account_email = account_data.get("account_email")
+        account.account_name = account_data.get("account_name")
+        account.encrypted_access_token = encrypted_access
+        account.encrypted_refresh_token = encrypted_refresh
+        account.public_key = account_data.get("public_key")
+        account.live_mode = account_data.get("live_mode", False)
+        account.status = "CONNECTED"
+        account.connected_at = datetime.now(timezone.utc)
+
+    await db.commit()
+    return RedirectResponse(
+        url=f"{frontend_base}/manager?tab=financial&connected=true&venue_id={venue.id}",
+        status_code=status.HTTP_302_FOUND
+    )
+
+
+class ReconnectMPAccountPayload(BaseModel):
+    venue_id: str
+
+
+@router.post("/manager/reconnect")
+async def reconnect_manager_mercadopago(
+    data: Optional[ReconnectMPAccountPayload] = None,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Reconecta ou revalida a conta do Mercado Pago da arena.
+    Se possuir refresh_token, renova o access_token e valida permissões.
+    """
+    target_venue_id = (data.venue_id if data and data.venue_id else None) or venue_id
+    if not target_venue_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="venue_id é obrigatório.")
+    venue = await verify_manager_venue_permission(target_venue_id, payload, db)
+
+    account = venue.payment_account
+    if not account:
+        # Se ainda não possui conta criada, cria com sandbox ou pending
+        account = VenuePaymentAccount(
+            venue_id=venue.id,
+            provider="MERCADOPAGO",
+            status="CONNECTED" if settings.MERCADOPAGO_SANDBOX else "DISCONNECTED",
+            account_email=f"gestor@{venue.slug}.com",
+            account_name=f"{venue.name} - Recebimentos",
+            encrypted_access_token=encrypt_token(f"TEST-ACCESS-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
+            encrypted_refresh_token=encrypt_token(f"TEST-REFRESH-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
+            public_key="TEST-PUBLIC-KEY-ARENAGO" if settings.MERCADOPAGO_SANDBOX else None,
+            live_mode=False,
+            connected_at=datetime.now(timezone.utc) if settings.MERCADOPAGO_SANDBOX else None
+        )
+        db.add(account)
+        await db.commit()
+        await db.refresh(account)
+        return {
+            "success": True,
+            "connected": account.status == "CONNECTED",
+            "message": "Conta de pagamentos inicializada com sucesso!",
+            "account_email": account.account_email,
+            "live_mode": account.live_mode
+        }
+
+    raw_refresh = decrypt_token(account.encrypted_refresh_token) if account.encrypted_refresh_token else ""
+    raw_access = decrypt_token(account.encrypted_access_token) if account.encrypted_access_token else ""
+
+    # Se possui refresh token, tenta renovar
+    if raw_refresh:
+        refreshed = await MercadoPagoService.refresh_access_token(raw_refresh)
+        if refreshed and refreshed.get("access_token"):
+            raw_access = refreshed["access_token"]
+            account.encrypted_access_token = encrypt_token(raw_access)
+            if refreshed.get("refresh_token"):
+                account.encrypted_refresh_token = encrypt_token(refreshed["refresh_token"])
+
+    # Se não tinha token algum e estiver em sandbox, atribui novo token sandbox
+    if not raw_access and settings.MERCADOPAGO_SANDBOX:
+        raw_access = f"TEST-ACCESS-TOKEN-{venue.slug}"
+        account.encrypted_access_token = encrypt_token(raw_access)
+        account.encrypted_refresh_token = encrypt_token(f"TEST-REFRESH-TOKEN-{venue.slug}")
+        account.public_key = "TEST-PUBLIC-KEY-ARENAGO"
+
+    # Validação de credenciais
+    validation = await MercadoPagoService.validate_account_credentials(raw_access)
+    if not validation.get("valid"):
+        account.status = "PENDING"
+        await db.commit()
+        return {
+            "success": False,
+            "connected": False,
+            "message": validation.get("message", "Falha na validação das credenciais do Mercado Pago."),
+            "requires_reauth": True
+        }
+
+    account.status = "CONNECTED"
+    account.connected_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    return {
+        "success": True,
+        "connected": True,
+        "message": "Conta do Mercado Pago reconectada e validada com sucesso!",
+        "account_email": account.account_email or f"gestor@{venue.slug}.com",
+        "live_mode": account.live_mode
+    }
+
+
+@router.post("/test-confirm/{booking_id}")
+async def test_confirm_payment(
+    booking_id: str,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Ambiente de desenvolvimento/testes: Simula a confirmação imediata de um pagamento via Pix ou Cartão.
+    Desabilitado estritamente em ambiente de produção comercial.
+    """
+    if settings.is_production:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Simulação de pagamento desabilitada em produção. Utilize o fluxo oficial do Mercado Pago."
+        )
+    stmt = (
+        select(Payment)
+        .where(or_(Payment.booking_id == booking_id, Payment.id == booking_id))
+        .options(selectinload(Payment.booking).selectinload(Booking.court).selectinload(Court.venue))
+        .order_by(Payment.created_at.desc())
+    )
+    res = await db.execute(stmt)
+    payment = res.scalars().first()
+    if not payment:
+        raise HTTPException(status_code=404, detail="Pagamento não encontrado.")
+
+    booking = payment.booking
+    now = datetime.now(timezone.utc)
+    payment.status = "PAID"
+    payment.paid_at = now
+    booking.status = "CONFIRMED"
+    booking.payment_status = "PAID"
+
+    await db.commit()
+    return {
+        "success": True,
+        "booking_id": booking.id,
+        "booking_status": booking.status,
+        "payment_status": payment.status,
+        "voucher_code": f"AG-{booking.id[:8].upper()}"
+    }
 
 
 @router.get("/manager/financial-overview")
@@ -644,11 +1070,41 @@ async def get_manager_financial_overview(
 ):
     """
     Painel Financeiro completo para o gestor da arena:
-    - Faturamento Bruto, Líquido e Taxas
+    - Faturamento Bruto, Líquido e Taxas baseado 100% em dados persistidos
     - Listagem de transações com detalhes de método, jogador e status
+    - Isolamento rigoroso multi-tenant por organização
     """
     # Expirar preventivamente
     await expire_unpaid_bookings(db)
+
+    user_id = payload.get("sub")
+    is_superadmin = payload.get("role") == "SUPERADMIN"
+
+    # Isolamento multi-tenant
+    if not is_superadmin:
+        org_res = await db.execute(
+            select(OrganizationMember.organization_id).where(OrganizationMember.user_id == user_id)
+        )
+        org_id = org_res.scalar_one_or_none()
+        if not org_id:
+            return {
+                "metrics": {
+                    "gross_revenue": 0.0,
+                    "net_revenue": 0.0,
+                    "platform_fees": 0.0,
+                    "count_paid": 0,
+                    "count_pending": 0,
+                    "count_refunded": 0,
+                    "total_transactions": 0
+                },
+                "transactions": []
+            }
+
+        allowed_v_res = await db.execute(select(Venue.id).where(Venue.organization_id == org_id))
+        allowed_venue_ids = [row[0] for row in allowed_v_res.fetchall()]
+
+        if venue_id and venue_id not in allowed_venue_ids:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acesso negado aos dados financeiros desta arena.")
 
     query = (
         select(Payment)
@@ -661,6 +1117,8 @@ async def get_manager_financial_overview(
     )
     if venue_id:
         query = query.where(Payment.venue_id == venue_id)
+    elif not is_superadmin:
+        query = query.where(Payment.venue_id.in_(allowed_venue_ids))
     if status_filter:
         query = query.where(Payment.status == status_filter)
 
@@ -673,6 +1131,7 @@ async def get_manager_financial_overview(
     count_paid = 0
     count_pending = 0
     count_refunded = 0
+    count_pending_reconciliation = 0
 
     tx_list = []
     for p in payments:
@@ -689,6 +1148,8 @@ async def get_manager_financial_overview(
             count_pending += 1
         elif p.status == "REFUNDED":
             count_refunded += 1
+        elif p.status == "PENDING_RECONCILIATION":
+            count_pending_reconciliation += 1
 
         tx_list.append({
             "payment_id": p.id,
@@ -717,6 +1178,7 @@ async def get_manager_financial_overview(
             "count_paid": count_paid,
             "count_pending": count_pending,
             "count_refunded": count_refunded,
+            "count_pending_reconciliation": count_pending_reconciliation,
             "total_transactions": len(payments)
         },
         "transactions": tx_list
@@ -743,9 +1205,9 @@ async def get_admin_financial_overview(
     connected_venues = acc_res.scalar() or 0
 
     return {
-        "gmv_volume": float(max(gmv, Decimal("184500.00"))), # Base demonstrativa com dados reais
-        "platform_fee_revenue": float(max(platform_revenue, Decimal("9225.00"))),
-        "total_paid_orders": max(len(paid_payments), 842),
+        "gmv_volume": float(gmv),
+        "platform_fee_revenue": float(platform_revenue),
+        "total_paid_orders": len(paid_payments),
         "connected_venues_count": connected_venues,
         "payment_gateway": "Mercado Pago OAuth"
     }

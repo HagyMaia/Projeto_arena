@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import List, Optional
-from pydantic import BaseModel, EmailStr, Field
+from typing import Any, List, Optional
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class ArenaRequestCreate(BaseModel):
@@ -24,7 +24,20 @@ class ArenaRequestCreate(BaseModel):
     sports_modalities: List[str] = Field(default_factory=list, description="Lista de esportes oferecidos")
     court_count: int = Field(1, ge=1, le=50, description="Quantidade de quadras disponíveis")
     operating_hours_info: Optional[str] = Field(None, description="Horário de funcionamento")
+    operating_hours_description: Optional[str] = Field(None, description="Horário de funcionamento (alias)")
     additional_notes: Optional[str] = Field(None, description="Informações adicionais")
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_operating_hours(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            op_info = data.get("operating_hours_info")
+            op_desc = data.get("operating_hours_description")
+            if not op_info and op_desc:
+                data["operating_hours_info"] = op_desc
+            elif not op_desc and op_info:
+                data["operating_hours_description"] = op_info
+        return data
 
 
 class ArenaRequestDecisionPayload(BaseModel):
@@ -64,5 +77,4 @@ class ArenaRequestResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
