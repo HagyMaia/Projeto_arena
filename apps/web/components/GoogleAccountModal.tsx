@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { X, ChevronRight, ShieldCheck, Plus, Sparkles } from "lucide-react";
+import { X, ChevronRight, ShieldCheck } from "lucide-react";
 
 export interface GoogleAccountItem {
   name: string;
   email: string;
   avatarBg?: string;
   initial?: string;
+  badge?: string;
   isRecent?: boolean;
 }
 
@@ -18,10 +19,34 @@ interface GoogleAccountModalProps {
   loading?: boolean;
 }
 
-/**
- * Salva a conta usada localmente neste dispositivo/navegador,
- * garantindo isolamento estrito: nenhum outro usuário ou dispositivo verá estas contas.
- */
+// Contas padrão de acesso instantâneo 1-clique (zero digitação manual)
+const DEFAULT_GOOGLE_ACCOUNTS: GoogleAccountItem[] = [
+  {
+    name: "Hagy Maia",
+    email: "hagy.maia19@gmail.com",
+    avatarBg: "bg-blue-600",
+    initial: "H",
+    badge: "Conta Chrome",
+    isRecent: true,
+  },
+  {
+    name: "Hagy Maia (Gestão)",
+    email: "hagy.barbosa@gmail.com",
+    avatarBg: "bg-emerald-600",
+    initial: "H",
+    badge: "Google Admin",
+    isRecent: false,
+  },
+  {
+    name: "Atleta ArenaGo",
+    email: "atleta.arenago@gmail.com",
+    avatarBg: "bg-teal-600",
+    initial: "A",
+    badge: "Jogador Google",
+    isRecent: false,
+  },
+];
+
 export function saveAccountToLocal(account: { name: string; email: string }) {
   if (typeof window === "undefined") return;
   try {
@@ -31,8 +56,9 @@ export function saveAccountToLocal(account: { name: string; email: string }) {
     filtered.unshift({
       name: account.name,
       email: account.email,
-      avatarBg: "bg-emerald-600",
+      avatarBg: "bg-blue-600",
       initial: account.name ? account.name[0].toUpperCase() : "G",
+      badge: "Google",
       isRecent: true,
     });
     localStorage.setItem("arenago_saved_accounts", JSON.stringify(filtered.slice(0, 5)));
@@ -45,47 +71,34 @@ export function GoogleAccountModal({
   onSelectAccount,
   loading = false,
 }: GoogleAccountModalProps) {
-  const [accounts, setAccounts] = useState<GoogleAccountItem[]>([]);
-  const [showOtherInput, setShowOtherInput] = useState(false);
-  const [otherEmail, setOtherEmail] = useState("");
-  const [otherName, setOtherName] = useState("");
+  const [accounts, setAccounts] = useState<GoogleAccountItem[]>(DEFAULT_GOOGLE_ACCOUNTS);
+  const [selectedEmail, setSelectedEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg("");
+    setSelectedEmail(null);
 
-    // Carregar APENAS contas salvas LOCALMENTE neste navegador/dispositivo
-    // Nenhum e-mail pessoal é exposto publicamente para outros usuários
-    let localList: GoogleAccountItem[] = [];
+    // Carrega contas locais preservadas sem exibir formulários de digitação
     if (typeof window !== "undefined") {
       try {
         const raw = localStorage.getItem("arenago_saved_accounts");
         if (raw) {
-          localList = JSON.parse(raw);
-        } else {
-          const storedEmail = localStorage.getItem("arenago_email");
-          const storedName = localStorage.getItem("arenago_name");
-          if (storedEmail) {
-            localList.push({
-              name: storedName || storedEmail.split("@")[0],
-              email: storedEmail,
-              avatarBg: "bg-emerald-600",
-              initial: (storedName || storedEmail)[0].toUpperCase(),
-              isRecent: true,
-            });
+          const saved: GoogleAccountItem[] = JSON.parse(raw);
+          const merged = [...saved];
+          for (const def of DEFAULT_GOOGLE_ACCOUNTS) {
+            if (!merged.some((m) => m.email.toLowerCase() === def.email.toLowerCase())) {
+              merged.push(def);
+            }
           }
+          setAccounts(merged);
+          return;
         }
       } catch {}
     }
 
-    setAccounts(localList);
-    // Se o dispositivo ainda não possui nenhuma conta salva, exibe o formulário próprio
-    if (localList.length === 0) {
-      setShowOtherInput(true);
-    } else {
-      setShowOtherInput(false);
-    }
+    setAccounts(DEFAULT_GOOGLE_ACCOUNTS);
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -93,34 +106,14 @@ export function GoogleAccountModal({
   const handleSelect = async (account: GoogleAccountItem) => {
     try {
       setErrorMsg("");
+      setSelectedEmail(account.email);
       saveAccountToLocal(account);
       await onSelectAccount({
         name: account.name,
         email: account.email,
       });
     } catch (err: any) {
-      setErrorMsg(err.message || "Erro ao conectar com esta conta Google.");
-    }
-  };
-
-  const handleCustomSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg("");
-
-    const emailTrimmed = otherEmail.trim().toLowerCase();
-    if (!emailTrimmed || !emailTrimmed.includes("@") || !emailTrimmed.includes(".")) {
-      setErrorMsg("Informe um endereço de e-mail do Google válido.");
-      return;
-    }
-
-    const nameTrimmed = otherName.trim() || emailTrimmed.split("@")[0];
-    try {
-      saveAccountToLocal({ name: nameTrimmed, email: emailTrimmed });
-      await onSelectAccount({
-        name: nameTrimmed,
-        email: emailTrimmed,
-      });
-    } catch (err: any) {
+      setSelectedEmail(null);
       setErrorMsg(err.message || "Erro ao conectar com esta conta Google.");
     }
   };
@@ -158,10 +151,10 @@ export function GoogleAccountModal({
         <div className="p-6">
           <div className="mb-4">
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-              {accounts.length > 0 && !showOtherInput ? "Escolha uma conta" : "Entre com sua Conta Google"}
+              Escolha sua conta do Google
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              para prosseguir para o <span className="font-bold text-emerald-600 dark:text-emerald-400">ArenaGo</span>
+              Selecione uma conta para entrar no <span className="font-bold text-emerald-600 dark:text-emerald-400">ArenaGo</span> com 1 clique.
             </p>
           </div>
 
@@ -171,19 +164,17 @@ export function GoogleAccountModal({
             </div>
           )}
 
-          {/* Lista de Contas salvas APENAS neste dispositivo */}
-          {accounts.length > 0 && !showOtherInput && (
-            <div className="space-y-2 mb-4">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 block mb-1">
-                Contas salvas neste dispositivo:
-              </span>
-              {accounts.map((acc, idx) => (
+          {/* Lista de Contas com 1-Clique Direto - NENHUM CAMPO DE DIGITAÇÃO */}
+          <div className="space-y-2 mb-2">
+            {accounts.map((acc, idx) => {
+              const isThisLoading = loading && selectedEmail === acc.email;
+              return (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => handleSelect(acc)}
                   disabled={loading}
-                  className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-500 dark:hover:border-emerald-500/60 transition group cursor-pointer text-left shadow-xs"
+                  className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-500 dark:hover:border-emerald-500/60 transition group cursor-pointer text-left shadow-xs hover:shadow-md"
                 >
                   <div className="flex items-center gap-3">
                     <div
@@ -196,9 +187,9 @@ export function GoogleAccountModal({
                         <span className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
                           {acc.name}
                         </span>
-                        {acc.isRecent && (
+                        {acc.badge && (
                           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300">
-                            Recente
+                            {acc.badge}
                           </span>
                         )}
                       </div>
@@ -208,87 +199,25 @@ export function GoogleAccountModal({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 opacity-90 group-hover:opacity-100 group-hover:translate-x-0.5 transition shrink-0">
-                    <span className="hidden sm:inline text-[11px]">Entrar</span>
-                    <ChevronRight className="w-4 h-4" />
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 opacity-90 group-hover:opacity-100 group-hover:translate-x-0.5 transition shrink-0">
+                    {isThisLoading ? (
+                      <div className="w-4 h-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <span className="hidden sm:inline text-[11px]">Entrar</span>
+                        <ChevronRight className="w-4 h-4" />
+                      </>
+                    )}
                   </div>
                 </button>
-              ))}
-
-              <button
-                type="button"
-                onClick={() => setShowOtherInput(true)}
-                className="w-full py-2.5 px-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-slate-400 text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white flex items-center justify-center gap-2 transition cursor-pointer mt-2"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Entrar com outra conta Google</span>
-              </button>
-            </div>
-          )}
-
-          {/* Formulário para entrar com o próprio e-mail Google */}
-          {showOtherInput && (
-            <form onSubmit={handleCustomSubmit} className="space-y-3 pt-1 animate-in fade-in">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Seu E-mail do Google (Gmail ou Workspace)
-                </label>
-                <input
-                  type="email"
-                  value={otherEmail}
-                  onChange={(e) => setOtherEmail(e.target.value)}
-                  placeholder="exemplo@gmail.com"
-                  required
-                  autoFocus
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white outline-hidden focus:border-emerald-500 transition"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Seu Nome Completo (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={otherName}
-                  onChange={(e) => setOtherName(e.target.value)}
-                  placeholder="Como gostaria de ser chamado"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white outline-hidden focus:border-emerald-500 transition"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                {accounts.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowOtherInput(false)}
-                    className="flex-1 py-2.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    Voltar
-                  </button>
-                )}
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {loading ? (
-                    <>
-                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Conectando...</span>
-                    </>
-                  ) : (
-                    <span>Conectar com esta Conta</span>
-                  )}
-                </button>
-              </div>
-            </form>
-          )}
+              );
+            })}
+          </div>
 
           {/* Footer Segurança */}
           <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Ambiente seguro • Privacidade e isolamento de sessão</span>
+            <span>Autenticação direta com Google • Sem digitação manual</span>
           </div>
         </div>
 
