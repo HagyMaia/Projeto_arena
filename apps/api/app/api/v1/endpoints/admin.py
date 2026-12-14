@@ -11,8 +11,10 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_password_hash, require_roles
+from app.models.booking import Booking, CourtBlock
+from app.models.media import MediaAsset
 from app.models.organization import Organization, OrganizationMember
-from app.models.payment import VenuePaymentAccount
+from app.models.payment import Payment, VenuePaymentAccount
 from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
@@ -417,15 +419,145 @@ async def update_venue_status(
     }
 
 
-@router.delete("/venues/{venue_id}")
-async def delete_venue_logical(
+# ==============================================================================
+# AUDITORIA DE DEPENDÊNCIAS, SALVAGUARDAS E EXCLUSÃO SEGURA DE ARENAS
+# ==============================================================================
+
+@router.get("/venues/{venue_id}/audit-impact")
+async def get_venue_audit_impact(
     venue_id: str,
-    permanent: bool = Query(False, description="Exclusão física permanente (apenas se já inativa)"),
     payload: dict = Depends(require_roles("SUPERADMIN")),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    SuperAdmin: Exclusão lógica de arenas (ou reativação/física).
+    Audita integralmente todas as dependências antes de qualquer ação destrutiva:
+    quadras, agendamentos, pagamentos confirmados e membros de equipe.
+    """
+    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+    venue = venue_res.scalar_one_or_none()
+    if not venue:
+        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+
+    # 1. Contar quadras
+    courts_res = await db.execute(select(func.count(Court.id)).where(Court.venue_id == venue_id))
+    courts_count = courts_res.scalar() or 0
+
+    # 2. Contar reservas
+    court_ids_res = await db.execute(select(Court.id).where(Court.venue_id == venue_id))
+    court_ids = [c[0] for c in court_ids_res.all()]
+
+    bookings_count = 0
+    if court_ids:
+        b_res = await db.execute(select(func.count(Booking.id)).where(Booking.court_id.in_(court_ids)))
+        bookings_count = b_res.scalar() or 0
+
+    # 3. Contar pagamentos
+    payments_res = await db.execute(select(func.count(Payment.id)).where(Payment.venue_id == venue_id))
+    payments_count = payments_res.scalar() or 0
+
+    # 4. Membros da organização
+    mem_res = await db.execute(select(func.count(OrganizationMember.id)).where(OrganizationMember.organization_id == venue.organization_id))
+    members_count = mem_res.scalar() or 0
+
+    has_financial_history = bookings_count > 0 or payments_count > 0
+    can_permanent_delete = not has_financial_history
+
+    return {
+        "venue_id": venue.id,
+        "venue_name": venue.name,
+        "slug": venue.slug,
+        "is_active": venue.is_active,
+        "is_published": venue.is_published,
+        "is_deleted": venue.is_deleted,
+        "courts_count": courts_count,
+        "bookings_count": bookings_count,
+        "payments_count": payments_count,
+        "members_count": members_count,
+        "has_financial_history": has_financial_history,
+        "can_permanent_delete": can_permanent_delete,
+        "recommended_action": "ARCHIVE" if has_financial_history else "PERMANENT_DELETE",
+        "explanation": (
+            f"A arena possui {bookings_count} reservas e {payments_count} registros de pagamentos. "
+            "Por conformidade fiscal e auditoria, apenas o arquivamento (soft delete) é permitido."
+            if has_financial_history else
+            "Esta arena não possui reservas ou movimentações financeiras. Pode ser excluída permanentemente com segurança."
+        )
+    }
+
+
+@router.post("/venues/{venue_id}/suspend")
+async def suspend_venue(
+    venue_id: str,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Suspende a arena imediatamente, bloqueando agendamentos e visibilidade no marketplace.
+    """
+    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+    venue = venue_res.scalar_one_or_none()
+    if not venue:
+        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+
+    venue.is_active = False
+    venue.is_published = False
+    venue.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"success": True, "message": f"Arena '{venue.name}' suspensa com sucesso."}
+
+
+@router.post("/venues/{venue_id}/reactivate")
+async def reactivate_venue(
+    venue_id: str,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Reativa a arena e restaura seu acesso operacional.
+    """
+    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+    venue = venue_res.scalar_one_or_none()
+    if not venue:
+        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+
+    venue.is_active = True
+    venue.is_deleted = False
+    venue.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"success": True, "message": f"Arena '{venue.name}' reativada com sucesso."}
+
+
+@router.post("/venues/{venue_id}/archive")
+async def archive_venue(
+    venue_id: str,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Arquiva a arena (soft delete), preservando todo o histórico contábil, reservas e pagamentos.
+    """
+    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+    venue = venue_res.scalar_one_or_none()
+    if not venue:
+        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+
+    venue.is_deleted = True
+    venue.is_active = False
+    venue.is_published = False
+    venue.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"success": True, "message": f"Arena '{venue.name}' arquivada com sucesso. Histórico preservado."}
+
+
+@router.delete("/venues/{venue_id}")
+async def delete_venue_logical(
+    venue_id: str,
+    permanent: bool = Query(False, description="Exclusão física permanente (apenas se sem histórico)"),
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Exclusão lógica com salvaguardas ou exclusão física atômica de arenas de teste.
     """
     venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
     venue = venue_res.scalar_one_or_none()
@@ -433,15 +565,88 @@ async def delete_venue_logical(
         raise HTTPException(status_code=404, detail="Arena não encontrada.")
 
     if permanent:
-        await db.delete(venue)
-        await db.commit()
-        return {"id": venue_id, "message": f"Arena '{venue.name}' excluída permanentemente."}
+        # 1. Auditoria rigorosa de dependências financeiras
+        court_ids_res = await db.execute(select(Court.id).where(Court.venue_id == venue_id))
+        court_ids = [c[0] for c in court_ids_res.all()]
 
-    # Exclusão lógica (soft delete)
+        bookings_count = 0
+        if court_ids:
+            b_res = await db.execute(select(func.count(Booking.id)).where(Booking.court_id.in_(court_ids)))
+            bookings_count = b_res.scalar() or 0
+
+        p_res = await db.execute(select(func.count(Payment.id)).where(Payment.venue_id == venue_id))
+        payments_count = p_res.scalar() or 0
+
+        if bookings_count > 0 or payments_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Salvaguarda contábil ativada: Esta arena possui {bookings_count} reservas e {payments_count} pagamentos vinculados. A exclusão permanente é estritamente proibida para preservar auditoria e compliance fiscal. Utilize a ação de arquivamento (soft delete)."
+            )
+
+        # 2. Exclusão física segura em cascata controlada
+        org_id = venue.organization_id
+
+        # Limpar mídia
+        media_assets = await db.execute(select(MediaAsset).where(MediaAsset.venue_id == venue_id))
+        for m in media_assets.scalars().all():
+            await db.delete(m)
+
+        # Limpar court images, blocks e courts
+        for cid in court_ids:
+            c_imgs = await db.execute(select(CourtImage).where(CourtImage.court_id == cid))
+            for ci in c_imgs.scalars().all():
+                await db.delete(ci)
+            c_blocks = await db.execute(select(CourtBlock).where(CourtBlock.court_id == cid))
+            for cb in c_blocks.scalars().all():
+                await db.delete(cb)
+
+        courts = await db.execute(select(Court).where(Court.venue_id == venue_id))
+        for c in courts.scalars().all():
+            await db.delete(c)
+
+        # Limpar horários de funcionamento e contatos whatsapp
+        ohs = await db.execute(select(OperatingHour).where(OperatingHour.venue_id == venue_id))
+        for oh in ohs.scalars().all():
+            await db.delete(oh)
+
+        waps = await db.execute(select(WhatsAppContact).where(WhatsAppContact.venue_id == venue_id))
+        for wap in waps.scalars().all():
+            await db.delete(wap)
+
+        # Limpar payment account
+        pas = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id))
+        for pa in pas.scalars().all():
+            await db.delete(pa)
+
+        # Deletar venue
+        await db.delete(venue)
+
+        # Se organização não possuir outras arenas, limpar organização e assinatura
+        other_venues = await db.execute(select(func.count(Venue.id)).where(Venue.organization_id == org_id, Venue.id != venue_id))
+        if (other_venues.scalar() or 0) == 0:
+            subs = await db.execute(select(Subscription).where(Subscription.organization_id == org_id))
+            for s in subs.scalars().all():
+                await db.delete(s)
+            mems = await db.execute(select(OrganizationMember).where(OrganizationMember.organization_id == org_id))
+            for m in mems.scalars().all():
+                await db.delete(m)
+            org = await db.execute(select(Organization).where(Organization.id == org_id))
+            org_obj = org.scalar_one_or_none()
+            if org_obj:
+                await db.delete(org_obj)
+
+        await db.commit()
+        return {
+            "id": venue_id,
+            "permanent": True,
+            "message": f"Arena '{venue.name}' e registros vinculados foram excluídos permanentemente com segurança."
+        }
+
+    # Soft delete (padrão)
     venue.is_deleted = True
     venue.is_active = False
     venue.is_published = False
-
+    venue.updated_at = datetime.now(timezone.utc)
     await db.commit()
     return {
         "id": venue.id,
@@ -449,8 +654,130 @@ async def delete_venue_logical(
         "is_deleted": True,
         "is_active": False,
         "is_published": False,
-        "message": f"Arena '{venue.name}' desativada e movida para a lixeira (exclusão lógica)."
+        "message": f"Arena '{venue.name}' arquivada com sucesso (soft delete). Histórico financeiro preservado."
     }
+
+
+class ChangeVenueOwnerRequest(BaseModel):
+    new_owner_email: str
+
+
+@router.put("/venues/{venue_id}/owner")
+async def change_venue_owner(
+    venue_id: str,
+    data: ChangeVenueOwnerRequest,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Permite ao SuperAdmin alterar o proprietário/gestor da organização.
+    Preserva credenciais e conta existente do usuário.
+    """
+    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+    venue = venue_res.scalar_one_or_none()
+    if not venue:
+        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+
+    clean_email = data.new_owner_email.strip().lower()
+    user_res = await db.execute(select(User).where(User.email == clean_email))
+    new_user = user_res.scalar_one_or_none()
+    if not new_user:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Usuário com e-mail '{clean_email}' não encontrado no sistema. Ele precisa ter cadastro prévio (ou login com Google)."
+        )
+
+    if new_user.role == "PLAYER":
+        new_user.role = "MANAGER"
+
+    mem_res = await db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == venue.organization_id,
+            OrganizationMember.user_id == new_user.id
+        )
+    )
+    membership = mem_res.scalar_one_or_none()
+    if not membership:
+        membership = OrganizationMember(
+            organization_id=venue.organization_id,
+            user_id=new_user.id,
+            role="MANAGER"
+        )
+        db.add(membership)
+    else:
+        membership.role = "MANAGER"
+
+    await db.commit()
+    return {
+        "success": True,
+        "message": f"Proprietário da arena alterado para '{new_user.full_name}' ({new_user.email}) com sucesso."
+    }
+
+
+class ChangeVenuePlanRequest(BaseModel):
+    plan_tier: str
+    custom_monthly_price: Optional[Decimal] = None
+    custom_commission_percentage: Optional[Decimal] = None
+    trial_days: Optional[int] = None
+
+
+@router.put("/venues/{venue_id}/commercial-plan")
+async def change_venue_commercial_plan(
+    venue_id: str,
+    data: ChangeVenuePlanRequest,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Permite ao SuperAdmin alterar o plano comercial e condições contratuais da arena.
+    """
+    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+    venue = venue_res.scalar_one_or_none()
+    if not venue:
+        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+
+    plan_res = await db.execute(select(Plan).where(Plan.tier == data.plan_tier.upper()))
+    plan = plan_res.scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail=f"Plano '{data.plan_tier}' não encontrado.")
+
+    sub_res = await db.execute(select(Subscription).where(Subscription.organization_id == venue.organization_id))
+    subscription = sub_res.scalar_one_or_none()
+
+    now = datetime.now(timezone.utc)
+    if not subscription:
+        subscription = Subscription(
+            organization_id=venue.organization_id,
+            plan_id=plan.id,
+            status="ACTIVE",
+            billing_cycle="MONTHLY",
+            current_period_start=now,
+            current_period_end=now + timedelta(days=30),
+            mrr_amount=data.custom_monthly_price if data.custom_monthly_price is not None else plan.monthly_price,
+            custom_monthly_price=data.custom_monthly_price,
+            custom_commission_percentage=data.custom_commission_percentage,
+            trial_end_date=now + timedelta(days=data.trial_days) if data.trial_days else None,
+        )
+        db.add(subscription)
+    else:
+        subscription.plan_id = plan.id
+        if data.custom_monthly_price is not None:
+            subscription.custom_monthly_price = data.custom_monthly_price
+            subscription.mrr_amount = data.custom_monthly_price
+        else:
+            subscription.mrr_amount = plan.monthly_price
+        if data.custom_commission_percentage is not None:
+            subscription.custom_commission_percentage = data.custom_commission_percentage
+        if data.trial_days is not None:
+            subscription.trial_end_date = now + timedelta(days=data.trial_days)
+            subscription.status = "TRIAL"
+
+    await db.commit()
+    return {
+        "success": True,
+        "message": f"Condições contratuais da arena alteradas para o plano {plan.name} com sucesso."
+    }
+
 
 
 

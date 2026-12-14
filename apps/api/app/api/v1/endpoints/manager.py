@@ -8,17 +8,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.security import get_current_user_payload, require_roles
+from app.core.security import get_current_user_payload, get_password_hash, require_roles
 from app.models.booking import Booking, CourtBlock
 from app.models.organization import Organization, OrganizationMember
 from app.models.payment import Payment, PaymentEventLog
+from app.models.subscription import Plan, Subscription
 from app.models.user import User
-from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
+from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
 from app.services.operating_hours_service import (
     generate_operational_hourly_slots,
     get_venue_day_operating_hours,
 )
 from app.schemas.venue import (
+    CourtDetailResponse,
+    CourtManagerCreate,
+    CourtManagerUpdate,
+    ManagerProfileUpdate,
+    OperatingHourItem,
+    OperatingHoursUpdatePayload,
+    PublicationChecklistResponse,
+    VenueUpdatePayload,
     WhatsAppContactCreate,
     WhatsAppContactResponse,
     WhatsAppContactUpdate,
@@ -697,4 +706,869 @@ async def record_operator_payment(
         "payment_method": data.payment_method,
         "paid_at": now.isoformat()
     }
+
+
+# ==============================================================================
+# AUTONOMIA DO GESTOR & CONFIGURAÇÃO "MINHA ARENA"
+# ==============================================================================
+
+async def get_manager_venue(payload: dict, db: AsyncSession, venue_id: Optional[str] = None) -> Venue:
+    """
+    Retorna a arena sob gestão do usuário logado (MANAGER ou SUPERADMIN).
+    """
+    if venue_id:
+        return await verify_venue_manager_access(venue_id, payload, db)
+
+    user_id = payload.get("sub")
+    is_superadmin = payload.get("role") == "SUPERADMIN"
+
+    if is_superadmin:
+        stmt = (
+            select(Venue)
+            .where(Venue.is_deleted == False)
+            .order_by(Venue.created_at.desc())
+        )
+        res = await db.execute(stmt)
+        venue = res.scalars().first()
+        if not venue:
+            raise HTTPException(status_code=404, detail="Nenhuma arena cadastrada no sistema.")
+        return venue
+
+    stmt = (
+        select(Venue)
+        .join(OrganizationMember, OrganizationMember.organization_id == Venue.organization_id)
+        .where(
+            OrganizationMember.user_id == user_id,
+            Venue.is_deleted == False
+        )
+    )
+    res = await db.execute(stmt)
+    venue = res.scalars().first()
+    if not venue:
+        raise HTTPException(status_code=404, detail="Nenhuma arena vinculada à sua conta de gestor.")
+    return venue
+
+
+@router.get("/venues/current")
+async def get_current_manager_venue(
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Retorna todos os dados da arena gerenciada, incluindo configurações e status de publicação.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    # Carregar contagens e plano
+    courts_res = await db.execute(
+        select(func.count(Court.id)).where(Court.venue_id == venue.id, Court.is_active == True)
+    )
+    active_courts_count = courts_res.scalar() or 0
+
+    sub_res = await db.execute(
+        select(Subscription)
+        .options(selectinload(Subscription.plan))
+        .where(Subscription.organization_id == venue.organization_id)
+    )
+    subscription = sub_res.scalar_one_or_none()
+
+    return {
+        "id": venue.id,
+        "organization_id": venue.organization_id,
+        "name": venue.name,
+        "slug": venue.slug,
+        "description": venue.description,
+        "phone": venue.phone,
+        "address_street": venue.address_street,
+        "address_number": venue.address_number,
+        "address_complement": venue.address_complement,
+        "neighborhood": venue.neighborhood,
+        "city": venue.city,
+        "state": venue.state,
+        "postal_code": venue.postal_code,
+        "latitude": venue.latitude,
+        "longitude": venue.longitude,
+        "cover_image_url": venue.cover_image_url,
+        "logo_url": venue.logo_url,
+        "amenities": venue.amenities,
+        "cancellation_rules": venue.cancellation_rules,
+        "rating_average": venue.rating_average,
+        "rating_count": venue.rating_count,
+        "is_active": venue.is_active,
+        "is_published": venue.is_published,
+        "active_courts_count": active_courts_count,
+        "subscription_plan": subscription.plan.tier if subscription and subscription.plan else "START",
+        "created_at": venue.created_at.isoformat() if venue.created_at else None,
+        "updated_at": venue.updated_at.isoformat() if venue.updated_at else None,
+    }
+
+
+@router.put("/venues/current")
+async def update_current_manager_venue(
+    data: VenueUpdatePayload,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Atualiza as informações cadastrais e operacionais da arena pelo proprietário.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    update_dict = data.model_dump(exclude_unset=True)
+    for field, val in update_dict.items():
+        if hasattr(venue, field):
+            setattr(venue, field, val)
+
+    venue.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(venue)
+
+    return {
+        "success": True,
+        "message": "Informações da arena atualizadas com sucesso.",
+        "venue": {
+            "id": venue.id,
+            "name": venue.name,
+            "slug": venue.slug,
+            "description": venue.description,
+            "phone": venue.phone,
+            "address_street": venue.address_street,
+            "address_number": venue.address_number,
+            "address_complement": venue.address_complement,
+            "neighborhood": venue.neighborhood,
+            "city": venue.city,
+            "state": venue.state,
+            "postal_code": venue.postal_code,
+            "cover_image_url": venue.cover_image_url,
+            "logo_url": venue.logo_url,
+            "amenities": venue.amenities,
+            "cancellation_rules": venue.cancellation_rules,
+            "is_published": venue.is_published,
+        }
+    }
+
+
+@router.get("/venues/current/operating-hours")
+async def get_current_operating_hours(
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Retorna a matriz de horários de funcionamento da semana (0 = Domingo a 6 = Sábado).
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    res = await db.execute(
+        select(OperatingHour)
+        .where(OperatingHour.venue_id == venue.id)
+        .order_by(OperatingHour.day_of_week.asc())
+    )
+    existing_hours = {oh.day_of_week: oh for oh in res.scalars().all()}
+
+    result = []
+    for day in range(7):
+        if day in existing_hours:
+            oh = existing_hours[day]
+            result.append({
+                "day_of_week": day,
+                "open_time": oh.open_time.strftime("%H:%M") if oh.open_time else "07:00",
+                "close_time": oh.close_time.strftime("%H:%M") if oh.close_time else "23:00",
+                "is_closed": oh.is_closed,
+            })
+        else:
+            result.append({
+                "day_of_week": day,
+                "open_time": "07:00",
+                "close_time": "23:00",
+                "is_closed": False,
+            })
+
+    return result
+
+
+@router.put("/venues/current/operating-hours")
+async def update_current_operating_hours(
+    payload_data: OperatingHoursUpdatePayload,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Salva a configuração de horários de funcionamento semanais da arena.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    res = await db.execute(
+        select(OperatingHour).where(OperatingHour.venue_id == venue.id)
+    )
+    existing_hours = {oh.day_of_week: oh for oh in res.scalars().all()}
+
+    for item in payload_data.hours:
+        try:
+            ot_parts = item.open_time.split(":")
+            ct_parts = item.close_time.split(":")
+            ot = time(int(ot_parts[0]), int(ot_parts[1]))
+            ct = time(int(ct_parts[0]), int(ct_parts[1]))
+        except Exception:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Formato de horário inválido para o dia {item.day_of_week}. Use HH:MM."
+            )
+
+        if item.day_of_week in existing_hours:
+            oh = existing_hours[item.day_of_week]
+            oh.open_time = ot
+            oh.close_time = ct
+            oh.is_closed = item.is_closed
+        else:
+            new_oh = OperatingHour(
+                venue_id=venue.id,
+                day_of_week=item.day_of_week,
+                open_time=ot,
+                close_time=ct,
+                is_closed=item.is_closed,
+            )
+            db.add(new_oh)
+
+    await db.commit()
+    return {"success": True, "message": "Horários de funcionamento atualizados com sucesso."}
+
+
+@router.get("/venues/current/courts")
+async def list_current_courts(
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Lista todas as quadras da arena com detalhes técnicos e fotos.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    stmt = (
+        select(Court)
+        .where(Court.venue_id == venue.id)
+        .options(selectinload(Court.images))
+        .order_by(Court.name.asc())
+    )
+    res = await db.execute(stmt)
+    courts = res.scalars().all()
+
+    result = []
+    for c in courts:
+        imgs = [img.image_url for img in c.images] if c.images else []
+        result.append({
+            "id": c.id,
+            "venue_id": c.venue_id,
+            "name": c.name,
+            "sport_type": c.sport_type,
+            "surface": c.surface,
+            "is_indoor": c.is_indoor,
+            "description": c.description,
+            "dimensions": c.dimensions,
+            "capacity": c.capacity,
+            "rules": c.rules,
+            "default_hourly_rate": float(c.default_hourly_rate),
+            "discount_percentage": float(c.discount_percentage or 0.0),
+            "promo_badge": c.promo_badge,
+            "promo_subtext": c.promo_subtext,
+            "is_active": c.is_active,
+            "images": imgs,
+        })
+    return result
+
+
+@router.post("/venues/current/courts")
+async def create_current_court(
+    data: CourtManagerCreate,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Cadastra uma nova quadra na arena respeitando o limite do plano contratado.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    # Validar limites do plano contratado
+    sub_res = await db.execute(
+        select(Subscription)
+        .options(selectinload(Subscription.plan))
+        .where(Subscription.organization_id == venue.organization_id)
+    )
+    subscription = sub_res.scalar_one_or_none()
+
+    allowed_courts = 2
+    if subscription:
+        if subscription.custom_max_courts:
+            allowed_courts = subscription.custom_max_courts
+        elif subscription.plan and subscription.plan.max_courts:
+            allowed_courts = subscription.plan.max_courts
+
+    count_res = await db.execute(
+        select(func.count(Court.id)).where(Court.venue_id == venue.id)
+    )
+    current_count = count_res.scalar() or 0
+
+    if current_count >= allowed_courts:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Limite de quadras atingido para o plano atual ({allowed_courts} quadras). Atualize seu plano para cadastrar mais quadras."
+        )
+
+    court = Court(
+        venue_id=venue.id,
+        name=data.name.strip(),
+        sport_type=data.sport_type,
+        surface=data.surface,
+        is_indoor=data.is_indoor,
+        description=data.description,
+        dimensions=data.dimensions,
+        capacity=data.capacity,
+        rules=data.rules,
+        default_hourly_rate=data.default_hourly_rate,
+        discount_percentage=data.discount_percentage,
+        promo_badge=data.promo_badge,
+        promo_subtext=data.promo_subtext,
+        is_active=data.is_active,
+    )
+    db.add(court)
+    await db.commit()
+    await db.refresh(court)
+
+    return {
+        "success": True,
+        "message": "Quadra cadastrada com sucesso.",
+        "court": {
+            "id": court.id,
+            "name": court.name,
+            "sport_type": court.sport_type,
+            "surface": court.surface,
+            "is_indoor": court.is_indoor,
+            "default_hourly_rate": float(court.default_hourly_rate),
+            "is_active": court.is_active,
+        }
+    }
+
+
+@router.put("/venues/current/courts/{court_id}")
+async def update_current_court(
+    court_id: str,
+    data: CourtManagerUpdate,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Atualiza as configurações, modalidades, dimensões e tarifas da quadra.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    court_res = await db.execute(
+        select(Court).where(Court.id == court_id, Court.venue_id == venue.id)
+    )
+    court = court_res.scalar_one_or_none()
+    if not court:
+        raise HTTPException(status_code=404, detail="Quadra não encontrada.")
+
+    update_dict = data.model_dump(exclude_unset=True)
+    for field, val in update_dict.items():
+        if hasattr(court, field):
+            setattr(court, field, val)
+
+    court.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(court)
+
+    return {
+        "success": True,
+        "message": "Quadra atualizada com sucesso.",
+        "court": {
+            "id": court.id,
+            "name": court.name,
+            "sport_type": court.sport_type,
+            "surface": court.surface,
+            "is_indoor": court.is_indoor,
+            "default_hourly_rate": float(court.default_hourly_rate),
+            "discount_percentage": float(court.discount_percentage or 0.0),
+            "promo_badge": court.promo_badge,
+            "is_active": court.is_active,
+        }
+    }
+
+
+@router.delete("/venues/current/courts/{court_id}")
+async def delete_current_court(
+    court_id: str,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Exclui ou desativa a quadra garantindo a integridade de reservas e pagamentos existentes.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    court_res = await db.execute(
+        select(Court).where(Court.id == court_id, Court.venue_id == venue.id)
+    )
+    court = court_res.scalar_one_or_none()
+    if not court:
+        raise HTTPException(status_code=404, detail="Quadra não encontrada.")
+
+    # Verificar existência de reservas vinculadas
+    booking_count_res = await db.execute(
+        select(func.count(Booking.id)).where(Booking.court_id == court_id)
+    )
+    booking_count = booking_count_res.scalar() or 0
+
+    if booking_count > 0:
+        court.is_active = False
+        await db.commit()
+        return {
+            "success": True,
+            "action": "DEACTIVATED",
+            "message": f"A quadra possui {booking_count} reservas registradas. Por segurança fiscal e contábil, ela foi desativada em vez de excluída."
+        }
+
+    await db.delete(court)
+    await db.commit()
+    return {
+        "success": True,
+        "action": "DELETED",
+        "message": "Quadra excluída com sucesso."
+    }
+
+
+@router.get("/venues/current/subscription")
+async def get_current_subscription(
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Retorna detalhes do plano contratado, limites e status financeiro do SaaS.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    sub_res = await db.execute(
+        select(Subscription)
+        .options(selectinload(Subscription.plan))
+        .where(Subscription.organization_id == venue.organization_id)
+    )
+    subscription = sub_res.scalar_one_or_none()
+
+    count_res = await db.execute(
+        select(func.count(Court.id)).where(Court.venue_id == venue.id, Court.is_active == True)
+    )
+    active_courts_count = count_res.scalar() or 0
+
+    if not subscription:
+        return {
+            "tier": "START",
+            "name": "Plano Start",
+            "commercial_modality": "FIXED",
+            "monthly_price": 97.00,
+            "max_courts": 2,
+            "active_courts": active_courts_count,
+            "commission_percentage": 0.00,
+            "status": "ACTIVE",
+            "trial_end_date": None,
+            "can_add_court": active_courts_count < 2,
+        }
+
+    allowed_courts = subscription.custom_max_courts or (subscription.plan.max_courts if subscription.plan else 2)
+    plan_name = subscription.plan.name if subscription.plan else "Plano Start"
+    plan_tier = subscription.plan.tier if subscription.plan else "START"
+    monthly_price = float(subscription.custom_monthly_price or (subscription.plan.monthly_price if subscription.plan else 0))
+    commission_pct = float(subscription.custom_commission_percentage or (subscription.plan.commission_percentage if subscription.plan else 0))
+
+    return {
+        "id": subscription.id,
+        "tier": plan_tier,
+        "name": plan_name,
+        "commercial_modality": subscription.plan.commercial_modality if subscription.plan else "FIXED",
+        "monthly_price": monthly_price,
+        "max_courts": allowed_courts,
+        "active_courts": active_courts_count,
+        "commission_percentage": commission_pct,
+        "status": subscription.status,
+        "current_period_end": subscription.current_period_end.isoformat() if subscription.current_period_end else None,
+        "trial_end_date": subscription.trial_end_date.isoformat() if subscription.trial_end_date else None,
+        "is_custom_contract": subscription.is_custom_contract,
+        "can_add_court": active_courts_count < allowed_courts,
+    }
+
+
+@router.get("/venues/current/employees")
+async def list_current_employees(
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Retorna os funcionários e colaboradores com acesso à organização da arena.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    stmt = (
+        select(OrganizationMember)
+        .options(selectinload(OrganizationMember.user))
+        .where(OrganizationMember.organization_id == venue.organization_id)
+    )
+    res = await db.execute(stmt)
+    members = res.scalars().all()
+
+    result = []
+    for m in members:
+        if m.user:
+            result.append({
+                "id": m.id,
+                "user_id": m.user_id,
+                "email": m.user.email,
+                "full_name": m.user.full_name,
+                "phone": m.user.phone,
+                "role": m.role,
+                "is_active": m.user.is_active,
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+            })
+    return result
+
+
+class AddEmployeeRequest(BaseModel):
+    email: str
+    full_name: str
+    phone: Optional[str] = None
+    role: str = "EMPLOYEE"  # MANAGER, EMPLOYEE
+
+
+@router.post("/venues/current/employees")
+async def add_current_employee(
+    data: AddEmployeeRequest,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Adiciona um novo colaborador à organização da arena.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+    clean_email = data.email.strip().lower()
+
+    # Buscar se o usuário já existe
+    user_res = await db.execute(select(User).where(User.email == clean_email))
+    user = user_res.scalar_one_or_none()
+
+    if not user:
+        # Criar usuário novo com senha temporária
+        import uuid
+        temp_pwd = str(uuid.uuid4())[:8]
+        user = User(
+            email=clean_email,
+            hashed_password=get_password_hash(temp_pwd),
+            full_name=data.full_name.strip(),
+            phone=data.phone,
+            role=data.role,
+            is_active=True,
+        )
+        db.add(user)
+        await db.flush()
+
+    # Verificar se já é membro
+    mem_res = await db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == venue.organization_id,
+            OrganizationMember.user_id == user.id,
+        )
+    )
+    if mem_res.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este usuário já faz parte da equipe desta arena."
+        )
+
+    membership = OrganizationMember(
+        organization_id=venue.organization_id,
+        user_id=user.id,
+        role=data.role,
+    )
+    db.add(membership)
+    await db.commit()
+
+    return {
+        "success": True,
+        "message": f"Colaborador {user.full_name} vinculado com sucesso à arena.",
+        "employee": {
+            "user_id": user.id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "role": membership.role,
+        }
+    }
+
+
+@router.delete("/venues/current/employees/{user_id}")
+async def remove_current_employee(
+    user_id: str,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Remove o acesso de um colaborador da arena.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+    caller_id = payload.get("sub")
+
+    if user_id == caller_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Você não pode remover seu próprio acesso administrativo."
+        )
+
+    mem_res = await db.execute(
+        select(OrganizationMember).where(
+            OrganizationMember.organization_id == venue.organization_id,
+            OrganizationMember.user_id == user_id,
+        )
+    )
+    membership = mem_res.scalar_one_or_none()
+    if not membership:
+        raise HTTPException(status_code=404, detail="Colaborador não encontrado na organização.")
+
+    await db.delete(membership)
+    await db.commit()
+    return {"success": True, "message": "Colaborador desvinculado com sucesso."}
+
+
+@router.get("/venues/current/checklist", response_model=PublicationChecklistResponse)
+async def get_publication_checklist(
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Avalia os 9 critérios obrigatórios para a publicação da arena no marketplace público.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    # 1. Dados gerais
+    has_general_info = bool(venue.name and len(venue.name.strip()) >= 3 and venue.description)
+
+    # 2. Endereço completo
+    has_address = bool(
+        venue.address_street and venue.address_number and venue.neighborhood and venue.city and venue.state
+    )
+
+    # 3. Contato configurado
+    contact_count_res = await db.execute(
+        select(func.count(WhatsAppContact.id)).where(
+            WhatsAppContact.venue_id == venue.id,
+            WhatsAppContact.is_active == True,
+        )
+    )
+    contact_count = contact_count_res.scalar() or 0
+    has_contact = bool(venue.phone or contact_count > 0)
+
+    # 4. Identidade visual (logo ou foto de capa)
+    has_visual = bool(venue.logo_url or venue.cover_image_url)
+
+    # 5. Pelo menos uma quadra
+    court_res = await db.execute(
+        select(Court).where(Court.venue_id == venue.id, Court.is_active == True)
+    )
+    courts = court_res.scalars().all()
+    has_court = len(courts) > 0
+
+    # 6. Horários configurados
+    oh_res = await db.execute(
+        select(func.count(OperatingHour.id)).where(OperatingHour.venue_id == venue.id)
+    )
+    oh_count = oh_res.scalar() or 0
+    has_hours = oh_count >= 1
+
+    # 7. Preços definidos (pelo menos uma quadra com tarifa > 0)
+    has_pricing = any(c.default_hourly_rate > 0 for c in courts)
+
+    # 8. Regras de cancelamento
+    has_cancellation = bool(venue.cancellation_rules and len(venue.cancellation_rules.strip()) > 5)
+
+    # 9. Método de pagamento disponível (Mercado Pago ou Presencial)
+    has_payment = True  # Presencial é sempre aceito por padrão
+
+    items = [
+        {
+            "id": "general_info",
+            "title": "Dados gerais preenchidos",
+            "description": "Nome comercial e descrição informativa da arena.",
+            "completed": has_general_info,
+            "action_tab": "general",
+        },
+        {
+            "id": "address",
+            "title": "Endereço e localização",
+            "description": "Logradouro, número, bairro, cidade e estado preenchidos.",
+            "completed": has_address,
+            "action_tab": "contact",
+        },
+        {
+            "id": "contact",
+            "title": "Canais de contato",
+            "description": "Telefone ou número de WhatsApp para atendimento a clientes.",
+            "completed": has_contact,
+            "action_tab": "contact",
+        },
+        {
+            "id": "visual_identity",
+            "title": "Identidade visual definida",
+            "description": "Logo ou foto de capa carregada para destaque no marketplace.",
+            "completed": has_visual,
+            "action_tab": "visual",
+        },
+        {
+            "id": "courts",
+            "title": "Pelo menos uma quadra cadastrada",
+            "description": "Quadra ativa com modalidade e tipo de piso definidos.",
+            "completed": has_court,
+            "action_tab": "courts",
+        },
+        {
+            "id": "hours",
+            "title": "Horários de funcionamento confirmados",
+            "description": "Definição dos dias e horários de abertura e fechamento.",
+            "completed": has_hours,
+            "action_tab": "hours",
+        },
+        {
+            "id": "pricing",
+            "title": "Tarifas horárias definidas",
+            "description": "Preço da hora cadastrado em pelo menos uma quadra ativa.",
+            "completed": has_pricing,
+            "action_tab": "pricing",
+        },
+        {
+            "id": "cancellation_policy",
+            "title": "Política de cancelamento configurada",
+            "description": "Regras claras sobre prazos e reembolso em cancelamentos.",
+            "completed": has_cancellation,
+            "action_tab": "rules",
+        },
+        {
+            "id": "payment_method",
+            "title": "Método de recebimento habilitado",
+            "description": "Recebimento presencial (balcão) habilitado por padrão.",
+            "completed": has_payment,
+            "action_tab": "payments",
+        },
+    ]
+
+    is_ready = has_general_info and has_address and has_contact and has_court and has_pricing and has_hours
+
+    return {
+        "is_ready": is_ready,
+        "is_published": venue.is_published,
+        "items": items,
+    }
+
+
+@router.post("/venues/current/publish")
+async def toggle_current_publication(
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Publica ou retira a arena do marketplace público.
+    Exige o preenchimento dos requisitos essenciais para publicação.
+    """
+    venue = await get_manager_venue(payload, db, venue_id)
+
+    if not venue.is_published:
+        # Validar requisitos essenciais
+        checklist = await get_publication_checklist(venue_id=venue.id, payload=payload, db=db)
+        if not checklist.is_ready:
+            missing = [item["title"] for item in checklist.items if not item["completed"] and item["id"] in ("general_info", "address", "contact", "courts", "hours", "pricing")]
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Não é possível publicar a arena. Requisitos pendentes: {', '.join(missing)}."
+            )
+        venue.is_published = True
+        msg = "Arena publicada com sucesso no marketplace ArenaGo!"
+    else:
+        venue.is_published = False
+        msg = "Arena recolhida para modo rascunho (DRAFT). Não está mais visível no marketplace público."
+
+    venue.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    return {
+        "success": True,
+        "is_published": venue.is_published,
+        "message": msg,
+    }
+
+
+@router.get("/profile")
+async def get_manager_profile(
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Retorna os dados do perfil do gestor logado.
+    """
+    user_id = payload.get("sub")
+    user_res = await db.execute(select(User).where(User.id == user_id))
+    user = user_res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+
+    return {
+        "id": user.id,
+        "full_name": user.full_name,
+        "email": user.email,
+        "phone": user.phone,
+        "avatar_url": user.avatar_url,
+        "role": user.role,
+        "created_at": user.created_at.isoformat() if user.created_at else None,
+    }
+
+
+@router.put("/profile")
+async def update_manager_profile(
+    data: ManagerProfileUpdate,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Permite ao gestor atualizar nome completo e telefone de contato.
+    """
+    user_id = payload.get("sub")
+    user_res = await db.execute(select(User).where(User.id == user_id))
+    user = user_res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+
+    if data.full_name is not None:
+        user.full_name = data.full_name.strip()
+    if data.phone is not None:
+        user.phone = data.phone.strip()
+
+    user.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(user)
+
+    return {
+        "success": True,
+        "message": "Perfil atualizado com sucesso.",
+        "profile": {
+            "id": user.id,
+            "full_name": user.full_name,
+            "email": user.email,
+            "phone": user.phone,
+        }
+    }
+
 

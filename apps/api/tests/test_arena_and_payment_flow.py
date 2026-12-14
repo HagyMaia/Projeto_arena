@@ -70,6 +70,12 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
 
         # Garantir que os usuários existem no banco para relacionamentos de chave estrangeira
+        self.created_venue_ids = []
+        self.created_request_ids = []
+        self.created_booking_ids = []
+        self.created_user_ids = [self.superadmin_user_id, self.manager_user_id, self.player_user_id]
+        self.created_org_ids = []
+
         async with AsyncSessionLocal() as db:
             for uid, role, prefix, full_name in [
                 (self.superadmin_user_id, "SUPERADMIN", "super", "Super Administrador"),
@@ -92,8 +98,57 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.client.aclose()
-        from app.core.database import engine
-        await engine.dispose()
+        # Limpeza estrita de entidades de teste para não poluir o banco remoto
+        try:
+            from sqlalchemy import delete
+            from app.models.organization import Organization, OrganizationMember
+            from app.models.subscription import Subscription
+            async with AsyncSessionLocal() as db:
+                if self.created_booking_ids:
+                    # Obter payment_ids
+                    pay_q = await db.execute(select(Payment.id).where(Payment.booking_id.in_(self.created_booking_ids)))
+                    pay_ids = pay_q.scalars().all()
+                    if pay_ids:
+                        await db.execute(delete(PaymentEventLog).where(PaymentEventLog.payment_id.in_(pay_ids)))
+                        await db.execute(delete(Payment).where(Payment.id.in_(pay_ids)))
+                    await db.execute(delete(Booking).where(Booking.id.in_(self.created_booking_ids)))
+
+                if self.created_venue_ids:
+                    # Obter org_ids associados se não rastreados
+                    v_q = await db.execute(select(Venue.organization_id).where(Venue.id.in_(self.created_venue_ids)))
+                    for oid in v_q.scalars().all():
+                        if oid and oid not in self.created_org_ids:
+                            self.created_org_ids.append(oid)
+
+                    await db.execute(delete(WhatsAppContact).where(WhatsAppContact.venue_id.in_(self.created_venue_ids)))
+                    await db.execute(delete(OperatingHour).where(OperatingHour.venue_id.in_(self.created_venue_ids)))
+                    await db.execute(delete(VenuePaymentAccount).where(VenuePaymentAccount.venue_id.in_(self.created_venue_ids)))
+                    await db.execute(delete(Court).where(Court.venue_id.in_(self.created_venue_ids)))
+                    await db.execute(delete(Venue).where(Venue.id.in_(self.created_venue_ids)))
+
+                if self.created_org_ids:
+                    # Obter users membros associados
+                    m_q = await db.execute(select(OrganizationMember.user_id).where(OrganizationMember.organization_id.in_(self.created_org_ids)))
+                    for uid in m_q.scalars().all():
+                        if uid and uid not in self.created_user_ids:
+                            self.created_user_ids.append(uid)
+
+                    await db.execute(delete(Subscription).where(Subscription.organization_id.in_(self.created_org_ids)))
+                    await db.execute(delete(OrganizationMember).where(OrganizationMember.organization_id.in_(self.created_org_ids)))
+                    await db.execute(delete(Organization).where(Organization.id.in_(self.created_org_ids)))
+
+                if self.created_request_ids:
+                    await db.execute(delete(ArenaRequest).where(ArenaRequest.id.in_(self.created_request_ids)))
+
+                if self.created_user_ids:
+                    await db.execute(delete(User).where(User.id.in_(self.created_user_ids)))
+
+                await db.commit()
+        except Exception as e:
+            print(f"Aviso durante cleanup do teste: {e}")
+        finally:
+            from app.core.database import engine
+            await engine.dispose()
 
     async def test_01_public_arena_request_and_admin_approval_flow(self):
         """
@@ -129,6 +184,7 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status_code, 201, f"Erro ao criar solicitação: {resp.text}")
         data = resp.json()
         request_id = data["id"]
+        self.created_request_ids.append(request_id)
         self.assertEqual(data["status"], "PENDING")
         self.assertIn("REQ-2026-", data["request_number"])
         self.assertIn("whatsapp_url", data)
@@ -143,24 +199,24 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         approve_data = approve_resp.json()
         self.assertTrue(approve_data["success"])
         venue_id = approve_data["venue_id"]
+        self.created_venue_ids.append(venue_id)
 
         # 3. Verificar persistência no banco de dados (Neon PostgreSQL)
         async with AsyncSessionLocal() as db:
-            # Validar Arena
+            # Validar Arena (V5: Criada em DRAFT com is_published=False)
             v_res = await db.execute(select(Venue).where(Venue.id == venue_id))
             venue = v_res.scalar_one_or_none()
             self.assertIsNotNone(venue)
-            self.assertTrue(venue.is_published)
+            self.assertFalse(venue.is_published, "Na V5, a arena nasce em DRAFT (is_published=False)")
             self.assertFalse(venue.is_deleted)
             self.assertTrue(venue.is_active)
 
-            # Validar Quadras criadas com normalização correta
+            # Validar Quadra Inicial (V5: 1 quadra em DRAFT 'Quadra 01', is_active=False)
             courts_res = await db.execute(select(Court).where(Court.venue_id == venue_id))
             courts = courts_res.scalars().all()
-            self.assertEqual(len(courts), 2)
-            for c in courts:
-                self.assertIn(c.sport_type, ["BEACH_TENNIS", "FOOTBALL"])
-                self.assertIn(c.surface, ["SAND", "SYNTHETIC_GRASS"])
+            self.assertEqual(len(courts), 1, "Na V5, nasce com 1 quadra inicial em rascunho")
+            self.assertEqual(courts[0].name, "Quadra 01")
+            self.assertFalse(courts[0].is_active)
 
             # Validar Horários de Funcionamento (7 dias)
             hours_res = await db.execute(select(OperatingHour).where(OperatingHour.venue_id == venue_id))
@@ -227,6 +283,7 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status_code, 201, f"Erro ao criar arena direta: {resp.text}")
         data = resp.json()
         venue_id = data.get("venue", {}).get("id") or data["id"]
+        self.created_venue_ids.append(venue_id)
 
         async with AsyncSessionLocal() as db:
             # Conferir Venue
@@ -336,6 +393,7 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         intent_data = intent_resp.json()
         booking_id = intent_data["booking_id"]
         payment_id = intent_data["payment_id"]
+        self.created_booking_ids.append(booking_id)
 
         self.assertIn(intent_data["status"], ["PENDING", "PENDING_PAYMENT"])
         self.assertTrue(intent_data["pix_code"].startswith("00020126580014br.gov.bcb.pix"))

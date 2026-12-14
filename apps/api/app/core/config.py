@@ -20,6 +20,7 @@ class Settings(BaseSettings):
         "DATABASE_URL",
         "postgresql://neondb_owner:npg_BOZw5Q0UKJyz@ep-steep-thunder-b489dz1y-pooler.c-6.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
     )
+    TEST_DATABASE_URL: str = os.getenv("TEST_DATABASE_URL", "")
 
     # Conexão Redis
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")

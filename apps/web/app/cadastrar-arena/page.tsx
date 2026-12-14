@@ -123,10 +123,6 @@ export default function CadastrarArenaPage() {
       setErrorMsg("Informe um e-mail profissional válido.");
       return;
     }
-    if (!formData.document_number.trim()) {
-      setErrorMsg(`Informe o número do ${formData.document_type}.`);
-      return;
-    }
     if (!formData.city.trim() || !formData.state.trim()) {
       setErrorMsg("Informe a cidade e o estado da arena.");
       return;
@@ -143,8 +139,8 @@ export default function CadastrarArenaPage() {
         responsible_name: formData.responsible_name.trim(),
         whatsapp: formData.whatsapp.trim(),
         email: formData.email.trim(),
-        document_type: formData.document_type,
-        document_number: formData.document_number.trim(),
+        document_type: formData.document_number.trim() ? formData.document_type : undefined,
+        document_number: formData.document_number.trim() || undefined,
         address_street: formData.address_street.trim() || "Endereço Principal",
         address_number: formData.address_number.trim() || "S/N",
         address_complement: formData.address_complement.trim() || undefined,
@@ -403,12 +399,11 @@ export default function CadastrarArenaPage() {
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                      Número do {formData.document_type} *
+                      Número do {formData.document_type} <span className="text-slate-400 font-normal">(Opcional nesta etapa)</span>
                     </label>
                     <input
                       type="text"
-                      required
-                      placeholder={formData.document_type === "CNPJ" ? "00.000.000/0001-00" : "000.000.000-00"}
+                      placeholder={formData.document_type === "CNPJ" ? "00.000.000/0001-00 (opcional)" : "000.000.000-00 (opcional)"}
                       value={formData.document_number}
                       onChange={(e) => setFormData({ ...formData, document_number: e.target.value })}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white text-xs sm:text-sm font-medium focus:ring-2 focus:ring-emerald-500 focus:outline-hidden transition"

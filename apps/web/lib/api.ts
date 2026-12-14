@@ -286,8 +286,8 @@ export interface ArenaRequestCreatePayload {
   responsible_name: string;
   whatsapp: string;
   email: string;
-  document_type: "CPF" | "CNPJ";
-  document_number: string;
+  document_type?: "CPF" | "CNPJ";
+  document_number?: string;
   address_street: string;
   address_number: string;
   address_complement?: string;
@@ -419,6 +419,125 @@ export interface UpdateVenuePayload {
   state?: string;
   postal_code?: string;
   cover_image_url?: string;
+  logo_url?: string;
+  amenities?: string;
+  cancellation_rules?: string;
+}
+
+export interface CurrentManagerVenue {
+  id: string;
+  organization_id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  phone?: string;
+  address_street: string;
+  address_number: string;
+  address_complement?: string;
+  neighborhood: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  latitude?: number;
+  longitude?: number;
+  cover_image_url?: string;
+  logo_url?: string;
+  amenities?: string;
+  cancellation_rules?: string;
+  rating_average?: number;
+  rating_count?: number;
+  is_active: boolean;
+  is_published: boolean;
+  active_courts_count: number;
+  subscription_plan?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface OperatingHourItem {
+  day_of_week: number;
+  open_time: string;
+  close_time: string;
+  is_closed: boolean;
+}
+
+export interface CourtDetail {
+  id: string;
+  venue_id: string;
+  name: string;
+  sport_type: string;
+  surface: string;
+  is_indoor: boolean;
+  description?: string;
+  dimensions?: string;
+  capacity?: number;
+  rules?: string;
+  default_hourly_rate: number;
+  discount_percentage?: number;
+  promo_badge?: string;
+  promo_subtext?: string;
+  is_active: boolean;
+  images: string[];
+}
+
+export interface ManagerSubscription {
+  id?: string;
+  tier: string;
+  name: string;
+  commercial_modality: string;
+  monthly_price: number;
+  max_courts: number;
+  active_courts: number;
+  commission_percentage: number;
+  status: string;
+  current_period_end?: string;
+  trial_end_date?: string;
+  is_custom_contract?: boolean;
+  can_add_court: boolean;
+}
+
+export interface ManagerEmployee {
+  id: string;
+  user_id: string;
+  email: string;
+  full_name: string;
+  phone?: string;
+  role: string;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface ChecklistItem {
+  id: string;
+  title: string;
+  description: string;
+  completed: boolean;
+  action_tab: string;
+}
+
+export interface PublicationChecklist {
+  is_ready: boolean;
+  is_published: boolean;
+  items: ChecklistItem[];
+}
+
+export interface MediaAssetResponse {
+  id: string;
+  url: string;
+  asset_type: string;
+  filename: string;
+  file_size: number;
+  content_type: string;
+  created_at?: string;
+}
+
+export interface ManagerProfile {
+  id: string;
+  full_name: string;
+  email: string;
+  phone?: string;
+  avatar_url?: string;
+  role: string;
 }
 
 // Token helper
@@ -462,8 +581,9 @@ export function getStoredUser(): { id?: string; role: string; name: string; emai
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(!isFormData ? { "Content-Type": "application/json" } : {}),
     ...(options.headers as Record<string, string>),
   };
 
@@ -774,10 +894,54 @@ export const api = {
     });
   },
 
+  async getVenueAuditImpact(venueId: string): Promise<VenueAuditImpact> {
+    return request<VenueAuditImpact>(`/admin/venues/${venueId}/audit-impact`);
+  },
+
+  async suspendVenue(venueId: string): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/suspend`, {
+      method: "POST",
+    });
+  },
+
+  async reactivateVenue(venueId: string): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/reactivate`, {
+      method: "POST",
+    });
+  },
+
+  async archiveVenue(venueId: string): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/archive`, {
+      method: "POST",
+    });
+  },
+
   async deleteAdminVenue(venueId: string, permanent: boolean = false): Promise<any> {
     const qs = permanent ? "?permanent=true" : "";
     return request(`/admin/venues/${venueId}${qs}`, {
       method: "DELETE",
+    });
+  },
+
+  async updateVenueOwner(venueId: string, newOwnerEmail: string): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/owner`, {
+      method: "PUT",
+      body: JSON.stringify({ new_owner_email: newOwnerEmail }),
+    });
+  },
+
+  async updateVenueCommercialPlan(
+    venueId: string,
+    payload: {
+      plan_tier: string;
+      custom_monthly_price?: number;
+      custom_commission_percentage?: number;
+      trial_days?: number;
+    }
+  ): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/commercial-plan`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
     });
   },
 
@@ -798,9 +962,20 @@ export const api = {
     return request<ArenaRequestItem>(`/arena-requests/${requestId}`);
   },
 
+  async updateArenaRequest(requestId: string, payload: Partial<ArenaRequestCreatePayload>): Promise<ArenaRequestItem> {
+    return request<ArenaRequestItem>(`/arena-requests/${requestId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
   async approveArenaRequest(requestId: string, payload?: { 
     decision_notes?: string; 
     admin_notes?: string; 
+    plan_tier?: string;
+    trial_days?: number;
+    custom_monthly_price?: number;
+    custom_commission_percentage?: number;
     courts_hourly_rate?: number; 
     default_hourly_rate?: number; 
     manager_password?: string;
@@ -808,6 +983,10 @@ export const api = {
   }): Promise<any> {
     const bodyPayload = {
       decision_notes: payload?.decision_notes || payload?.admin_notes,
+      plan_tier: payload?.plan_tier || "PRO",
+      trial_days: payload?.trial_days,
+      custom_monthly_price: payload?.custom_monthly_price,
+      custom_commission_percentage: payload?.custom_commission_percentage,
       courts_hourly_rate: payload?.courts_hourly_rate ?? payload?.default_hourly_rate,
       manager_password: payload?.manager_password || payload?.temporary_password,
     };
@@ -957,6 +1136,129 @@ export const api = {
   async getAdminFinancialOverview(): Promise<{ gmv_volume: number; platform_fee_revenue: number; total_paid_orders: number; connected_venues_count: number; payment_gateway: string }> {
     return request<{ gmv_volume: number; platform_fee_revenue: number; total_paid_orders: number; connected_venues_count: number; payment_gateway: string }>("/payments/admin/overview");
   },
+
+  // Minha Arena & Manager Autonomy V5
+  async getCurrentManagerVenue(venueId?: string): Promise<CurrentManagerVenue> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<CurrentManagerVenue>(`/manager/venues/current${qs}`);
+  },
+
+  async updateCurrentManagerVenue(payload: Partial<CurrentManagerVenue>, venueId?: string): Promise<{ success: boolean; message: string; venue: any }> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<{ success: boolean; message: string; venue: any }>(`/manager/venues/current${qs}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getCurrentOperatingHours(venueId?: string): Promise<OperatingHourItem[]> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<OperatingHourItem[]>(`/manager/venues/current/operating-hours${qs}`);
+  },
+
+  async updateCurrentOperatingHours(hours: OperatingHourItem[], venueId?: string): Promise<{ success: boolean; message: string }> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<{ success: boolean; message: string }>(`/manager/venues/current/operating-hours${qs}`, {
+      method: "PUT",
+      body: JSON.stringify({ hours }),
+    });
+  },
+
+  async getCurrentCourts(venueId?: string): Promise<CourtDetail[]> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<CourtDetail[]>(`/manager/venues/current/courts${qs}`);
+  },
+
+  async createCurrentCourt(payload: any, venueId?: string): Promise<{ success: boolean; message: string; court: any }> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<{ success: boolean; message: string; court: any }>(`/manager/venues/current/courts${qs}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateCurrentCourt(courtId: string, payload: any, venueId?: string): Promise<{ success: boolean; message: string; court: any }> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<{ success: boolean; message: string; court: any }>(`/manager/venues/current/courts/${courtId}${qs}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteCurrentCourt(courtId: string, venueId?: string): Promise<{ success: boolean; message: string; action: string }> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<{ success: boolean; message: string; action: string }>(`/manager/venues/current/courts/${courtId}${qs}`, {
+      method: "DELETE",
+    });
+  },
+
+  async getCurrentSubscription(venueId?: string): Promise<ManagerSubscription> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<ManagerSubscription>(`/manager/venues/current/subscription${qs}`);
+  },
+
+  async getCurrentEmployees(venueId?: string): Promise<ManagerEmployee[]> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<ManagerEmployee[]>(`/manager/venues/current/employees${qs}`);
+  },
+
+  async addCurrentEmployee(payload: { email: string; full_name: string; phone?: string; role?: string }, venueId?: string): Promise<any> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<any>(`/manager/venues/current/employees${qs}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async removeCurrentEmployee(userId: string, venueId?: string): Promise<{ success: boolean; message: string }> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<{ success: boolean; message: string }>(`/manager/venues/current/employees/${userId}${qs}`, {
+      method: "DELETE",
+    });
+  },
+
+  async getPublicationChecklist(venueId?: string): Promise<PublicationChecklist> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<PublicationChecklist>(`/manager/venues/current/checklist${qs}`);
+  },
+
+  async togglePublication(venueId?: string): Promise<{ success: boolean; is_published: boolean; message: string }> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<{ success: boolean; is_published: boolean; message: string }>(`/manager/venues/current/publish${qs}`, {
+      method: "POST",
+    });
+  },
+
+  async getManagerProfile(): Promise<ManagerProfile> {
+    return request<ManagerProfile>("/manager/profile");
+  },
+
+  async updateManagerProfile(payload: { full_name?: string; phone?: string }): Promise<any> {
+    return request<any>("/manager/profile", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Media upload & management
+  async uploadMediaAsset(file: File, assetType: "LOGO" | "COVER" | "GALLERY" | "COURT", venueId: string, courtId?: string): Promise<MediaAssetResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("asset_type", assetType);
+    formData.append("venue_id", venueId);
+    if (courtId) formData.append("court_id", courtId);
+
+    return request<MediaAssetResponse>("/media/upload", {
+      method: "POST",
+      body: formData,
+    });
+  },
+
+  async deleteMediaAsset(assetId: string): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/media/${assetId}`, {
+      method: "DELETE",
+    });
+  },
 };
 
 export interface PaymentIntentResponse {
@@ -1016,6 +1318,20 @@ export interface ManagerFinancialOverview {
     created_at: string;
     mp_payment_id?: string;
   }[];
+}
+
+export interface VenueAuditImpact {
+  venue_id: string;
+  venue_name: string;
+  is_active: boolean;
+  is_published: boolean;
+  courts_count: number;
+  bookings_count: number;
+  payments_count: number;
+  members_count: number;
+  has_financial_history: boolean;
+  recommended_action: "ARCHIVE" | "PERMANENT_DELETE_ALLOWED";
+  warning: string;
 }
 
 export interface ManagerPaymentAccount {

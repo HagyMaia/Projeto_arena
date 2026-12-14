@@ -27,6 +27,9 @@ class Venue(Base):
     latitude = Column(Float, nullable=True)
     longitude = Column(Float, nullable=True)
     cover_image_url = Column(Text, nullable=True)
+    logo_url = Column(Text, nullable=True)
+    amenities = Column(Text, nullable=True)
+    cancellation_rules = Column(Text, nullable=True)
     rating_average = Column(Float, default=5.0)
     rating_count = Column(Integer, default=0)
     is_active = Column(Boolean, default=True, nullable=False)
@@ -68,6 +71,10 @@ class Court(Base):
     sport_type = Column(String(50), nullable=False, index=True) # FOOTBALL, FUTSAL, BEACH_TENNIS, TENNIS, etc.
     surface = Column(String(50), nullable=False) # SYNTHETIC_GRASS, PARQUET_WOOD, VINYL, SAND, etc.
     is_indoor = Column(Boolean, default=False, nullable=False)
+    description = Column(Text, nullable=True)
+    dimensions = Column(String(100), nullable=True)
+    capacity = Column(Integer, nullable=True)
+    rules = Column(Text, nullable=True)
     default_hourly_rate = Column(Numeric(10, 2), nullable=False)
     discount_percentage = Column(Numeric(5, 2), default=Decimal("0.00"), nullable=True)
     promo_badge = Column(String(100), nullable=True)

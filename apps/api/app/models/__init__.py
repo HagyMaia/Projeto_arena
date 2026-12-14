@@ -6,6 +6,7 @@ from app.models.payment import Payment, PaymentEventLog, VenuePaymentAccount
 from app.models.subscription import Plan, Subscription
 
 from app.models.arena_request import ArenaRequest
+from app.models.media import MediaAsset
 
 __all__ = [
     "User",
@@ -24,5 +25,6 @@ __all__ = [
     "Plan",
     "Subscription",
     "ArenaRequest",
+    "MediaAsset",
 ]
 

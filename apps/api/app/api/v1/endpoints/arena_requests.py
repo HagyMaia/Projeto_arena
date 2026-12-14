@@ -4,7 +4,7 @@ import re
 import string
 import urllib.parse
 import uuid
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 
@@ -24,7 +24,9 @@ from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
 from app.schemas.arena_request import (
     ArenaRequestCreate,
     ArenaRequestDecisionPayload,
+    ArenaRequestRejectPayload,
     ArenaRequestResponse,
+    ArenaRequestUpdate,
 )
 from app.services.mercadopago_service import encrypt_token
 
@@ -145,8 +147,8 @@ async def submit_arena_request(
         responsible_name=data.responsible_name.strip(),
         email=data.email.strip().lower(),
         whatsapp=re.sub(r"[^\d+]", "", data.whatsapp.strip()),
-        document_type=data.document_type.upper().strip(),
-        document_number=re.sub(r"[^\d]", "", data.document_number.strip()),
+        document_type=data.document_type.upper().strip() if data.document_type else "CNPJ",
+        document_number=re.sub(r"[^\d]", "", data.document_number.strip()) if data.document_number else None,
         arena_name=data.arena_name.strip(),
         description=data.description.strip() if data.description else None,
         postal_code=data.postal_code.strip() if data.postal_code else None,
@@ -200,6 +202,36 @@ async def get_arena_request(
     req = result.scalar_one_or_none()
     if not req:
         raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+    return map_to_response(req)
+
+
+@router.put("/{request_id}", response_model=ArenaRequestResponse)
+async def update_arena_request(
+    request_id: str,
+    data: ArenaRequestUpdate,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Edita os dados de uma solicitação de cadastro antes ou após aprovação.
+    """
+    result = await db.execute(select(ArenaRequest).where(ArenaRequest.id == request_id))
+    req = result.scalar_one_or_none()
+    if not req:
+        raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+
+    update_dict = data.model_dump(exclude_unset=True)
+    if "sports_modalities" in update_dict and update_dict["sports_modalities"] is not None:
+        req.sports_modalities = json.dumps(update_dict["sports_modalities"], ensure_ascii=False)
+        del update_dict["sports_modalities"]
+
+    for k, v in update_dict.items():
+        if hasattr(req, k):
+            setattr(req, k, v)
+
+    req.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(req)
     return map_to_response(req)
 
 
@@ -288,21 +320,43 @@ async def approve_arena_request(
     )
     db.add(membership)
 
-    # 4. Assinatura SaaS Inicial
-    plan_res = await db.execute(select(Plan).where(Plan.tier == "PRO").limit(1))
+    # 4. Assinatura SaaS Inicial com plano e condições contratuais selecionadas
+    selected_tier = (data.plan_tier or "PRO").upper()
+    plan_res = await db.execute(select(Plan).where(Plan.tier == selected_tier).limit(1))
     plan = plan_res.scalar_one_or_none()
-    if plan:
-        sub = Subscription(
-            organization_id=org.id,
-            plan_id=plan.id,
-            status="ACTIVE",
-            billing_cycle="MONTHLY",
-            current_period_end=datetime.now(timezone.utc),
-            mrr_amount=plan.monthly_price
-        )
-        db.add(sub)
+    if not plan:
+        plan_res = await db.execute(select(Plan).where(Plan.tier == "PRO").limit(1))
+        plan = plan_res.scalar_one_or_none()
 
-    # 5. Criar a Arena no catálogo (Ativa e Publicada)
+    if plan:
+        now_dt = datetime.now(timezone.utc)
+        trial_days = data.trial_days if data.trial_days is not None else (plan.trial_days or 0)
+        trial_end = now_dt + timedelta(days=trial_days) if trial_days > 0 else None
+        period_end = trial_end if trial_end else (now_dt + timedelta(days=30))
+        mrr = data.custom_monthly_price if data.custom_monthly_price is not None else plan.monthly_price
+        is_custom = (data.custom_monthly_price is not None) or (data.custom_commission_percentage is not None)
+
+        # Evitar duplicidade de assinatura para a mesma organização
+        sub_check = await db.execute(select(Subscription).where(Subscription.organization_id == org.id))
+        sub = sub_check.scalar_one_or_none()
+        if not sub:
+            sub = Subscription(
+                organization_id=org.id,
+                plan_id=plan.id,
+                status="ACTIVE",
+                billing_cycle="MONTHLY",
+                current_period_start=now_dt,
+                current_period_end=period_end,
+                trial_end_date=trial_end,
+                mrr_amount=mrr,
+                is_custom_contract=is_custom,
+                custom_monthly_price=data.custom_monthly_price,
+                custom_commission_percentage=data.custom_commission_percentage,
+                custom_max_courts=None
+            )
+            db.add(sub)
+
+    # 5. Criar a Arena no catálogo (Ativa, porém em Rascunho / DRAFT antes de publicação)
     venue = Venue(
         organization_id=org.id,
         name=req.arena_name,
@@ -316,17 +370,20 @@ async def approve_arena_request(
         city=req.city,
         state=req.state,
         postal_code=req.postal_code or "69000-000",
-        cover_image_url="https://images.unsplash.com/photo-1529900748604-07564a03e7a6?auto=format&fit=crop&w=800&q=80",
+        cover_image_url=None,
+        logo_url=None,
+        amenities=json.dumps(["Vestiários", "Wi-Fi"]),
+        cancellation_rules="Cancelamento com reembolso integral até 24h antes do horário agendado.",
         rating_average=5.0,
-        rating_count=1,
+        rating_count=0,
         is_active=True,
-        is_published=True,
+        is_published=False,  # DRAFT: Requer configuração e publicação pelo proprietário via checklist
         is_deleted=False
     )
     db.add(venue)
     await db.flush()
 
-    # 6. Criar Horários de Funcionamento (07h às 23h para todos os dias)
+    # 6. Criar Horários de Funcionamento Padrão (07h às 23h, 60min para todos os dias)
     for day in range(7):
         db.add(OperatingHour(
             venue_id=venue.id,
@@ -347,54 +404,19 @@ async def approve_arena_request(
         is_active=True
     ))
 
-    # 8. Criar Quadras Iniciais Conforme o Formulário
-    try:
-        modalities = json.loads(req.sports_modalities) if req.sports_modalities else []
-        if isinstance(modalities, str):
-            modalities = [modalities]
-    except Exception:
-        modalities = [s.strip() for s in (req.sports_modalities or "").split(",") if s.strip()]
-
-    rate = data.courts_hourly_rate or Decimal("100.00")
-    courts_to_create = max(req.court_count, 1)
-
-    for i in range(courts_to_create):
-        sport_type = "BEACH_TENNIS"
-        surface = "SAND"
-        mod_label = "Areia / Beach Tennis"
-
-        if modalities:
-            chosen = modalities[i % len(modalities)].lower()
-            if "futebol" in chosen or "society" in chosen:
-                sport_type = "FOOTBALL"
-                surface = "SYNTHETIC_GRASS"
-                mod_label = "Futebol Society"
-            elif "futsal" in chosen:
-                sport_type = "FUTSAL"
-                surface = "PARQUET_WOOD"
-                mod_label = "Futsal"
-            elif "tênis" in chosen or "tenis" in chosen:
-                sport_type = "TENNIS"
-                surface = "HARD_COURT"
-                mod_label = "Tênis"
-            elif "vôlei" in chosen or "volei" in chosen:
-                sport_type = "VOLLEYBALL"
-                surface = "SAND"
-                mod_label = "Vôlei de Praia"
-            else:
-                mod_label = modalities[i % len(modalities)]
-
-        court = Court(
-            venue_id=venue.id,
-            name=f"Quadra {i + 1} — {mod_label}",
-            sport_type=sport_type,
-            surface=surface,
-            is_indoor=False,
-            default_hourly_rate=rate,
-            discount_percentage=Decimal("0.00"),
-            is_active=True
-        )
-        db.add(court)
+    # 8. Criar Quadra Inicial Padrão em Rascunho ("Quadra 01", DRAFT)
+    # Conforme V5: 1 quadra em rascunho sem informações fictícias, aguardando configuração real do proprietário.
+    initial_court = Court(
+        venue_id=venue.id,
+        name="Quadra 01",
+        sport_type="BEACH_TENNIS",
+        surface="SAND",
+        is_indoor=False,
+        default_hourly_rate=Decimal("0.00"),
+        discount_percentage=Decimal("0.00"),
+        is_active=False  # DRAFT: Requer ativação do gestor após preencher preços e modalidades
+    )
+    db.add(initial_court)
 
     # 9. Inicializar Conta de Pagamento (Mercado Pago) da Arena
     existing_acc = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue.id))
@@ -425,14 +447,16 @@ async def approve_arena_request(
 
     return {
         "success": True,
-        "message": f"Solicitação aprovada com sucesso! A arena '{venue.name}' foi publicada no Marketplace.",
+        "message": f"Solicitação aprovada com sucesso! A arena '{venue.name}' foi criada em rascunho (DRAFT) e vinculada ao gestor.",
         "venue_id": venue.id,
         "venue_slug": venue.slug,
         "arena_name": venue.name,
         "manager_email": owner_user.email,
         "manager_name": owner_user.full_name,
+        "plan_tier": plan.tier if plan else "PRO",
         "temporary_password": generated_password if is_new_user else None,
-        "courts_created": courts_to_create
+        "is_published": False,
+        "courts_created": 1
     }
 
 

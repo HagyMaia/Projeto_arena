@@ -57,6 +57,7 @@ import {
   CreateWhatsAppContactPayload,
   UpdateWhatsAppContactPayload,
   ArenaRequestItem,
+  VenueAuditImpact,
   getStoredUser
 } from "@/lib/api";
 import { formatWhatsAppUrl } from "@/lib/utils";
@@ -87,6 +88,10 @@ export default function SuperAdminPage() {
   const [approvalHourlyRate, setApprovalHourlyRate] = useState<number>(100);
   const [approvalPassword, setApprovalPassword] = useState<string>("ArenaGo@2026");
   const [approvalNotes, setApprovalNotes] = useState<string>("");
+  const [approvalPlanTier, setApprovalPlanTier] = useState<string>("PRO");
+  const [approvalTrialDays, setApprovalTrialDays] = useState<number>(14);
+  const [approvalCustomPrice, setApprovalCustomPrice] = useState<string>("");
+  const [approvalCustomCommission, setApprovalCustomCommission] = useState<string>("");
   const [rejectionNotes, setRejectionNotes] = useState<string>("");
   const [adminFinancial, setAdminFinancial] = useState<{
     gmv_volume: number;
@@ -151,6 +156,23 @@ export default function SuperAdminPage() {
   const [isPricingModalOpen, setIsPricingModalOpen] = useState(false);
   const [isVenueModalOpen, setIsVenueModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // V5 SuperAdmin Modals state
+  const [isDeleteAuditModalOpen, setIsDeleteAuditModalOpen] = useState(false);
+  const [auditVenue, setAuditVenue] = useState<AdminVenue | null>(null);
+  const [auditImpact, setAuditImpact] = useState<VenueAuditImpact | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  const [isChangeOwnerModalOpen, setIsChangeOwnerModalOpen] = useState(false);
+  const [ownerVenue, setOwnerVenue] = useState<AdminVenue | null>(null);
+  const [newOwnerEmail, setNewOwnerEmail] = useState("");
+
+  const [isChangePlanModalOpen, setIsChangePlanModalOpen] = useState(false);
+  const [planVenue, setPlanVenue] = useState<AdminVenue | null>(null);
+  const [commercialPlanTier, setCommercialPlanTier] = useState("PRO");
+  const [commercialMonthlyPrice, setCommercialMonthlyPrice] = useState("");
+  const [commercialCommission, setCommercialCommission] = useState("");
+  const [commercialTrialDays, setCommercialTrialDays] = useState("14");
 
   // Selected for edits
   const [selectedCourt, setSelectedCourt] = useState<AdminCourt | null>(null);
@@ -376,15 +398,124 @@ export default function SuperAdminPage() {
     }
   };
 
-  const handleDeleteVenue = async (venue: AdminVenue) => {
-    const confirmed = window.confirm(`Atenção: Deseja realmente excluir logicamente a arena "${venue.name}"?\nEla será ocultada do portal e arquivada.`);
-    if (!confirmed) return;
+  const handleSuspendVenue = async (venue: AdminVenue) => {
     try {
-      await api.deleteAdminVenue(venue.id);
-      showNotification("success", `Arena "${venue.name}" excluída logicamente com sucesso.`);
-      setVenues((prev) => prev.filter((v) => v.id !== venue.id));
+      await api.suspendVenue(venue.id);
+      showNotification("success", `Arena "${venue.name}" suspensa com sucesso. Agendamentos bloqueados e oculta do marketplace.`);
+      setVenues((prev) => prev.map((v) => (v.id === venue.id ? { ...v, is_active: false, is_published: false } : v)));
     } catch (err: any) {
-      showNotification("error", `Erro ao excluir arena: ${err.message || "Falha na operação"}`);
+      showNotification("error", `Erro ao suspender arena: ${err.message || "Falha na operação"}`);
+    }
+  };
+
+  const handleReactivateVenue = async (venue: AdminVenue) => {
+    try {
+      await api.reactivateVenue(venue.id);
+      showNotification("success", `Arena "${venue.name}" reativada com sucesso.`);
+      setVenues((prev) => prev.map((v) => (v.id === venue.id ? { ...v, is_active: true } : v)));
+    } catch (err: any) {
+      showNotification("error", `Erro ao reativar arena: ${err.message || "Falha na operação"}`);
+    }
+  };
+
+  const handleOpenDeleteAuditModal = async (venue: AdminVenue) => {
+    setAuditVenue(venue);
+    setAuditImpact(null);
+    setIsDeleteAuditModalOpen(true);
+    setAuditLoading(true);
+    try {
+      const impact = await api.getVenueAuditImpact(venue.id);
+      setAuditImpact(impact);
+    } catch (err: any) {
+      showNotification("error", `Erro ao auditar dependências da arena: ${err.message || "Falha na auditoria"}`);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const handleConfirmArchive = async () => {
+    if (!auditVenue) return;
+    setSubmitting(true);
+    try {
+      await api.archiveVenue(auditVenue.id);
+      showNotification("success", `Arena "${auditVenue.name}" arquivada com sucesso (soft delete). Todo o histórico contábil foi preservado.`);
+      setIsDeleteAuditModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", `Erro ao arquivar arena: ${err.message || "Falha na operação"}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmPermanentDelete = async () => {
+    if (!auditVenue) return;
+    const confirmed = window.confirm(
+      `ATENÇÃO: A exclusão física permanente removerá irreversivelmente a arena "${auditVenue.name}", suas quadras e mídias vinculadas.\n\nConfirma a exclusão definitiva desta arena de teste?`
+    );
+    if (!confirmed) return;
+    setSubmitting(true);
+    try {
+      await api.deleteAdminVenue(auditVenue.id, true);
+      showNotification("success", `Arena de teste "${auditVenue.name}" excluída permanentemente com sucesso.`);
+      setIsDeleteAuditModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", `Erro na exclusão física: ${err.message || "Falha na operação"}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleOpenChangeOwnerModal = (venue: AdminVenue) => {
+    setOwnerVenue(venue);
+    setNewOwnerEmail("");
+    setIsChangeOwnerModalOpen(true);
+  };
+
+  const handleConfirmChangeOwner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ownerVenue || !newOwnerEmail.trim()) return;
+    setSubmitting(true);
+    try {
+      const res = await api.updateVenueOwner(ownerVenue.id, newOwnerEmail.trim());
+      showNotification("success", res.message || "Proprietário atualizado com sucesso.");
+      setIsChangeOwnerModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", `Erro ao alterar proprietário: ${err.message || "Falha na vinculação"}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleOpenChangePlanModal = (venue: AdminVenue) => {
+    setPlanVenue(venue);
+    setCommercialPlanTier("PRO");
+    setCommercialMonthlyPrice("");
+    setCommercialCommission("");
+    setCommercialTrialDays("14");
+    setIsChangePlanModalOpen(true);
+  };
+
+  const handleConfirmChangePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planVenue) return;
+    setSubmitting(true);
+    try {
+      const res = await api.updateVenueCommercialPlan(planVenue.id, {
+        plan_tier: commercialPlanTier,
+        custom_monthly_price: commercialMonthlyPrice ? Number(commercialMonthlyPrice) : undefined,
+        custom_commission_percentage: commercialCommission ? Number(commercialCommission) : undefined,
+        trial_days: commercialTrialDays ? Number(commercialTrialDays) : undefined,
+      });
+      showNotification("success", res.message || `Plano da arena "${planVenue.name}" atualizado.`);
+      setIsChangePlanModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", `Erro ao alterar plano comercial: ${err.message || "Falha na atualização"}`);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -393,6 +524,10 @@ export default function SuperAdminPage() {
     setSelectedRequest(req);
     setApprovalHourlyRate(100);
     setApprovalPassword("ArenaGo@2026");
+    setApprovalPlanTier("PRO");
+    setApprovalTrialDays(14);
+    setApprovalCustomPrice("");
+    setApprovalCustomCommission("");
     setApprovalNotes(`Aprovado pela administração em ${new Date().toLocaleDateString("pt-BR")}. Contato: ${req.whatsapp}`);
     setIsApproveModalOpen(true);
   };
@@ -410,10 +545,14 @@ export default function SuperAdminPage() {
     try {
       const res = await api.approveArenaRequest(selectedRequest.id, {
         decision_notes: approvalNotes,
-        courts_hourly_rate: Number(approvalHourlyRate) || 100,
+        plan_tier: approvalPlanTier,
+        trial_days: Number(approvalTrialDays) || 0,
+        custom_monthly_price: approvalCustomPrice ? Number(approvalCustomPrice) : undefined,
+        custom_commission_percentage: approvalCustomCommission ? Number(approvalCustomCommission) : undefined,
+        courts_hourly_rate: Number(approvalHourlyRate) || 0,
         manager_password: approvalPassword || "ArenaGo@2026",
       });
-      showNotification("success", `Solicitação #${selectedRequest.request_number} aprovada com sucesso! A arena "${res.arena_name || selectedRequest.arena_name}" foi criada e ativada.`);
+      showNotification("success", `Solicitação #${selectedRequest.request_number} aprovada com sucesso! A arena "${res.arena_name || selectedRequest.arena_name}" foi criada no plano ${approvalPlanTier} (DRAFT) para configuração pelo gestor.`);
       setIsApproveModalOpen(false);
       setIsViewRequestModalOpen(false);
       await Promise.all([loadArenaRequests(), loadData()]);
@@ -1284,7 +1423,7 @@ export default function SuperAdminPage() {
                   <div className="p-4 bg-slate-950/70 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="flex flex-wrap items-center gap-2">
                       <button
-                        onClick={() => handleToggleVenueActive(venue)}
+                        onClick={() => venue.is_active ? handleSuspendVenue(venue) : handleReactivateVenue(venue)}
                         className={`px-2.5 py-1.5 rounded-lg border font-semibold transition flex items-center gap-1.5 ${
                           venue.is_active
                             ? "bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20"
@@ -1324,9 +1463,34 @@ export default function SuperAdminPage() {
                       </button>
 
                       <button
-                        onClick={() => handleDeleteVenue(venue)}
+                        onClick={() => handleOpenChangeOwnerModal(venue)}
+                        className="px-2.5 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500/20 font-semibold transition flex items-center gap-1.5"
+                        title="Alterar gestor ou proprietário autorizado"
+                      >
+                        <Users className="w-3.5 h-3.5" /> Dono
+                      </button>
+
+                      <button
+                        onClick={() => handleOpenChangePlanModal(venue)}
+                        className="px-2.5 py-1.5 rounded-lg bg-purple-500/10 border border-purple-500/30 text-purple-400 hover:bg-purple-500/20 font-semibold transition flex items-center gap-1.5"
+                        title="Alterar plano comercial e condições contratuais"
+                      >
+                        <DollarSign className="w-3.5 h-3.5" /> Plano
+                      </button>
+
+                      <Link
+                        href={`/arenas/${venue.slug}`}
+                        target="_blank"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 font-semibold transition flex items-center gap-1.5"
+                        title="Visualizar arena pública no marketplace"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-slate-400" /> Ver Página
+                      </Link>
+
+                      <button
+                        onClick={() => handleOpenDeleteAuditModal(venue)}
                         className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20 font-semibold transition flex items-center gap-1.5"
-                        title="Excluir logicamente esta arena"
+                        title="Auditar impacto contábil e excluir/arquivar com segurança"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Excluir
                       </button>
@@ -3391,26 +3555,82 @@ export default function SuperAdminPage() {
                     {selectedRequest.arena_name}
                   </div>
                   <p className="text-slate-300 text-xs leading-relaxed">
-                    Ao confirmar a aprovação, o sistema criará a Organização, a Arena com status <strong>ATIVA</strong> e <strong>PUBLICADA</strong> no marketplace, a conta do gestor <strong>{selectedRequest.responsible_name}</strong> ({selectedRequest.email}) e gerará as {selectedRequest.court_count} quadras configuradas.
+                    Ao confirmar a aprovação, o sistema criará atomicamente a Organização, a Arena vinculada em modo <strong>RASCUNHO (DRAFT)</strong>, a assinatura comercial no plano escolhido, e o acesso do gestor <strong>{selectedRequest.responsible_name}</strong> ({selectedRequest.email}). O gestor deverá concluir o checklist de publicação antes de abrir para reservas públicas.
                   </p>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Valor Padrão da Hora das Quadras (R$) *
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="10"
-                    required
-                    value={approvalHourlyRate}
-                    onChange={(e) => setApprovalHourlyRate(Number(e.target.value))}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500"
-                  />
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Valor base por hora para as quadras criadas. O gestor poderá customizar depois.
-                  </p>
+                {/* Plano Comercial SaaS */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Plano Comercial SaaS *
+                    </label>
+                    <select
+                      value={approvalPlanTier}
+                      onChange={(e) => {
+                        const tier = e.target.value;
+                        setApprovalPlanTier(tier);
+                        if (tier === "START") setApprovalTrialDays(14);
+                        else if (tier === "PRO") setApprovalTrialDays(14);
+                        else if (tier === "PREMIUM") setApprovalTrialDays(14);
+                        else if (tier === "FUNDADOR") setApprovalTrialDays(30);
+                        else if (tier === "FLEX") setApprovalTrialDays(0);
+                      }}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500 font-semibold"
+                    >
+                      <option value="START">START — R$ 99,90/mês (Até 2 quadras, 0% taxa)</option>
+                      <option value="PRO">PRO — R$ 179,90/mês (Até 5 quadras, 0% taxa)</option>
+                      <option value="PREMIUM">PREMIUM — R$ 299,90/mês (Quadras ilimitadas, 0% taxa)</option>
+                      <option value="FLEX">FLEX — R$ 0,00/mês (6% comissão sobre reservas)</option>
+                      <option value="FUNDADOR">FUNDADOR — R$ 129,90/mês (30 dias trial, 0% taxa)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Período de Degustação / Gratuito (Dias)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="90"
+                      value={approvalTrialDays}
+                      onChange={(e) => setApprovalTrialDays(Number(e.target.value))}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Dias de gratuidade antes da primeira cobrança SaaS.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Condições Contratuais Personalizadas (Opcional) */}
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800/80 space-y-2">
+                  <div className="font-semibold text-slate-300 text-xs">Condições Contratuais Especiais (Opcional)</div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Preço Mensal Customizado (R$)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Padrão do plano"
+                        value={approvalCustomPrice}
+                        onChange={(e) => setApprovalCustomPrice(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Comissão Customizada (%)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Padrão do plano"
+                        value={approvalCustomCommission}
+                        onChange={(e) => setApprovalCustomCommission(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <div>
@@ -3425,7 +3645,7 @@ export default function SuperAdminPage() {
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-emerald-500"
                   />
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Caso o e-mail já possua cadastro, a senha anterior será mantida e a permissão será elevada para GESTOR (MANAGER).
+                    Gestor também poderá acessar via Google OAuth oficial com seu e-mail cadastrado ({selectedRequest.email}).
                   </p>
                 </div>
 
@@ -3455,7 +3675,7 @@ export default function SuperAdminPage() {
                     disabled={submitting}
                     className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-bold text-xs shadow-lg shadow-emerald-500/20 transition disabled:opacity-50"
                   >
-                    {submitting ? "Criando Arena..." : "Confirmar Aprovação & Publicar"}
+                    {submitting ? "Criando Ambiente..." : "Confirmar Aprovação & Criar Ambiente"}
                   </button>
                 </div>
               </form>
@@ -3733,7 +3953,292 @@ export default function SuperAdminPage() {
           </div>
         )}
 
-        {/* MODAL: PERSONALIZAR CONTRATO ESPECÍFICO (V4) */}
+        {/* MODAL: AUDITORIA DE IMPACTO E EXCLUSÃO / ARQUIVAMENTO SEGURA (V5) */}
+        {isDeleteAuditModalOpen && auditVenue && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div className="relative w-full max-w-lg my-8 bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold text-white">Salvaguarda & Exclusão de Arena</h3>
+                    <p className="text-xs text-slate-400">Auditoria prévia de impacto contábil e operacional</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsDeleteAuditModalOpen(false)}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                <div className="p-4 rounded-xl bg-slate-950 border border-slate-800">
+                  <span className="text-[11px] text-slate-400 uppercase font-bold block mb-1">Arena Selecionada</span>
+                  <h4 className="text-base font-black text-white">{auditVenue.name}</h4>
+                  <p className="text-xs text-slate-400">{auditVenue.city}, {auditVenue.state}</p>
+                </div>
+
+                {auditLoading ? (
+                  <div className="p-8 text-center text-slate-400 flex flex-col items-center gap-2">
+                    <RefreshCw className="w-6 h-6 animate-spin text-emerald-400" />
+                    <span className="text-xs">Auditando histórico contábil, reservas e pagamentos na base de dados...</span>
+                  </div>
+                ) : auditImpact ? (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-center">
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <span className="text-[10px] text-slate-400 block font-semibold uppercase">Quadras</span>
+                        <span className="text-lg font-bold text-white">{auditImpact.courts_count}</span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <span className="text-[10px] text-slate-400 block font-semibold uppercase">Reservas</span>
+                        <span className={`text-lg font-bold ${auditImpact.bookings_count > 0 ? "text-amber-400" : "text-slate-400"}`}>
+                          {auditImpact.bookings_count}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <span className="text-[10px] text-slate-400 block font-semibold uppercase">Pagamentos</span>
+                        <span className={`text-lg font-bold ${auditImpact.payments_count > 0 ? "text-rose-400" : "text-slate-400"}`}>
+                          {auditImpact.payments_count}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <span className="text-[10px] text-slate-400 block font-semibold uppercase">Membros</span>
+                        <span className="text-lg font-bold text-white">{auditImpact.members_count}</span>
+                      </div>
+                    </div>
+
+                    {auditImpact.has_financial_history ? (
+                      <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs space-y-2">
+                        <div className="flex items-center gap-2 font-bold text-amber-400">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>Salvaguarda Contábil e Fiscal Ativada</span>
+                        </div>
+                        <p className="leading-relaxed">
+                          Esta arena possui <strong>{auditImpact.bookings_count} agendamentos</strong> e <strong>{auditImpact.payments_count} transações financeiras</strong> registradas.
+                          Por compliance e integridade contábil, a exclusão física permanente é estritamente proibida. O sistema permite <strong>arquivar a arena (soft delete)</strong>, preservando integralmente o histórico fiscal e auditoria.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs space-y-2">
+                        <div className="flex items-center gap-2 font-bold text-emerald-400">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>Arena de Teste / Sem Histórico Contábil</span>
+                        </div>
+                        <p className="leading-relaxed">
+                          Não foram encontradas reservas ou pagamentos para este complexo esportivo. É permitido arquivar com segurança ou executar a exclusão física definitiva de rascunhos.
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="pt-4 border-t border-slate-800 flex flex-col gap-2">
+                      <button
+                        type="button"
+                        onClick={handleConfirmArchive}
+                        disabled={submitting}
+                        className="w-full py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs transition flex items-center justify-center gap-2"
+                      >
+                        <Clock className="w-4 h-4" />
+                        {submitting ? "Processando..." : "Arquivar Arena (Soft Delete Seguro)"}
+                      </button>
+
+                      {!auditImpact.has_financial_history && (
+                        <button
+                          type="button"
+                          onClick={handleConfirmPermanentDelete}
+                          disabled={submitting}
+                          className="w-full py-3 px-4 rounded-xl bg-rose-600/20 border border-rose-500/40 hover:bg-rose-600/30 text-rose-300 font-bold text-xs transition flex items-center justify-center gap-2"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          {submitting ? "Processando..." : "Excluir Definitivamente (Apenas Arena de Teste)"}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setIsDeleteAuditModalOpen(false)}
+                        className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: ALTERAR PROPRIETÁRIO AUTORIZADO (V5) */}
+        {isChangeOwnerModalOpen && ownerVenue && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div className="relative w-full max-w-md my-8 bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-blue-500/20 text-blue-400 border border-blue-500/30">
+                    <Users className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold text-white">Alterar Proprietário</h3>
+                    <p className="text-xs text-slate-400">{ownerVenue.name}</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsChangeOwnerModalOpen(false)}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmChangeOwner} className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-300 text-xs leading-relaxed">
+                  Informe o e-mail do novo gestor. Ele já deve ter efetuado login prévio (com Google ou e-mail) no ArenaGo. Seu perfil será elevado para <strong>MANAGER</strong> e vinculado à organização da arena.
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    E-mail do Novo Gestor / Dono *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={newOwnerEmail}
+                    onChange={(e) => setNewOwnerEmail(e.target.value)}
+                    placeholder="gestor@arenago.com.br"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsChangeOwnerModalOpen(false)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting || !newOwnerEmail.trim()}
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-lg shadow-blue-600/20 transition disabled:opacity-50"
+                  >
+                    {submitting ? "Vinculando..." : "Vincular Novo Gestor"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: ALTERAR PLANO COMERCIAL (V5) */}
+        {isChangePlanModalOpen && planVenue && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+            <div className="relative w-full max-w-md my-8 bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl text-slate-100">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    <DollarSign className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-bold text-white">Plano Comercial da Arena</h3>
+                    <p className="text-xs text-slate-400">{planVenue.name}</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsChangePlanModalOpen(false)}
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmChangePlan} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Plano Contratado *
+                  </label>
+                  <select
+                    value={commercialPlanTier}
+                    onChange={(e) => setCommercialPlanTier(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="FREE">FREE - Gratuito Inicial</option>
+                    <option value="BRONZE">BRONZE - Básico</option>
+                    <option value="SILVER">SILVER - Intermediário</option>
+                    <option value="GOLD">GOLD - Avançado</option>
+                    <option value="PRO">PRO - Profissional (Recomendado)</option>
+                    <option value="ENTERPRISE">ENTERPRISE - Redes e Franquias</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Mensalidade Customizada (R$)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={commercialMonthlyPrice}
+                      onChange={(e) => setCommercialMonthlyPrice(e.target.value)}
+                      placeholder="Ex: 199.00"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Comissão Online (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={commercialCommission}
+                      onChange={(e) => setCommercialCommission(e.target.value)}
+                      placeholder="Ex: 5.0"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Dias de Período Gratuito (Trial)
+                  </label>
+                  <input
+                    type="number"
+                    value={commercialTrialDays}
+                    onChange={(e) => setCommercialTrialDays(e.target.value)}
+                    placeholder="14"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsChangePlanModalOpen(false)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition disabled:opacity-50"
+                  >
+                    {submitting ? "Atualizando..." : "Salvar Condições"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
         {isContractModalOpen && editingSubscription && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
             <div className="relative w-full max-w-lg my-8 bg-slate-900 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl text-slate-100">

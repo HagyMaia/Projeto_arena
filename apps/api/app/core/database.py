@@ -43,7 +43,12 @@ def parse_database_url(raw_url: str):
     return clean_url, connect_args
 
 
-db_url, connect_args = parse_database_url(settings.DATABASE_URL)
+effective_url = (
+    settings.TEST_DATABASE_URL
+    if (settings.ENVIRONMENT == "testing" and settings.TEST_DATABASE_URL)
+    else settings.DATABASE_URL
+)
+db_url, connect_args = parse_database_url(effective_url)
 
 # Engine assíncrona compatível com PostgreSQL (asyncpg) e SQLite (aiosqlite)
 engine = create_async_engine(

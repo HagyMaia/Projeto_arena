@@ -50,6 +50,9 @@ class VenueBase(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     cover_image_url: Optional[str] = None
+    logo_url: Optional[str] = None
+    amenities: Optional[str] = None
+    cancellation_rules: Optional[str] = None
 
 
 class VenueCreate(VenueBase):
@@ -63,6 +66,7 @@ class VenueResponse(VenueBase):
     rating_average: float
     rating_count: int
     is_active: bool
+    is_published: bool = True
     courts: List[CourtResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
@@ -80,8 +84,13 @@ class VenueWithOwnerCreate(BaseModel):
     city: str
     state: str
     postal_code: str
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     cover_image_url: Optional[str] = None
-    # Dados do dono / gestor
+    logo_url: Optional[str] = None
+    amenities: Optional[str] = None
+    cancellation_rules: Optional[str] = None
+
     owner_name: str
     owner_email: str
     owner_password: str
@@ -101,7 +110,12 @@ class VenueUpdatePayload(BaseModel):
     city: Optional[str] = None
     state: Optional[str] = None
     postal_code: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     cover_image_url: Optional[str] = None
+    logo_url: Optional[str] = None
+    amenities: Optional[str] = None
+    cancellation_rules: Optional[str] = None
 
 
 class VenueAdminResponse(VenueResponse):
@@ -182,5 +196,89 @@ class WhatsAppContactResponse(WhatsAppContactBase):
     updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CourtManagerCreate(BaseModel):
+    name: str
+    sport_type: str = "BEACH_TENNIS"
+    surface: str = "SAND"
+    is_indoor: bool = False
+    description: Optional[str] = None
+    dimensions: Optional[str] = None
+    capacity: Optional[int] = None
+    rules: Optional[str] = None
+    default_hourly_rate: Decimal = Decimal("0.00")
+    discount_percentage: Optional[Decimal] = Decimal("0.00")
+    promo_badge: Optional[str] = None
+    promo_subtext: Optional[str] = None
+    is_active: bool = True
+
+
+class CourtManagerUpdate(BaseModel):
+    name: Optional[str] = None
+    sport_type: Optional[str] = None
+    surface: Optional[str] = None
+    is_indoor: Optional[bool] = None
+    description: Optional[str] = None
+    dimensions: Optional[str] = None
+    capacity: Optional[int] = None
+    rules: Optional[str] = None
+    default_hourly_rate: Optional[Decimal] = None
+    discount_percentage: Optional[Decimal] = None
+    promo_badge: Optional[str] = None
+    promo_subtext: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class CourtDetailResponse(BaseModel):
+    id: str
+    venue_id: str
+    name: str
+    sport_type: str
+    surface: str
+    is_indoor: bool
+    description: Optional[str] = None
+    dimensions: Optional[str] = None
+    capacity: Optional[int] = None
+    rules: Optional[str] = None
+    default_hourly_rate: Decimal
+    discount_percentage: Optional[Decimal] = Decimal("0.00")
+    promo_badge: Optional[str] = None
+    promo_subtext: Optional[str] = None
+    is_active: bool
+    images: List[str] = []
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OperatingHourItem(BaseModel):
+    day_of_week: int
+    open_time: str
+    close_time: str
+    is_closed: bool = False
+
+
+class OperatingHoursUpdatePayload(BaseModel):
+    hours: List[OperatingHourItem]
+
+
+class ChecklistItem(BaseModel):
+    id: str
+    title: str
+    description: str
+    completed: bool
+    action_tab: str
+
+
+class PublicationChecklistResponse(BaseModel):
+    is_ready: bool
+    is_published: bool
+    items: List[ChecklistItem]
+
+
+class ManagerProfileUpdate(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+
 
 

@@ -50,6 +50,7 @@ import {
 } from "@/lib/api";
 import { formatWhatsAppUrl } from "@/lib/utils";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import MinhaArenaSettings from "@/components/MinhaArenaSettings";
 
 const SECTORS_LIST = [
   "Reservas",
@@ -65,7 +66,7 @@ export default function ManagerDashboardPage() {
   const router = useRouter();
   const [userRole, setUserRole] = useState<string | null>(null);
   const [userName, setUserName] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"timeline" | "whatsapp" | "financial">("timeline");
+  const [activeTab, setActiveTab] = useState<"timeline" | "whatsapp" | "financial" | "settings">("timeline");
 
   // Financial & Mercado Pago State
   const [financialOverview, setFinancialOverview] = useState<ManagerFinancialOverview | null>(null);
@@ -118,6 +119,8 @@ export default function ManagerDashboardPage() {
 
     if (tabParam === "financial") {
       setActiveTab("financial");
+    } else if (tabParam === "settings" || tabParam === "minha-arena") {
+      setActiveTab("settings");
     }
 
     if (venueIdParam) {
@@ -647,6 +650,17 @@ export default function ManagerDashboardPage() {
                 className={`w-2 h-2 rounded-full ${paymentAccount?.connected ? "bg-emerald-500" : "bg-amber-400"}`} 
                 title={paymentAccount?.connected ? "Mercado Pago Conectado" : "Configuração Pendente"} 
               />
+            </button>
+            <button
+              onClick={() => setActiveTab("settings")}
+              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition ${
+                activeTab === "settings"
+                  ? "border-emerald-500 text-emerald-400"
+                  : "border-transparent text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Building className="w-4 h-4" />
+              Minha Arena (Configurações)
             </button>
           </div>
 
@@ -1467,6 +1481,11 @@ export default function ManagerDashboardPage() {
             )}
           </div>
         </section>
+      )}
+
+      {/* ABA MINHA ARENA & CONFIGURAÇÕES (10 Abas Organizadas V5) */}
+      {activeTab === "settings" && (
+        <MinhaArenaSettings />
       )}
 
       {/* MODAL: ADICIONAR / EDITAR CONTATO DE WHATSAPP */}

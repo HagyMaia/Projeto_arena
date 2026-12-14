@@ -8,8 +8,8 @@ class ArenaRequestCreate(BaseModel):
     responsible_name: str = Field(..., min_length=2, max_length=255, description="Nome do responsável pela arena")
     email: EmailStr = Field(..., description="E-mail de contato")
     whatsapp: str = Field(..., min_length=8, max_length=30, description="WhatsApp com DDD")
-    document_type: str = Field("CNPJ", description="Tipo do documento: CNPJ ou CPF")
-    document_number: str = Field(..., min_length=9, max_length=30, description="Número do CPF ou CNPJ")
+    document_type: Optional[str] = Field("CNPJ", description="Tipo do documento: CNPJ ou CPF")
+    document_number: Optional[str] = Field(None, max_length=30, description="Número do CPF ou CNPJ (opcional na solicitação inicial)")
     
     arena_name: str = Field(..., min_length=2, max_length=255, description="Nome comercial da arena")
     description: Optional[str] = Field(None, description="Descrição ou diferenciais da arena")
@@ -41,9 +41,37 @@ class ArenaRequestCreate(BaseModel):
 
 
 class ArenaRequestDecisionPayload(BaseModel):
+    plan_tier: Optional[str] = Field("PRO", description="Plano comercial: START, PRO, PREMIUM, FLEX, FUNDADOR")
+    trial_days: Optional[int] = Field(None, description="Dias de período gratuito (trial)")
+    custom_monthly_price: Optional[Decimal] = Field(None, description="Preço mensal personalizado")
+    custom_commission_percentage: Optional[Decimal] = Field(None, description="Comissão personalizada")
     decision_notes: Optional[str] = Field(None, description="Justificativa ou anotação da decisão")
     manager_password: Optional[str] = Field(None, description="Senha temporária opcional para acesso do gestor")
-    courts_hourly_rate: Optional[Decimal] = Field(Decimal("100.00"), description="Valor padrão da hora das quadras criadas")
+    courts_hourly_rate: Optional[Decimal] = Field(None, description="Valor padrão opcional da hora")
+
+
+class ArenaRequestRejectPayload(BaseModel):
+    rejection_reason: str = Field(..., min_length=3, description="Motivo da rejeição da solicitação")
+
+
+class ArenaRequestUpdate(BaseModel):
+    responsible_name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    whatsapp: Optional[str] = None
+    document_type: Optional[str] = None
+    document_number: Optional[str] = None
+    arena_name: Optional[str] = None
+    description: Optional[str] = None
+    postal_code: Optional[str] = None
+    address_street: Optional[str] = None
+    address_number: Optional[str] = None
+    address_complement: Optional[str] = None
+    neighborhood: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    sports_modalities: Optional[List[str]] = None
+    court_count: Optional[int] = None
+    additional_notes: Optional[str] = None
 
 
 class ArenaRequestResponse(BaseModel):
@@ -53,8 +81,8 @@ class ArenaRequestResponse(BaseModel):
     responsible_name: str
     email: str
     whatsapp: str
-    document_type: str
-    document_number: str
+    document_type: Optional[str] = None
+    document_number: Optional[str] = None
     arena_name: str
     description: Optional[str] = None
     postal_code: Optional[str] = None
