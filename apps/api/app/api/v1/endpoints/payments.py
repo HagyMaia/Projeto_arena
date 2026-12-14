@@ -26,6 +26,8 @@ from app.services.mercadopago_service import (
     MercadoPagoService,
     decrypt_token,
     encrypt_token,
+    generate_oauth_state,
+    verify_oauth_state,
 )
 
 logger = logging.getLogger("arenago.payments")
@@ -115,13 +117,11 @@ async def create_payment_intent(
     payment_account = venue.payment_account
 
     # 2. Verificar conexão de recebimentos da arena
-    if not payment_account or payment_account.status != "CONNECTED":
-        if not settings.MERCADOPAGO_SANDBOX:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Esta arena ainda não configurou sua conta de recebimentos do Mercado Pago para pagamentos online. Entre em contato com a arena."
-            )
-        logger.info(f"Arena {venue.name} sem conta conectada, utilizando fallback sandbox.")
+    if not payment_account or payment_account.status != "CONNECTED" or not payment_account.encrypted_access_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Esta arena ainda não configurou sua conta de recebimentos do Mercado Pago para pagamentos online. Entre em contato com a arena."
+        )
 
     # 3. Criar reserva com hold de 10 minutos
     from app.schemas.booking import BookingCreate
@@ -732,7 +732,7 @@ async def get_manager_payment_account(
         }
 
     account = venue.payment_account
-    auth_url = MercadoPagoService.get_oauth_authorization_url(venue.id, state_token=uuid.uuid4().hex[:16])
+    auth_url = MercadoPagoService.get_oauth_authorization_url(venue.id, user_id=user_id)
 
     if not account or account.status != "CONNECTED":
         return {
@@ -741,8 +741,10 @@ async def get_manager_payment_account(
             "connected": False,
             "status": "DISCONNECTED",
             "account_email": None,
+            "account_name": None,
             "public_key": None,
             "live_mode": False,
+            "connected_at": None,
             "auth_url": auth_url
         }
 
@@ -751,9 +753,9 @@ async def get_manager_payment_account(
         "venue_name": venue.name,
         "connected": True,
         "status": account.status,
-        "account_email": account.account_email or "gestor@arena.com.br",
-        "account_name": account.account_name or "Mercado Pago Conectado",
-        "public_key": f"{account.public_key[:8]}...{account.public_key[-4:]}" if account.public_key else "TEST-PUBLIC-KEY",
+        "account_email": account.account_email,
+        "account_name": account.account_name,
+        "public_key": f"{account.public_key[:8]}...{account.public_key[-4:]}" if account.public_key else None,
         "live_mode": account.live_mode,
         "connected_at": account.connected_at.isoformat() if account.connected_at else None,
         "auth_url": auth_url
@@ -767,14 +769,19 @@ async def connect_manager_mercadopago(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Vincula uma conta do Mercado Pago à arena via OAuth oficial ou Sandbox Connect.
+    Vincula uma conta do Mercado Pago à arena via OAuth oficial.
     Tokens são criptografados antes do salvamento.
     """
     venue = await verify_manager_venue_permission(data.venue_id, payload, db)
 
-    # Trocar código OAuth
-    code = data.code or f"oauth_code_{uuid.uuid4().hex[:12]}"
-    account_data = await MercadoPagoService.exchange_oauth_code(code)
+    if not data.code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Código de autorização OAuth (code) é obrigatório."
+        )
+
+    # Trocar código OAuth oficial
+    account_data = await MercadoPagoService.exchange_oauth_code(data.code)
 
     encrypted_access = encrypt_token(account_data.get("access_token", ""))
     encrypted_refresh = encrypt_token(account_data.get("refresh_token", ""))
@@ -784,7 +791,7 @@ async def connect_manager_mercadopago(
         account = VenuePaymentAccount(
             venue_id=venue.id,
             provider="MERCADOPAGO",
-            mp_user_id=account_data.get("user_id"),
+            mp_user_id=str(account_data.get("user_id")) if account_data.get("user_id") is not None else None,
             account_email=account_data.get("account_email"),
             account_name=account_data.get("account_name"),
             encrypted_access_token=encrypted_access,
@@ -796,7 +803,7 @@ async def connect_manager_mercadopago(
         )
         db.add(account)
     else:
-        account.mp_user_id = account_data.get("user_id")
+        account.mp_user_id = str(account_data.get("user_id")) if account_data.get("user_id") is not None else None
         account.account_email = account_data.get("account_email")
         account.account_name = account_data.get("account_name")
         account.encrypted_access_token = encrypted_access
@@ -813,6 +820,7 @@ async def connect_manager_mercadopago(
         "success": True,
         "message": "Conta do Mercado Pago conectada com sucesso!",
         "account_email": account.account_email,
+        "account_name": account.account_name,
         "live_mode": account.live_mode
     }
 
@@ -824,7 +832,7 @@ async def disconnect_manager_mercadopago(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Desconecta a conta de recebimentos da arena.
+    Desconecta a conta de recebimentos da arena e limpa todos os tokens.
     """
     venue = await verify_manager_venue_permission(venue_id, payload, db)
     acc_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue.id))
@@ -833,6 +841,11 @@ async def disconnect_manager_mercadopago(
         account.status = "DISCONNECTED"
         account.encrypted_access_token = None
         account.encrypted_refresh_token = None
+        account.public_key = None
+        account.account_email = None
+        account.account_name = None
+        account.mp_user_id = None
+        account.connected_at = None
         await db.commit()
 
     return {"success": True, "message": "Conta do Mercado Pago desconectada da arena."}
@@ -848,7 +861,7 @@ async def mercadopago_oauth_callback(
 ):
     """
     Endpoint de retorno (Redirect URI) oficial do OAuth do Mercado Pago.
-    Recebe 'code' e 'state' (formato: 'venue_id:state_token') e vincula com segurança.
+    Recebe 'code' e 'state' (HMAC-SHA256 assinado com venue_id e user_id) e vincula com segurança.
     Redireciona o gestor de volta ao painel administrativo.
     """
     frontend_base = getattr(settings, "FRONTEND_URL", "https://projetoarena.vercel.app")
@@ -860,20 +873,23 @@ async def mercadopago_oauth_callback(
             status_code=status.HTTP_302_FOUND
         )
 
-    # Identificar arena a partir do state
-    venue_id = None
-    if state and ":" in state:
-        venue_id = state.split(":")[0]
-    elif state:
-        venue_id = state
-
-    if not venue_id:
+    # Validar state criptograficamente
+    verified_state = verify_oauth_state(state) if state else None
+    if not verified_state:
+        logger.warning(f"OAuth callback rejeitado: state inválido ou expirado ({state})")
         return RedirectResponse(
-            url=f"{frontend_base}/manager?tab=financial&error=invalid_state",
+            url=f"{frontend_base}/manager?tab=financial&error=invalid_or_expired_state",
             status_code=status.HTTP_302_FOUND
         )
 
-    v_res = await db.execute(select(Venue).where(Venue.id == venue_id).options(selectinload(Venue.payment_account)))
+    venue_id = verified_state["venue_id"]
+    user_id = verified_state["user_id"]
+
+    v_res = await db.execute(
+        select(Venue)
+        .where(Venue.id == venue_id)
+        .options(selectinload(Venue.payment_account), selectinload(Venue.organization))
+    )
     venue = v_res.scalar_one_or_none()
     if not venue:
         return RedirectResponse(
@@ -881,7 +897,30 @@ async def mercadopago_oauth_callback(
             status_code=status.HTTP_302_FOUND
         )
 
-    # Trocar código de autorização por tokens
+    # Validar que user_id pertence à organização da arena ou é SUPERADMIN
+    u_res = await db.execute(select(User).where(User.id == user_id))
+    user = u_res.scalar_one_or_none()
+    if not user:
+        return RedirectResponse(
+            url=f"{frontend_base}/manager?tab=financial&error=unauthorized_user",
+            status_code=status.HTTP_302_FOUND
+        )
+
+    if user.role != "SUPERADMIN":
+        m_res = await db.execute(
+            select(OrganizationMember).where(
+                OrganizationMember.organization_id == venue.organization_id,
+                OrganizationMember.user_id == user_id
+            )
+        )
+        if not m_res.scalar_one_or_none():
+            logger.warning(f"Usuário {user_id} não é membro da organização da arena {venue_id}.")
+            return RedirectResponse(
+                url=f"{frontend_base}/manager?tab=financial&error=unauthorized_venue",
+                status_code=status.HTTP_302_FOUND
+            )
+
+    # Trocar código de autorização por tokens reais
     try:
         account_data = await MercadoPagoService.exchange_oauth_code(code)
     except Exception as e:
@@ -899,7 +938,7 @@ async def mercadopago_oauth_callback(
         account = VenuePaymentAccount(
             venue_id=venue.id,
             provider="MERCADOPAGO",
-            mp_user_id=account_data.get("user_id"),
+            mp_user_id=str(account_data.get("user_id")) if account_data.get("user_id") is not None else None,
             account_email=account_data.get("account_email"),
             account_name=account_data.get("account_name"),
             encrypted_access_token=encrypted_access,
@@ -911,7 +950,7 @@ async def mercadopago_oauth_callback(
         )
         db.add(account)
     else:
-        account.mp_user_id = account_data.get("user_id")
+        account.mp_user_id = str(account_data.get("user_id")) if account_data.get("user_id") is not None else None
         account.account_email = account_data.get("account_email")
         account.account_name = account_data.get("account_name")
         account.encrypted_access_token = encrypted_access
@@ -942,6 +981,7 @@ async def reconnect_manager_mercadopago(
     """
     Reconecta ou revalida a conta do Mercado Pago da arena.
     Se possuir refresh_token, renova o access_token e valida permissões.
+    Se não possuir credenciais válidas, exige novo fluxo OAuth.
     """
     target_venue_id = (data.venue_id if data and data.venue_id else None) or venue_id
     if not target_venue_id:
@@ -949,29 +989,12 @@ async def reconnect_manager_mercadopago(
     venue = await verify_manager_venue_permission(target_venue_id, payload, db)
 
     account = venue.payment_account
-    if not account:
-        # Se ainda não possui conta criada, cria com sandbox ou pending
-        account = VenuePaymentAccount(
-            venue_id=venue.id,
-            provider="MERCADOPAGO",
-            status="CONNECTED" if settings.MERCADOPAGO_SANDBOX else "DISCONNECTED",
-            account_email=f"gestor@{venue.slug}.com",
-            account_name=f"{venue.name} - Recebimentos",
-            encrypted_access_token=encrypt_token(f"TEST-ACCESS-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
-            encrypted_refresh_token=encrypt_token(f"TEST-REFRESH-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
-            public_key="TEST-PUBLIC-KEY-ARENAGO" if settings.MERCADOPAGO_SANDBOX else None,
-            live_mode=False,
-            connected_at=datetime.now(timezone.utc) if settings.MERCADOPAGO_SANDBOX else None
-        )
-        db.add(account)
-        await db.commit()
-        await db.refresh(account)
+    if not account or not account.encrypted_access_token:
         return {
-            "success": True,
-            "connected": account.status == "CONNECTED",
-            "message": "Conta de pagamentos inicializada com sucesso!",
-            "account_email": account.account_email,
-            "live_mode": account.live_mode
+            "success": False,
+            "connected": False,
+            "message": "Nenhuma credencial do Mercado Pago vinculada a esta arena. Utilize 'Conectar Mercado Pago' para autorizar via OAuth.",
+            "requires_reauth": True
         }
 
     raw_refresh = decrypt_token(account.encrypted_refresh_token) if account.encrypted_refresh_token else ""
@@ -986,17 +1009,12 @@ async def reconnect_manager_mercadopago(
             if refreshed.get("refresh_token"):
                 account.encrypted_refresh_token = encrypt_token(refreshed["refresh_token"])
 
-    # Se não tinha token algum e estiver em sandbox, atribui novo token sandbox
-    if not raw_access and settings.MERCADOPAGO_SANDBOX:
-        raw_access = f"TEST-ACCESS-TOKEN-{venue.slug}"
-        account.encrypted_access_token = encrypt_token(raw_access)
-        account.encrypted_refresh_token = encrypt_token(f"TEST-REFRESH-TOKEN-{venue.slug}")
-        account.public_key = "TEST-PUBLIC-KEY-ARENAGO"
-
-    # Validação de credenciais
+    # Validação oficial das credenciais
     validation = await MercadoPagoService.validate_account_credentials(raw_access)
     if not validation.get("valid"):
-        account.status = "PENDING"
+        account.status = "DISCONNECTED"
+        account.encrypted_access_token = None
+        account.encrypted_refresh_token = None
         await db.commit()
         return {
             "success": False,
@@ -1004,6 +1022,12 @@ async def reconnect_manager_mercadopago(
             "message": validation.get("message", "Falha na validação das credenciais do Mercado Pago."),
             "requires_reauth": True
         }
+
+    # Atualizar dados se retornados na validação
+    if validation.get("email"):
+        account.account_email = validation["email"]
+    if validation.get("name"):
+        account.account_name = validation["name"]
 
     account.status = "CONNECTED"
     account.connected_at = datetime.now(timezone.utc)
@@ -1013,7 +1037,8 @@ async def reconnect_manager_mercadopago(
         "success": True,
         "connected": True,
         "message": "Conta do Mercado Pago reconectada e validada com sucesso!",
-        "account_email": account.account_email or f"gestor@{venue.slug}.com",
+        "account_email": account.account_email,
+        "account_name": account.account_name,
         "live_mode": account.live_mode
     }
 

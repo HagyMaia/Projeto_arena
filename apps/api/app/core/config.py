@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     MERCADOPAGO_CLIENT_SECRET: str = os.getenv("MERCADOPAGO_CLIENT_SECRET", "")
     MERCADOPAGO_REDIRECT_URI: str = os.getenv(
         "MERCADOPAGO_REDIRECT_URI",
-        "https://projetoarena.vercel.app/manager?tab=financeiro"
+        "https://projetoarena.vercel.app/api/v1/payments/oauth/callback"
     )
     MERCADOPAGO_WEBHOOK_SECRET: str = os.getenv("MERCADOPAGO_WEBHOOK_SECRET", "")
     MERCADOPAGO_SANDBOX: bool = os.getenv("MERCADOPAGO_SANDBOX", "true").lower() in ("true", "1", "yes")

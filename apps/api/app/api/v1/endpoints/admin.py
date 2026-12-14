@@ -370,8 +370,8 @@ async def list_admin_venues(
             "is_active": v.is_active,
             "is_published": getattr(v, "is_published", True),
             "is_deleted": getattr(v, "is_deleted", False),
-            "owner_name": owner_name or "Gestor Responsável",
-            "owner_email": owner_email or "gestor@arena.com.br",
+            "owner_name": owner_name or "",
+            "owner_email": owner_email or "",
             "owner_phone": owner_phone or v.phone,
             "organization_name": v.organization.name if v.organization else "Organização Arena",
             "subscription_plan": sub_plan,
@@ -1050,20 +1050,21 @@ async def create_venue_with_owner(
             db.add(CourtImage(court_id=court.id, image_url=venue.cover_image_url, sort_order=0))
         created_courts.append(court)
 
-    # 10. Inicializar Conta de Pagamento (Mercado Pago) da Arena
+    # 10. Inicializar Conta de Pagamento (Mercado Pago) da Arena (obrigatoriamente DISCONNECTED)
     existing_acc = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue.id))
     if not existing_acc.scalar_one_or_none():
         payment_account = VenuePaymentAccount(
             venue_id=venue.id,
             provider="MERCADOPAGO",
-            status="CONNECTED" if settings.MERCADOPAGO_SANDBOX else "DISCONNECTED",
-            account_email=data.owner_email,
-            account_name=f"{data.name} - Recebimentos",
-            encrypted_access_token=encrypt_token(f"TEST-ACCESS-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
-            encrypted_refresh_token=encrypt_token(f"TEST-REFRESH-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
-            public_key="TEST-PUBLIC-KEY-ARENAGO" if settings.MERCADOPAGO_SANDBOX else None,
+            status="DISCONNECTED",
+            account_email=None,
+            account_name=None,
+            mp_user_id=None,
+            encrypted_access_token=None,
+            encrypted_refresh_token=None,
+            public_key=None,
             live_mode=False,
-            connected_at=datetime.now(timezone.utc) if settings.MERCADOPAGO_SANDBOX else None
+            connected_at=None
         )
         db.add(payment_account)
 

@@ -230,15 +230,13 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(contacts[0].is_primary)
             self.assertEqual(contacts[0].phone_number, "92991234567")
 
-            # Validar Conta Mercado Pago vinculada com criptografia Fernet
+            # Validar Conta Mercado Pago estritamente DISCONNECTED (Segurança P0 Multi-tenant)
             vpa_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id))
             vpa = vpa_res.scalar_one_or_none()
             self.assertIsNotNone(vpa, "VenuePaymentAccount deve ser criada automaticamente na aprovação")
-            self.assertEqual(vpa.status, "CONNECTED")
-            self.assertIsNotNone(vpa.encrypted_access_token)
-            # Garantir que descriptografa com sucesso
-            decrypted = decrypt_token(vpa.encrypted_access_token)
-            self.assertTrue(len(decrypted) > 5)
+            self.assertEqual(vpa.status, "DISCONNECTED")
+            self.assertIsNone(vpa.encrypted_access_token)
+            self.assertIsNone(vpa.account_email)
 
         print("  [OK] Fluxo de Solicitação e Aprovação de Arena com Mercado Pago validado.")
 
@@ -298,13 +296,12 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
             court = c_res.scalars().first()
             self.assertEqual(court.sport_type, "PADEL")
 
-            # Conferir VenuePaymentAccount
+            # Conferir VenuePaymentAccount (Segurança P0 Multi-tenant: inicia DISCONNECTED)
             vpa_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id))
             vpa = vpa_res.scalar_one_or_none()
             self.assertIsNotNone(vpa)
-            self.assertEqual(vpa.status, "CONNECTED")
-            decrypted = decrypt_token(vpa.encrypted_access_token)
-            self.assertIn("TEST-ACCESS", decrypted)
+            self.assertEqual(vpa.status, "DISCONNECTED")
+            self.assertIsNone(vpa.encrypted_access_token)
 
         print("  [OK] Criação direta no painel admin com VenuePaymentAccount validada.")
 
@@ -327,7 +324,6 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(acc_resp.status_code, 200)
         acc_data = acc_resp.json()
-        self.assertTrue(acc_data["connected"])
         self.assertIn("auth_url", acc_data)
         self.assertIn("https://auth.mercadopago.com/authorization", acc_data["auth_url"])
 
@@ -338,9 +334,12 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(reconn_resp.status_code, 200)
         reconn_data = reconn_resp.json()
-        self.assertTrue(reconn_data["success"])
-        self.assertTrue(reconn_data["connected"])
-        self.assertIn("validada com sucesso", reconn_data["message"].lower())
+        # Se a arena estiver desconectada (sem tokens), a reconexão exige novo fluxo OAuth (Segurança P0)
+        if not reconn_data.get("connected"):
+            self.assertTrue(reconn_data.get("requires_reauth"))
+            self.assertFalse(reconn_data.get("success"))
+        else:
+            self.assertTrue(reconn_data.get("success"))
 
         print("  [OK] Endpoints de Mercado Pago OAuth e Reconexão validados.")
 
@@ -354,19 +353,30 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         5. Atualização da visão financeira do Gestor
         6. Estorno integral pelo Gestor
         """
-        # Obter quadra ativa
+        # Obter quadra ativa e conectar temporariamente a conta de pagamentos da arena para o teste
         async with AsyncSessionLocal() as db:
             c_res = await db.execute(
                 select(Court)
                 .join(Court.venue)
                 .where(Venue.is_published == True, Venue.is_active == True)
-                .options(selectinload(Court.venue))
+                .options(selectinload(Court.venue).selectinload(Venue.payment_account))
                 .limit(1)
             )
             court = c_res.scalar_one_or_none()
             self.assertIsNotNone(court)
             court_id = court.id
             venue_id = court.venue_id
+
+            acc_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id))
+            acc = acc_res.scalar_one_or_none()
+            if not acc:
+                acc = VenuePaymentAccount(venue_id=venue_id)
+                db.add(acc)
+            acc.status = "CONNECTED"
+            acc.encrypted_access_token = encrypt_token("APP_USR-TEST-ACCESS-TOKEN-ARENA")
+            acc.account_email = "gestor.teste@arenago.com.br"
+            acc.account_name = "Arena Teste Conectada"
+            await db.commit()
 
         # Definir horário futuro
         now = datetime.now(timezone.utc)
@@ -465,6 +475,16 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
             p = p_res.scalar_one_or_none()
             self.assertEqual(p.status, "REFUNDED")
             self.assertIsNotNone(p.refunded_at)
+
+            # Saneamento de segurança P0: restaurar status DISCONNECTED
+            vpa_res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id))
+            vpa_cleanup = vpa_res.scalar_one_or_none()
+            if vpa_cleanup:
+                vpa_cleanup.status = "DISCONNECTED"
+                vpa_cleanup.encrypted_access_token = None
+                vpa_cleanup.account_email = None
+                vpa_cleanup.account_name = None
+                await db.commit()
 
         print("  [OK] Fluxo de Reserva, Cobrança Pix, Webhook, Dashboard Gestor e Estorno validado com sucesso!")
 

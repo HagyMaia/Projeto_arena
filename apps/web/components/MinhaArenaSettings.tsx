@@ -1416,15 +1416,22 @@ export default function MinhaArenaSettings() {
                   type="button"
                   onClick={async () => {
                     if (!venue) return;
+                    if (paymentAccount?.auth_url) {
+                      window.location.href = paymentAccount.auth_url;
+                      return;
+                    }
                     try {
-                      await api.connectManagerPaymentAccount(venue.id);
-                      showNotification("success", "Integração conectada com sucesso!");
-                      loadAllData();
+                      const acc = await api.getManagerPaymentAccount(venue.id);
+                      if (acc?.auth_url) {
+                        window.location.href = acc.auth_url;
+                      } else {
+                        showNotification("error", "URL de autorização do Mercado Pago não disponível.");
+                      }
                     } catch (err: any) {
-                      showNotification("error", err?.message || "Erro ao conectar conta.");
+                      showNotification("error", err?.message || "Erro ao iniciar OAuth do Mercado Pago.");
                     }
                   }}
-                  className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-md shadow-sky-600/20 transition flex items-center justify-center gap-2"
+                  className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-md shadow-sky-600/20 transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <CreditCard className="w-4 h-4" />
                   <span>Conectar Mercado Pago</span>

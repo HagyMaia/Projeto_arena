@@ -418,20 +418,21 @@ async def approve_arena_request(
     )
     db.add(initial_court)
 
-    # 9. Inicializar Conta de Pagamento (Mercado Pago) da Arena
+    # 9. Inicializar Conta de Pagamento (Mercado Pago) da Arena (obrigatoriamente DISCONNECTED)
     existing_acc = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue.id))
     if not existing_acc.scalar_one_or_none():
         payment_account = VenuePaymentAccount(
             venue_id=venue.id,
             provider="MERCADOPAGO",
-            status="CONNECTED" if settings.MERCADOPAGO_SANDBOX else "DISCONNECTED",
-            account_email=req.email,
-            account_name=f"{req.arena_name} - Recebimentos",
-            encrypted_access_token=encrypt_token(f"TEST-ACCESS-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
-            encrypted_refresh_token=encrypt_token(f"TEST-REFRESH-TOKEN-{venue.slug}") if settings.MERCADOPAGO_SANDBOX else None,
-            public_key="TEST-PUBLIC-KEY-ARENAGO" if settings.MERCADOPAGO_SANDBOX else None,
+            status="DISCONNECTED",
+            account_email=None,
+            account_name=None,
+            mp_user_id=None,
+            encrypted_access_token=None,
+            encrypted_refresh_token=None,
+            public_key=None,
             live_mode=False,
-            connected_at=datetime.now(timezone.utc) if settings.MERCADOPAGO_SANDBOX else None
+            connected_at=None
         )
         db.add(payment_account)
 

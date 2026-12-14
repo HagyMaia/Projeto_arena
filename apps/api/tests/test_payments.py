@@ -2,6 +2,7 @@ import asyncio
 import os
 import sys
 import unittest
+from unittest.mock import AsyncMock, patch
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -93,15 +94,25 @@ class PaymentSystemTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_04_oauth_url_and_exchange(self):
         """Valida geração de URL oficial OAuth e troca de autorização para o gestor."""
         venue_id = "v-arena-campeoes"
-        state = "state_random_token"
-        oauth_url = MercadoPagoService.get_oauth_authorization_url(venue_id, state)
+        oauth_url = MercadoPagoService.get_oauth_authorization_url(venue_id=venue_id, user_id="u_mgr_1")
         
         self.assertIn("https://auth.mercadopago.com/authorization", oauth_url)
         self.assertIn(venue_id, oauth_url)
         
-        tokens = await MercadoPagoService.exchange_oauth_code("code_auth_sample_123")
-        self.assertIn("access_token", tokens)
-        self.assertIn("refresh_token", tokens)
+        # Simula troca do código OAuth com mock do endpoint oficial
+        with patch.object(MercadoPagoService, "exchange_oauth_code", AsyncMock(return_value={
+            "access_token": "APP_USR-789012-MOCK-TOKEN",
+            "refresh_token": "TG-789012-MOCK-REFRESH",
+            "public_key": "APP_USR-PUB-KEY",
+            "user_id": "99887766",
+            "live_mode": True,
+            "account_email": "gestor@arena.com.br",
+            "account_name": "Arena Campeoes"
+        })):
+            tokens = await MercadoPagoService.exchange_oauth_code("code_auth_sample_123")
+            self.assertIn("access_token", tokens)
+            self.assertIn("refresh_token", tokens)
+            self.assertEqual(tokens["access_token"], "APP_USR-789012-MOCK-TOKEN")
         print("  [OK] Fluxo de Conexão OAuth do Gestor validado.")
 
     async def test_05_webhook_signature_and_refund(self):

@@ -303,25 +303,28 @@ export default function ManagerDashboardPage() {
     }
   }, [activeTab, financialFilter]);
 
-  const handleConnectPaymentAccount = async (useOAuth = false) => {
+  const handleConnectPaymentAccount = async () => {
     const targetVenueId = selectedVenueId || (managerVenues[0]?.id);
     if (!targetVenueId) {
       showNotification("error", "Selecione uma arena antes de configurar.");
       return;
     }
 
-    if (useOAuth && paymentAccount?.auth_url) {
+    if (paymentAccount?.auth_url) {
       window.location.href = paymentAccount.auth_url;
       return;
     }
 
     setActionLoading(true);
     try {
-      const res = await api.connectManagerPaymentAccount(targetVenueId);
-      showNotification("success", res.message || "Conta Mercado Pago conectada com sucesso!");
-      loadFinancialData(targetVenueId);
+      const acc = await api.getManagerPaymentAccount(targetVenueId);
+      if (acc?.auth_url) {
+        window.location.href = acc.auth_url;
+      } else {
+        showNotification("error", "URL de autorização do Mercado Pago não disponível.");
+      }
     } catch (err: any) {
-      showNotification("error", err.message || "Erro ao conectar Mercado Pago.");
+      showNotification("error", err.message || "Erro ao iniciar OAuth do Mercado Pago.");
     } finally {
       setActionLoading(false);
     }
@@ -1192,17 +1195,24 @@ export default function ManagerDashboardPage() {
                   ) : (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                      Recebimentos Desconectados
+                      Mercado Pago — Não conectado
+                    </span>
+                  )}
+                  {paymentAccount?.connected && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                      {paymentAccount.live_mode ? "Produção (Live)" : "Ambiente de Teste / Sandbox"}
                     </span>
                   )}
                 </div>
 
                 <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <span>Mercado Pago Connect — Conta da Arena</span>
+                  <span>Mercado Pago — {paymentAccount?.connected ? "Conectado" : "Não conectado"}</span>
                 </h3>
 
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Cada gestor conecta sua própria conta do Mercado Pago para receber repasses diretamente via Pix e Cartão com conciliação automática. As credenciais e tokens de acesso são mantidos isolados por arena e protegidos com criptografia bancária AES-128/Fernet.
+                  {paymentAccount?.connected
+                    ? "Cada gestor conecta sua própria conta do Mercado Pago para receber repasses diretamente via Pix e Cartão com conciliação automática. As credenciais e tokens de acesso são mantidos isolados por arena e protegidos com criptografia bancária AES-128/Fernet."
+                    : "Conecte sua conta Mercado Pago para receber os pagamentos das reservas diretamente em sua conta."}
                 </p>
 
                 {paymentAccount?.connected ? (
@@ -1231,14 +1241,14 @@ export default function ManagerDashboardPage() {
                   <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2.5">
                     <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     <div>
-                      <strong>Atenção:</strong> Cobranças online estão pausadas para esta arena. Os atletas que tentarem reservar no marketplace serão instruídos a aguardar a ativação do meio de pagamento.
+                      <strong>Atenção:</strong> Cobranças online estão indisponíveis para esta arena. Os atletas que tentarem reservar no marketplace serão informados que o estabelecimento ainda não configurou a conta recebedora.
                     </div>
                   </div>
                 )}
               </div>
 
               {/* Botões de Ação Mercado Pago */}
-              <div className="flex flex-col gap-2 shrink-0 sm:min-w-[200px]">
+              <div className="flex flex-col gap-2 shrink-0 sm:min-w-[220px]">
                 {paymentAccount?.connected ? (
                   <>
                     <button
@@ -1261,28 +1271,15 @@ export default function ManagerDashboardPage() {
                     </button>
                   </>
                 ) : (
-                  <div className="flex flex-col gap-2">
-                    {paymentAccount?.auth_url && (
-                      <button
-                        type="button"
-                        disabled={actionLoading}
-                        onClick={() => handleConnectPaymentAccount(true)}
-                        className="w-full py-3 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-md shadow-sky-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                        <span>Autorizar via Mercado Pago</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={actionLoading}
-                      onClick={() => handleConnectPaymentAccount(false)}
-                      className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Conectar Sandbox / Teste</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={handleConnectPaymentAccount}
+                    className="w-full py-3 px-5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-md shadow-sky-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>Conectar Mercado Pago</span>
+                  </button>
                 )}
               </div>
             </div>

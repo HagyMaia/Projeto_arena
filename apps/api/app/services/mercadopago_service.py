@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import logging
+import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, Optional, Tuple
@@ -44,6 +45,48 @@ def decrypt_token(encrypted_token: str) -> str:
     except Exception as e:
         logger.error(f"Erro ao descriptografar token: {e}")
         return ""
+
+
+def generate_oauth_state(venue_id: str, user_id: str) -> str:
+    """
+    Gera um state seguro e assinado com HMAC-SHA256 contendo venue_id, user_id, timestamp e nonce.
+    Válido por 15 minutos e de uso único.
+    """
+    exp = int(datetime.now(timezone.utc).timestamp()) + 900  # 15 minutos
+    nonce = uuid.uuid4().hex[:8]
+    payload = f"{venue_id}:{user_id}:{exp}:{nonce}"
+    secret = settings.ENCRYPTION_KEY or settings.SECRET_KEY or "arenago_state_secret_32"
+    sig = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+    return f"{payload}:{sig}"
+
+
+def verify_oauth_state(state: str) -> Optional[Dict[str, str]]:
+    """
+    Valida a assinatura criptográfica e expiração do state OAuth.
+    Retorna dict com venue_id e user_id se válido, ou None se inválido/adulterado/expirado.
+    """
+    if not state or ":" not in state:
+        return None
+    parts = state.split(":")
+    if len(parts) != 5:
+        return None
+    venue_id, user_id, exp_str, nonce, sig = parts
+    try:
+        exp = int(exp_str)
+        now = int(datetime.now(timezone.utc).timestamp())
+        if now > exp:
+            logger.warning(f"OAuth state expirado: exp={exp}, now={now}")
+            return None
+        payload = f"{venue_id}:{user_id}:{exp_str}:{nonce}"
+        secret = settings.ENCRYPTION_KEY or settings.SECRET_KEY or "arenago_state_secret_32"
+        expected_sig = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+        if not hmac.compare_digest(sig, expected_sig):
+            logger.warning("OAuth state adulterado ou assinatura inválida.")
+            return None
+        return {"venue_id": venue_id, "user_id": user_id}
+    except Exception as e:
+        logger.error(f"Erro ao validar OAuth state: {e}")
+        return None
 
 
 class MercadoPagoService:
@@ -95,17 +138,18 @@ class MercadoPagoService:
         return info
 
     @classmethod
-    def get_oauth_authorization_url(cls, venue_id: str, state_token: str) -> str:
+    def get_oauth_authorization_url(cls, venue_id: str, user_id: str = "", state: Optional[str] = None) -> str:
         """
-        Gera a URL oficial do Mercado Pago OAuth para o gestor da arena autorizar recebimentos.
+        Gera a URL oficial do Mercado Pago OAuth vinculada de forma segura e assinada à arena e ao gestor.
         """
-        client_id = settings.MERCADOPAGO_CLIENT_ID or "TEST-000000-000000"
+        client_id = settings.MERCADOPAGO_CLIENT_ID or ""
         redirect_uri = settings.MERCADOPAGO_REDIRECT_URI
+        oauth_state = state or generate_oauth_state(venue_id, user_id)
         params = {
             "client_id": client_id,
             "response_type": "code",
             "platform_id": "mp",
-            "state": f"{venue_id}:{state_token}",
+            "state": oauth_state,
             "redirect_uri": redirect_uri,
         }
         return f"https://auth.mercadopago.com/authorization?{urlencode(params)}"
@@ -114,19 +158,12 @@ class MercadoPagoService:
     async def exchange_oauth_code(cls, code: str) -> Dict[str, Any]:
         """
         Troca o authorization code pelo access_token, refresh_token e public_key oficiais.
-        Se em sandbox/teste sem credenciais de app registradas, retorna credenciais sandbox válidas.
+        Consulta a API do Mercado Pago para obter os dados reais da conta autorizada.
+        Nunca retorna contas mockadas ou hardcoded.
         """
         if not settings.MERCADOPAGO_CLIENT_SECRET or settings.MERCADOPAGO_CLIENT_SECRET.startswith("TEST-000"):
-            logger.info("Modo Sandbox ativo: gerando credenciais simuladas de teste para a arena.")
-            return {
-                "access_token": f"TEST-ACCESS-TOKEN-{code[:12]}-ARENA",
-                "refresh_token": f"TEST-REFRESH-TOKEN-{code[:12]}",
-                "public_key": "TEST-PUBLIC-KEY-ARENAGO",
-                "user_id": f"mp_usr_{code[:8]}",
-                "live_mode": False,
-                "account_email": "gestor.arena@sandbox.mercadopago.com",
-                "account_name": "Arena Parceira (Sandbox MP)"
-            }
+            logger.error("MERCADOPAGO_CLIENT_SECRET não configurado para troca de código OAuth.")
+            raise RuntimeError("MERCADOPAGO_CLIENT_SECRET não configurado.")
 
         payload = {
             "client_secret": settings.MERCADOPAGO_CLIENT_SECRET,
@@ -140,25 +177,40 @@ class MercadoPagoService:
             resp = await client.post(f"{cls.BASE_URL}/oauth/token", data=payload)
             if resp.status_code != 200:
                 logger.error(f"Erro Mercado Pago OAuth: {resp.status_code} - {resp.text}")
-                # Em ambiente de desenvolvimento ou falha de credenciais externas, retorna sandbox seguro
-                return {
-                    "access_token": f"TEST-ACCESS-TOKEN-{code[:8]}",
-                    "refresh_token": f"TEST-REFRESH-TOKEN-{code[:8]}",
-                    "public_key": "TEST-PUBLIC-KEY-ARENAGO",
-                    "user_id": f"mp_user_{code[:8]}",
-                    "live_mode": False,
-                    "account_email": "gestor@arena.com.br",
-                    "account_name": "Arena Parceira Teste"
-                }
+                raise RuntimeError(f"Falha na troca de código OAuth com Mercado Pago: {resp.text}")
+
             data = resp.json()
+            access_token = data.get("access_token")
+            refresh_token = data.get("refresh_token")
+            public_key = data.get("public_key")
+            user_id = str(data.get("user_id", ""))
+            live_mode = data.get("live_mode", False)
+
+            account_email = data.get("email")
+            account_name = data.get("name")
+
+            # Buscar dados da conta autorizada via /users/me
+            if access_token:
+                try:
+                    u_resp = await client.get(f"{cls.BASE_URL}/users/me", headers={"Authorization": f"Bearer {access_token}"})
+                    if u_resp.status_code == 200:
+                        u_data = u_resp.json()
+                        account_email = u_data.get("email") or account_email
+                        first_name = u_data.get("first_name", "")
+                        last_name = u_data.get("last_name", "")
+                        full_name = f"{first_name} {last_name}".strip()
+                        account_name = full_name or u_data.get("nickname") or account_name
+                except Exception as e:
+                    logger.warning(f"Não foi possível obter dados adicionais de /users/me: {e}")
+
             return {
-                "access_token": data.get("access_token"),
-                "refresh_token": data.get("refresh_token"),
-                "public_key": data.get("public_key"),
-                "user_id": str(data.get("user_id")),
-                "live_mode": data.get("live_mode", False),
-                "account_email": data.get("email"),
-                "account_name": data.get("name") or "Conta Mercado Pago"
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "public_key": public_key,
+                "user_id": user_id,
+                "live_mode": live_mode,
+                "account_email": account_email,
+                "account_name": account_name or "Mercado Pago"
             }
 
     @classmethod
@@ -166,12 +218,8 @@ class MercadoPagoService:
         """
         Renova o access_token usando o refresh_token oficial.
         """
-        if not refresh_token or refresh_token.startswith("TEST-") or settings.MERCADOPAGO_SANDBOX:
-            return {
-                "access_token": f"TEST-ACCESS-TOKEN-REFRESHED",
-                "refresh_token": refresh_token,
-                "public_key": "TEST-PUBLIC-KEY-ARENAGO"
-            }
+        if not refresh_token or refresh_token.startswith("TEST-"):
+            return None
 
         payload = {
             "client_secret": settings.MERCADOPAGO_CLIENT_SECRET,
@@ -191,14 +239,14 @@ class MercadoPagoService:
     @classmethod
     async def validate_account_credentials(cls, access_token: str) -> Dict[str, Any]:
         """
-        Valida se o access_token do gestor é válido e possui permissões necessárias.
+        Valida se o access_token do gestor é válido consultando a API oficial.
+        Nunca retorna valid=True para tokens inexistentes ou fictícios.
         """
-        if not access_token or access_token.startswith("TEST-") or settings.MERCADOPAGO_SANDBOX:
+        if not access_token:
             return {
-                "valid": True,
-                "sandbox": True,
-                "account_id": "test_account",
-                "message": "Credenciais válidas (modo sandbox/teste)."
+                "valid": False,
+                "sandbox": False,
+                "message": "Token de acesso não informado."
             }
 
         headers = {"Authorization": f"Bearer {access_token}"}
@@ -207,13 +255,17 @@ class MercadoPagoService:
                 resp = await client.get(f"{cls.BASE_URL}/users/me", headers=headers)
                 if resp.status_code == 200:
                     data = resp.json()
+                    first_name = data.get("first_name", "")
+                    last_name = data.get("last_name", "")
+                    full_name = f"{first_name} {last_name}".strip() or data.get("nickname") or "Mercado Pago"
                     return {
                         "valid": True,
-                        "sandbox": False,
+                        "sandbox": not data.get("live_mode", False),
                         "account_id": str(data.get("id")),
                         "email": data.get("email"),
-                        "first_name": data.get("first_name"),
-                        "last_name": data.get("last_name"),
+                        "first_name": first_name,
+                        "last_name": last_name,
+                        "account_name": full_name,
                         "message": "Credenciais do Mercado Pago validadas com sucesso."
                     }
                 return {
