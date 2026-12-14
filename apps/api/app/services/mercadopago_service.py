@@ -172,9 +172,21 @@ class MercadoPagoService:
             "code": code,
             "redirect_uri": settings.MERCADOPAGO_REDIRECT_URI,
         }
+        # Conforme documentação oficial do Mercado Pago Developers para Marketplaces:
+        # No ambiente de testes/sandbox, 'test_token': 'true' deve ser enviado no payload
+        # para que o Mercado Pago emita credenciais seguras de sandbox (live_mode: false).
+        if settings.MERCADOPAGO_SANDBOX:
+            payload["test_token"] = "true"
 
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(f"{cls.BASE_URL}/oauth/token", data=payload)
+            # Envia como JSON com header explícito (padrão oficial Mercado Pago)
+            headers = {"Content-Type": "application/json"}
+            resp = await client.post(f"{cls.BASE_URL}/oauth/token", json=payload, headers=headers)
+            if resp.status_code != 200:
+                # Fallback para form-data caso o gateway exija URL-encoded
+                logger.info("Tentando fallback de troca de código OAuth com form-data...")
+                resp = await client.post(f"{cls.BASE_URL}/oauth/token", data=payload)
+
             if resp.status_code != 200:
                 logger.error(f"Erro Mercado Pago OAuth: {resp.status_code} - {resp.text}")
                 raise RuntimeError(f"Falha na troca de código OAuth com Mercado Pago: {resp.text}")
@@ -200,6 +212,8 @@ class MercadoPagoService:
                         last_name = u_data.get("last_name", "")
                         full_name = f"{first_name} {last_name}".strip()
                         account_name = full_name or u_data.get("nickname") or account_name
+                        if "live_mode" in u_data and not settings.MERCADOPAGO_SANDBOX:
+                            live_mode = u_data.get("live_mode", live_mode)
                 except Exception as e:
                     logger.warning(f"Não foi possível obter dados adicionais de /users/me: {e}")
 
@@ -524,9 +538,14 @@ class MercadoPagoService:
     ) -> Dict[str, Any]:
         """
         Realiza estorno/reembolso oficial da transação no Mercado Pago.
+        Isolamento estrito multi-tenant: exige o token da arena específica.
+        Nunca utiliza as credenciais do desenvolvedor como fallback para reembolso de terceiros.
         """
-        token = access_token or settings.MERCADOPAGO_ACCESS_TOKEN
-        if not token or token.startswith("TEST-") or mp_payment_id.startswith("mp_"):
+        token = access_token
+        if not settings.MERCADOPAGO_SANDBOX and not token:
+            raise ValueError("Token da arena obrigatório para estorno financeiro.")
+
+        if not token or token.startswith("TEST-") or mp_payment_id.startswith("mp_") or settings.MERCADOPAGO_SANDBOX:
             logger.info(f"Reembolso Sandbox simulado com sucesso para transação {mp_payment_id}")
             return {
                 "id": f"ref_{mp_payment_id}",

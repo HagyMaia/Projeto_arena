@@ -527,3 +527,139 @@ class TestMercadoPagoOAuthP0(unittest.IsolatedAsyncioTestCase):
         self.created_booking_ids.append(booking_data["id"])
         self.assertEqual(booking_data["booking_type"], "IN_PERSON")
         self.assertEqual(booking_data["court_id"], self.court_a_id)
+
+    # ==========================================
+    # P0.2 - T15: Troca de código OAuth envia test_token=true em ambiente Sandbox
+    # ==========================================
+    async def test_t15_oauth_token_exchange_includes_test_token_in_sandbox(self):
+        from unittest.mock import MagicMock
+        sent_payloads = []
+
+        mock_post_resp = MagicMock()
+        mock_post_resp.status_code = 200
+        mock_post_resp.json.return_value = {
+            "access_token": "TEST-123456789-TOKEN",
+            "refresh_token": "TG-123456789-REFRESH",
+            "public_key": "TEST-PUB-KEY",
+            "user_id": 123456,
+            "live_mode": False
+        }
+
+        mock_get_resp = MagicMock()
+        mock_get_resp.status_code = 200
+        mock_get_resp.json.return_value = {
+            "email": "test_seller@test.com",
+            "first_name": "Vendedor",
+            "last_name": "Teste"
+        }
+
+        async def fake_post(client_self, url, *args, **kwargs):
+            if "json" in kwargs:
+                sent_payloads.append(kwargs["json"])
+            elif "data" in kwargs:
+                sent_payloads.append(kwargs["data"])
+            return mock_post_resp
+
+        async def fake_get(client_self, url, *args, **kwargs):
+            return mock_get_resp
+
+        original_sandbox = settings.MERCADOPAGO_SANDBOX
+        original_secret = settings.MERCADOPAGO_CLIENT_SECRET
+        original_client_id = settings.MERCADOPAGO_CLIENT_ID
+        try:
+            settings.MERCADOPAGO_SANDBOX = True
+            settings.MERCADOPAGO_CLIENT_SECRET = "TEST_VALID_SECRET_123"
+            settings.MERCADOPAGO_CLIENT_ID = "998877"
+            with patch("httpx.AsyncClient.post", fake_post):
+                with patch("httpx.AsyncClient.get", fake_get):
+                    res = await MercadoPagoService.exchange_oauth_code("code_sandbox_123")
+                    self.assertFalse(res["live_mode"])
+                    self.assertEqual(res["account_email"], "test_seller@test.com")
+                    self.assertEqual(res["account_name"], "Vendedor Teste")
+                    self.assertTrue(len(sent_payloads) > 0)
+                    self.assertEqual(sent_payloads[0].get("test_token"), "true")
+        finally:
+            settings.MERCADOPAGO_SANDBOX = original_sandbox
+            settings.MERCADOPAGO_CLIENT_SECRET = original_secret
+            settings.MERCADOPAGO_CLIENT_ID = original_client_id
+
+    # ==========================================
+    # P0.2 - T16: Conta LIVE conectada em Sandbox bloqueia cobranças reais (Safety Rail)
+    # ==========================================
+    async def test_t16_live_account_blocked_from_payments_when_system_in_sandbox(self):
+        original_sandbox = settings.MERCADOPAGO_SANDBOX
+        try:
+            settings.MERCADOPAGO_SANDBOX = True
+            # Configurar Arena A como conectada com conta LIVE
+            async with AsyncSessionLocal() as db:
+                res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == self.venue_a_id))
+                acc = res.scalar_one_or_none()
+                acc.status = "CONNECTED"
+                acc.live_mode = True
+                acc.encrypted_access_token = encrypt_token("APP_USR-PERSONAL-DEV-TOKEN")
+                acc.account_email = "developer@personal.com"
+                acc.account_name = "Dev Personal Account"
+                await db.commit()
+
+            start = datetime.now(timezone.utc) + timedelta(days=2, hours=10)
+            end = start + timedelta(hours=1)
+            resp = await self.client.post(
+                "/api/v1/payments/create-intent",
+                headers={"Authorization": f"Bearer {self.token_player}"},
+                json={
+                    "court_id": self.court_a_id,
+                    "start_time": start.isoformat(),
+                    "end_time": end.isoformat(),
+                    "payment_method": "PIX"
+                }
+            )
+            # DEVE falhar com 400 por segurança: sistema em Sandbox não pode cobrar conta LIVE
+            self.assertEqual(resp.status_code, 400)
+            detail = resp.json().get("detail", "")
+            self.assertIn("LIVE", detail)
+            self.assertIn("Sandbox", detail)
+        finally:
+            settings.MERCADOPAGO_SANDBOX = original_sandbox
+
+    # ==========================================
+    # P0.2 - T17: Desconexão limpa live_mode e prepara arena para nova conta de teste
+    # ==========================================
+    async def test_t17_disconnect_resets_live_mode_and_credentials(self):
+        # Conectar conta live
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == self.venue_a_id))
+            acc = res.scalar_one_or_none()
+            acc.status = "CONNECTED"
+            acc.live_mode = True
+            acc.encrypted_access_token = encrypt_token("LIVE-TOKEN-TEMP")
+            await db.commit()
+
+        # Desconectar via endpoint de manager
+        resp = await self.client.delete(
+            f"/api/v1/payments/manager/disconnect?venue_id={self.venue_a_id}",
+            headers={"Authorization": f"Bearer {self.token_manager_a}"}
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        # Verificar se live_mode foi resetado para False
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == self.venue_a_id))
+            acc = res.scalar_one_or_none()
+            self.assertEqual(acc.status, "DISCONNECTED")
+            self.assertFalse(acc.live_mode)
+            self.assertIsNone(acc.encrypted_access_token)
+
+    # ==========================================
+    # P0.2 - T18: Estorno não utiliza token global do desenvolvedor como fallback
+    # ==========================================
+    async def test_t18_refund_strictly_uses_venue_token_no_global_fallback(self):
+        original_sandbox = settings.MERCADOPAGO_SANDBOX
+        try:
+            settings.MERCADOPAGO_SANDBOX = False
+            # Em produção, sem token da arena deve lançar ValueError e nunca usar token global
+            with self.assertRaises(ValueError) as ctx:
+                await MercadoPagoService.refund_payment("pay_999", access_token=None)
+            self.assertIn("Token da arena obrigatório", str(ctx.exception))
+        finally:
+            settings.MERCADOPAGO_SANDBOX = original_sandbox
+

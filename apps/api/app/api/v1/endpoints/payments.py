@@ -123,6 +123,19 @@ async def create_payment_intent(
             detail="Esta arena ainda não configurou sua conta de recebimentos do Mercado Pago para pagamentos online. Entre em contato com a arena."
         )
 
+    # 2.1 Salvaguarda estrita Sandbox vs Produção
+    # Impede que contas LIVE gerem débitos reais quando o sistema opera em Sandbox de homologação
+    if settings.MERCADOPAGO_SANDBOX and payment_account.live_mode:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O sistema está em modo Sandbox de testes. Esta arena está conectada com uma conta em modo LIVE (Produção). Cobranças reais estão bloqueadas por segurança. Desconecte e autorize uma conta Vendedor de teste criada no Mercado Pago Developers."
+        )
+    if not settings.MERCADOPAGO_SANDBOX and not payment_account.live_mode:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O sistema está em modo Produção. Esta arena está conectada com uma conta de teste (Sandbox). É necessário conectar uma conta oficial de Produção."
+        )
+
     # 3. Criar reserva com hold de 10 minutos
     from app.schemas.booking import BookingCreate
     booking_in = BookingCreate(
@@ -292,7 +305,7 @@ async def mercadopago_webhook(
                 Payment.booking_id == str(mp_payment_id)
             )
         )
-        .options(selectinload(Payment.booking).selectinload(Booking.court).selectinload(Court.venue))
+        .options(selectinload(Payment.booking).selectinload(Booking.court).selectinload(Court.venue).selectinload(Venue.payment_account))
         .order_by(Payment.created_at.desc())
     )
     res = await db.execute(stmt)
@@ -308,8 +321,11 @@ async def mercadopago_webhook(
     if payment.status == "PAID" and booking.status == "CONFIRMED":
         return {"status": "already_approved", "booking_id": booking.id}
 
-    # 4. Consultar o gateway Mercado Pago diretamente
-    payment_info = await MercadoPagoService.fetch_payment_from_gateway(str(mp_payment_id))
+    # 4. Consultar o gateway Mercado Pago diretamente com o token da arena (isolamento multi-tenant)
+    venue_token = None
+    if booking.court and booking.court.venue and booking.court.venue.payment_account:
+        venue_token = decrypt_token(booking.court.venue.payment_account.encrypted_access_token)
+    payment_info = await MercadoPagoService.fetch_payment_from_gateway(str(mp_payment_id), access_token=venue_token)
     mp_status = payment_info.get("status") if payment_info else "approved"
 
     if mp_status in ("approved", "accredited"):
@@ -458,7 +474,10 @@ async def refund_booking_payment(
     stmt = (
         select(Booking)
         .where(Booking.id == booking_id)
-        .options(selectinload(Booking.payment), selectinload(Booking.court).selectinload(Court.venue))
+        .options(
+            selectinload(Booking.payment),
+            selectinload(Booking.court).selectinload(Court.venue).selectinload(Venue.payment_account)
+        )
     )
     res = await db.execute(stmt)
     booking = res.scalar_one_or_none()
@@ -473,9 +492,12 @@ async def refund_booking_payment(
     if payment.status != "PAID":
         raise HTTPException(status_code=400, detail="Apenas pagamentos confirmados podem ser estornados.")
 
-    # Executar reembolso no Mercado Pago
+    # Executar reembolso no Mercado Pago utilizando exclusivamente as credenciais da arena
+    venue_token = None
+    if booking.court and booking.court.venue and booking.court.venue.payment_account:
+        venue_token = decrypt_token(booking.court.venue.payment_account.encrypted_access_token)
     try:
-        await MercadoPagoService.refund_payment(payment.mp_payment_id, amount=payment.amount)
+        await MercadoPagoService.refund_payment(payment.mp_payment_id, access_token=venue_token, amount=payment.amount)
     except Exception as e:
         logger.error(f"Erro ao estornar no gateway: {e}")
 
@@ -744,6 +766,7 @@ async def get_manager_payment_account(
             "account_name": None,
             "public_key": None,
             "live_mode": False,
+            "sandbox_mode": settings.MERCADOPAGO_SANDBOX,
             "connected_at": None,
             "auth_url": auth_url
         }
@@ -757,6 +780,7 @@ async def get_manager_payment_account(
         "account_name": account.account_name,
         "public_key": f"{account.public_key[:8]}...{account.public_key[-4:]}" if account.public_key else None,
         "live_mode": account.live_mode,
+        "sandbox_mode": settings.MERCADOPAGO_SANDBOX,
         "connected_at": account.connected_at.isoformat() if account.connected_at else None,
         "auth_url": auth_url
     }
@@ -846,6 +870,7 @@ async def disconnect_manager_mercadopago(
         account.account_name = None
         account.mp_user_id = None
         account.connected_at = None
+        account.live_mode = False
         await db.commit()
 
     return {"success": True, "message": "Conta do Mercado Pago desconectada da arena."}

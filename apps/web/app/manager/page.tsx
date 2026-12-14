@@ -34,7 +34,8 @@ import {
   ArrowUpRight,
   CheckCircle2,
   RotateCcw,
-  AlertTriangle
+  AlertTriangle,
+  Copy
 } from "lucide-react";
 import { 
   api, 
@@ -302,6 +303,29 @@ export default function ManagerDashboardPage() {
       loadFinancialData();
     }
   }, [activeTab, financialFilter]);
+
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const handleCopyAuthUrl = async () => {
+    let url = paymentAccount?.auth_url;
+    if (!url) {
+      const targetVenueId = selectedVenueId || (managerVenues[0]?.id);
+      if (targetVenueId) {
+        try {
+          const acc = await api.getManagerPaymentAccount(targetVenueId);
+          url = acc?.auth_url;
+        } catch (e) {}
+      }
+    }
+    if (url) {
+      navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      showNotification("success", "Link copiado! Abra em uma janela anônima para autorizar com a conta de teste.");
+      setTimeout(() => setCopiedLink(false), 4000);
+    } else {
+      showNotification("error", "URL de autorização do Mercado Pago não disponível.");
+    }
+  };
 
   const handleConnectPaymentAccount = async () => {
     const targetVenueId = selectedVenueId || (managerVenues[0]?.id);
@@ -1216,33 +1240,61 @@ export default function ManagerDashboardPage() {
                 </p>
 
                 {paymentAccount?.connected ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
-                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Conta Recebedora</span>
-                      <strong className="text-slate-800 dark:text-slate-100 truncate block mt-0.5 font-mono">
-                        {paymentAccount.account_email || "Conta conectada"}
-                      </strong>
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Conta Recebedora</span>
+                        <strong className="text-slate-800 dark:text-slate-100 truncate block mt-0.5 font-mono">
+                          {paymentAccount.account_email || "Conta conectada"}
+                        </strong>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Titular da Conta</span>
+                        <strong className="text-slate-800 dark:text-slate-100 truncate block mt-0.5">
+                          {paymentAccount.account_name || "Arena Parceira"}
+                        </strong>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase block">Status da Criptografia</span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1 mt-0.5">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          AES Fernet Ativo
+                        </span>
+                      </div>
                     </div>
-                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Titular da Conta</span>
-                      <strong className="text-slate-800 dark:text-slate-100 truncate block mt-0.5">
-                        {paymentAccount.account_name || "Arena Parceira"}
-                      </strong>
-                    </div>
-                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Status da Criptografia</span>
-                      <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1 mt-0.5">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        AES Fernet Ativo
-                      </span>
-                    </div>
+
+                    {paymentAccount.live_mode && paymentAccount.sandbox_mode && (
+                      <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/80 rounded-xl p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <strong>Aviso de Ambiente (Conta Live em Sistema Sandbox):</strong>
+                          <p className="text-[11px] leading-relaxed text-amber-800/90 dark:text-amber-300/90">
+                            Esta arena foi conectada com uma conta em modo <strong>PRODUÇÃO (LIVE)</strong>, porém o ArenaGo está operando em <strong>MERCADOPAGO_SANDBOX=true</strong>. Cobranças financeiras reais estão bloqueadas por segurança. Para homologar com cartões de teste e simular transações, desconecte esta conta e autorize uma <strong>conta Vendedor de teste</strong> criada no Mercado Pago Developers através de uma janela anônima.
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
-                  <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2.5">
-                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <div>
-                      <strong>Atenção:</strong> Cobranças online estão indisponíveis para esta arena. Os atletas que tentarem reservar no marketplace serão informados que o estabelecimento ainda não configurou a conta recebedora.
+                  <div className="space-y-3">
+                    <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <strong>Atenção:</strong> Cobranças online estão indisponíveis para esta arena. Os atletas que tentarem reservar no marketplace serão informados que o estabelecimento ainda não configurou a conta recebedora.
+                      </div>
                     </div>
+
+                    {paymentAccount?.sandbox_mode && (
+                      <div className="bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 rounded-xl p-3.5 text-xs text-sky-950 dark:text-sky-200 space-y-1.5">
+                        <div className="flex items-center gap-2 font-bold text-sky-800 dark:text-sky-300">
+                          <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                          <span>Dica de Homologação Sandbox Oficial:</span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-sky-800/90 dark:text-sky-300/90">
+                          O Mercado Pago vincula automaticamente a conta logada no seu navegador. Para conectar sua <strong>Conta de Teste (Vendedor)</strong> criada no Mercado Pago Developers, utilize o botão <strong>Copiar Link (Aba Anônima)</strong> e cole em uma janela anônima.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1271,15 +1323,35 @@ export default function ManagerDashboardPage() {
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={actionLoading}
-                    onClick={handleConnectPaymentAccount}
-                    className="w-full py-3 px-5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-md shadow-sky-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    <span>Conectar Mercado Pago</span>
-                  </button>
+                  <div className="flex flex-col gap-2">
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={handleConnectPaymentAccount}
+                      className="w-full py-3 px-5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-md shadow-sky-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      <span>Conectar Mercado Pago</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyAuthUrl}
+                      className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200 dark:border-slate-700 transition flex items-center justify-center gap-2 cursor-pointer"
+                      title="Copie o link e cole em uma aba anônima para fazer login com a conta de teste do Mercado Pago"
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <span className="text-emerald-600 dark:text-emerald-400">Link Copiado!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Copiar Link (Aba Anônima)</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

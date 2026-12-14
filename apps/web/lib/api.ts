@@ -1357,6 +1357,7 @@ export interface ManagerPaymentAccount {
   account_name?: string;
   public_key?: string;
   live_mode?: boolean;
+  sandbox_mode?: boolean;
   connected_at?: string;
   auth_url?: string;
 }

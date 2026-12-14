@@ -26,7 +26,8 @@ import {
   ChevronUp,
   Check,
   AlertTriangle,
-  Info
+  Info,
+  Copy
 } from "lucide-react";
 import {
   api,
@@ -432,6 +433,65 @@ export default function MinhaArenaSettings() {
       showNotification("error", err?.message || "Não foi possível alterar status de publicação.");
     } finally {
       setTogglingPublish(false);
+    }
+  };
+
+  // Payment Account Handlers
+  const [copiedAuthUrl, setCopiedAuthUrl] = useState(false);
+  const [disconnectingPayment, setDisconnectingPayment] = useState(false);
+
+  const handleCopyAuthUrl = async () => {
+    let url = paymentAccount?.auth_url;
+    if (!url && venue) {
+      try {
+        const acc = await api.getManagerPaymentAccount(venue.id);
+        url = acc?.auth_url;
+      } catch (e) {}
+    }
+    if (url) {
+      navigator.clipboard.writeText(url);
+      setCopiedAuthUrl(true);
+      showNotification("success", "Link copiado! Abra em uma janela anônima para autorizar com a conta de teste.");
+      setTimeout(() => setCopiedAuthUrl(false), 4000);
+    } else {
+      showNotification("error", "URL de autorização do Mercado Pago não disponível.");
+    }
+  };
+
+  const handleConnectMercadoPago = async () => {
+    if (!venue) return;
+    if (paymentAccount?.auth_url) {
+      window.location.href = paymentAccount.auth_url;
+      return;
+    }
+    try {
+      const acc = await api.getManagerPaymentAccount(venue.id);
+      if (acc?.auth_url) {
+        window.location.href = acc.auth_url;
+      } else {
+        showNotification("error", "URL de autorização do Mercado Pago não disponível.");
+      }
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao iniciar OAuth do Mercado Pago.");
+    }
+  };
+
+  const handleDisconnectMercadoPago = async () => {
+    if (!venue) return;
+    const confirmed = window.confirm(
+      "Tem certeza que deseja desconectar a conta do Mercado Pago? Pagamentos online para novas reservas serão suspensos até que uma conta seja reconectada."
+    );
+    if (!confirmed) return;
+
+    try {
+      setDisconnectingPayment(true);
+      const res = await api.disconnectManagerPaymentAccount(venue.id);
+      showNotification("success", res.message || "Conta do Mercado Pago desconectada com sucesso.");
+      loadAllData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao desconectar conta do Mercado Pago.");
+    } finally {
+      setDisconnectingPayment(false);
     }
   };
 
@@ -1403,39 +1463,75 @@ export default function MinhaArenaSettings() {
               </p>
 
               {paymentAccount?.connected ? (
-                <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 space-y-1">
-                  <p>
-                    <span className="text-slate-500">Modo:</span> {paymentAccount.live_mode ? "Produção (Live)" : "Sandbox"}
-                  </p>
-                  <p>
-                    <span className="text-slate-500">Recebimento Direto:</span> 100% repassado à arena
-                  </p>
+                <div className="space-y-3">
+                  <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 space-y-1">
+                    <p>
+                      <span className="text-slate-500">Titular:</span> {paymentAccount.account_name || "Arena Parceira"}
+                    </p>
+                    <p>
+                      <span className="text-slate-500">Modo:</span> {paymentAccount.live_mode ? "Produção (Live)" : "Sandbox"}
+                    </p>
+                    <p>
+                      <span className="text-slate-500">Recebimento Direto:</span> 100% repassado à arena
+                    </p>
+                  </div>
+
+                  {paymentAccount.live_mode && paymentAccount.sandbox_mode && (
+                    <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-300 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <strong className="text-amber-200">Aviso de Modo (Live em Sandbox):</strong>
+                        <p className="text-[11px] leading-relaxed text-slate-400">
+                          Esta conta está em <strong>PRODUÇÃO (LIVE)</strong>, mas o sistema está operando em modo Sandbox. Cobranças financeiras reais estão bloqueadas. Para simular transações, desconecte e autorize uma conta Vendedor de teste criada no Mercado Pago Developers.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleDisconnectMercadoPago}
+                    disabled={disconnectingPayment}
+                    className="w-full py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 font-bold text-xs border border-red-500/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{disconnectingPayment ? "Desconectando..." : "Desconectar Mercado Pago"}</span>
+                  </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!venue) return;
-                    if (paymentAccount?.auth_url) {
-                      window.location.href = paymentAccount.auth_url;
-                      return;
-                    }
-                    try {
-                      const acc = await api.getManagerPaymentAccount(venue.id);
-                      if (acc?.auth_url) {
-                        window.location.href = acc.auth_url;
-                      } else {
-                        showNotification("error", "URL de autorização do Mercado Pago não disponível.");
-                      }
-                    } catch (err: any) {
-                      showNotification("error", err?.message || "Erro ao iniciar OAuth do Mercado Pago.");
-                    }
-                  }}
-                  className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-md shadow-sky-600/20 transition flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  <span>Conectar Mercado Pago</span>
-                </button>
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={handleConnectMercadoPago}
+                      className="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-md shadow-sky-600/20 transition flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      <span>Conectar Mercado Pago</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyAuthUrl}
+                      className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Copiar link para abrir em aba anônima (ideal para Contas de Teste)"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-sky-400" />
+                      <span>{copiedAuthUrl ? "Copiado!" : "Copiar Link (Aba Anônima)"}</span>
+                    </button>
+                  </div>
+
+                  {paymentAccount?.sandbox_mode && (
+                    <div className="bg-sky-500/10 border border-sky-500/20 rounded-xl p-3 text-xs text-sky-300 space-y-1">
+                      <div className="flex items-center gap-1.5 font-bold text-sky-200">
+                        <Info className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Ambiente de Testes (Sandbox Ativo)</span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-slate-400">
+                        Para vincular a <strong>Conta de Teste (Vendedor)</strong>, copie o link acima e abra-o em uma <strong>janela anônima</strong>. Isso evita que sua conta pessoal do Mercado Pago seja vinculada automaticamente.
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
