@@ -12,6 +12,10 @@ export default {
       colors: {
         background: "var(--background)",
         foreground: "var(--foreground)",
+        slate: {
+          850: "#0F172A",
+          950: "#020617",
+        },
         coral: {
           50: "#fff7ed",
           100: "#ffedd5",

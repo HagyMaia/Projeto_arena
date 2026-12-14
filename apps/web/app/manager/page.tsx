@@ -48,7 +48,7 @@ import {
   ManagerPaymentAccount,
   getStoredUser 
 } from "@/lib/api";
-import { formatWhatsAppUrl } from "@/lib/utils";
+import { formatWhatsAppUrl, formatCurrency, translateSportType, translateSurface, translateStatus } from "@/lib/utils";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import MinhaArenaSettings from "@/components/MinhaArenaSettings";
 
@@ -521,14 +521,18 @@ export default function ManagerDashboardPage() {
 
   const courtsList = timelineData?.timeline?.[0]?.courts || [];
   const filteredCourts = courtsList.filter(c => selectedCourtFilter === "ALL" || c.court_id === selectedCourtFilter);
+  const totalSlotsCount = courtsList.reduce((acc, c) => acc + c.slots.length, 0);
+  const bookedSlotsCount = courtsList.reduce((acc, c) => acc + c.slots.filter(s => s.status === "BOOKED").length, 0);
+  const calculatedRevenue = courtsList.reduce((acc, c) => acc + c.slots.filter(s => s.status === "BOOKED").reduce((sum, s) => sum + Number(s.total_amount || s.hourly_rate || 0), 0), 0);
+  const realOccupancy = totalSlotsCount > 0 ? Math.round((bookedSlotsCount / totalSlotsCount) * 100) : 0;
 
   return (
     <div className="min-h-screen bg-slate-100/60 dark:bg-[#0B1220] text-slate-900 dark:text-slate-100 pb-16 transition-colors">
       {/* Top Banner with Arena info & KPI Cards */}
       <section className="bg-slate-900 dark:bg-slate-950 text-white border-b border-slate-800 pt-8 pb-12 px-4 sm:px-6 lg:px-8 shadow-md relative overflow-hidden">
         {/* Ambient glowing orbs */}
-        <div className="absolute top-0 right-0 -mr-20 -mt-20 w-80 h-80 bg-[#ff7043]/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 -ml-20 -mb-20 w-80 h-80 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-0 right-0 -mr-20 -mt-20 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute bottom-0 left-0 -ml-20 -mb-20 w-80 h-80 bg-emerald-600/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-7xl mx-auto relative z-10">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
@@ -539,10 +543,10 @@ export default function ManagerDashboardPage() {
                 </span>
                 <span className="text-xs text-slate-400">Quadra Fácil Style</span>
               </div>
-              <h1 className="text-3xl font-black tracking-tight text-white mt-1">
-                <span className="text-sports-gradient">{timelineData?.timeline?.[0]?.venue_name || "Beach Arena Itaim"}</span>
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white mt-1">
+                <span>{timelineData?.timeline?.[0]?.venue_name || "Beach Arena Itaim"}</span>
               </h1>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 mt-1">
                 Grade operacional diária e gestão integrada de fluxo e canais de contato.
               </p>
             </div>
@@ -664,7 +668,7 @@ export default function ManagerDashboardPage() {
             </button>
           </div>
 
-          {/* KPI Mini-Cards (Shown in Timeline tab) */}
+          {/* KPI Mini-Cards (Real Operational Metrics without fake mocks) */}
           {activeTab === "timeline" && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div className="bg-slate-800/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl p-4 border border-slate-700/80 shadow-xs">
@@ -672,8 +676,8 @@ export default function ManagerDashboardPage() {
                   <span className="text-xs font-semibold">Reservas Hoje</span>
                   <Users className="w-4 h-4 text-emerald-400" />
                 </div>
-                <p className="text-2xl font-black text-white">{stats?.total_bookings_today ?? 18}</p>
-                <span className="text-[10px] text-emerald-400 font-medium">+14% vs semana anterior</span>
+                <p className="text-2xl font-black text-white">{stats?.total_bookings_today ?? bookedSlotsCount}</p>
+                <span className="text-[10px] text-slate-400 font-medium">{bookedSlotsCount > 0 ? `${bookedSlotsCount} reserva(s) no dia` : "Nenhuma reserva"}</span>
               </div>
 
               <div className="bg-slate-800/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl p-4 border border-slate-700/80 shadow-xs">
@@ -682,27 +686,27 @@ export default function ManagerDashboardPage() {
                   <DollarSign className="w-4 h-4 text-emerald-400" />
                 </div>
                 <p className="text-2xl font-black text-emerald-400">
-                  R$ {Number(stats?.revenue_today ?? 2450).toFixed(2)}
+                  {formatCurrency(stats?.revenue_today ? Number(stats.revenue_today) : calculatedRevenue)}
                 </p>
-                <span className="text-[10px] text-slate-400">Total confirmado</span>
+                <span className="text-[10px] text-emerald-400 font-medium">Total apurado no dia</span>
               </div>
 
               <div className="bg-slate-800/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl p-4 border border-slate-700/80 shadow-xs">
                 <div className="flex items-center justify-between text-slate-400 mb-1">
                   <span className="text-xs font-semibold">Taxa de Ocupação</span>
-                  <Percent className="w-4 h-4 text-blue-400" />
+                  <Percent className="w-4 h-4 text-emerald-400" />
                 </div>
-                <p className="text-2xl font-black text-white">{stats?.occupancy_rate_percentage ?? 68.5}%</p>
-                <span className="text-[10px] text-blue-400 font-medium">Meta diária: 70%</span>
+                <p className="text-2xl font-black text-white">{stats?.occupancy_rate_percentage ?? realOccupancy}%</p>
+                <span className="text-[10px] text-slate-400 font-medium">{totalSlotsCount} horários totais</span>
               </div>
 
               <div className="bg-slate-800/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl p-4 border border-slate-700/80 shadow-xs">
                 <div className="flex items-center justify-between text-slate-400 mb-1">
                   <span className="text-xs font-semibold">Quadras Ativas</span>
-                  <Layers className="w-4 h-4 text-purple-400" />
+                  <Layers className="w-4 h-4 text-emerald-400" />
                 </div>
-                <p className="text-2xl font-black text-white">{stats?.active_courts_count ?? 4}</p>
-                <span className="text-[10px] text-slate-400">100% operacionais</span>
+                <p className="text-2xl font-black text-white">{courtsList.length}</p>
+                <span className="text-[10px] text-slate-400 font-medium">Quadras operacionais</span>
               </div>
             </div>
           )}
@@ -731,17 +735,17 @@ export default function ManagerDashboardPage() {
       {/* TAB 1: GRADE OPERACIONAL */}
       {activeTab === "timeline" && (
         <>
-          {/* Timeline Controls & Filters */}
-          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-6">
+          {/* Timeline Controls & Filters - Fully visible without overlap */}
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 relative z-10">
             <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-md flex flex-wrap items-center justify-between gap-4">
               {/* Court Filter Tabs */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full">
                 <button
                   onClick={() => setSelectedCourtFilter("ALL")}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap shrink-0 ${
                     selectedCourtFilter === "ALL"
-                      ? "bg-slate-900 dark:bg-emerald-600 text-white shadow-xs"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                      ? "bg-emerald-600 text-white shadow-xs shadow-emerald-600/30"
+                      : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700"
                   }`}
                 >
                   Todas as Quadras ({courtsList.length})
@@ -750,10 +754,10 @@ export default function ManagerDashboardPage() {
                   <button
                     key={c.court_id}
                     onClick={() => setSelectedCourtFilter(c.court_id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap shrink-0 ${
                       selectedCourtFilter === c.court_id
-                        ? "bg-slate-900 dark:bg-emerald-600 text-white shadow-xs"
-                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                        ? "bg-emerald-600 text-white shadow-xs shadow-emerald-600/30"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700"
                     }`}
                   >
                     {c.court_name}
@@ -761,23 +765,23 @@ export default function ManagerDashboardPage() {
                 ))}
               </div>
 
-              {/* Status Legend & Filter matching Quadra Fácil reference (Zero Orange) */}
-              <div className="flex items-center gap-2">
+              {/* Status Legend & Filter */}
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   onClick={() => setStatusFilter("ALL")}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                     statusFilter === "ALL" 
-                      ? "bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white" 
-                      : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      ? "bg-slate-900 dark:bg-slate-800 text-white" 
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                   }`}
                 >
                   Todos
                 </button>
                 <button
                   onClick={() => setStatusFilter("AVAILABLE")}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                     statusFilter === "AVAILABLE" 
-                      ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300" 
+                      ? "bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700" 
                       : "text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
                   }`}
                 >
@@ -786,13 +790,13 @@ export default function ManagerDashboardPage() {
                 </button>
                 <button
                   onClick={() => setStatusFilter("BOOKED")}
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                     statusFilter === "BOOKED" 
-                      ? "bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-slate-100" 
+                      ? "bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700" 
                       : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                   }`}
                 >
-                  <span className="w-2.5 h-2.5 rounded-full bg-slate-800 dark:bg-slate-300"></span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-slate-700 dark:bg-slate-400"></span>
                   Reservados
                 </button>
               </div>
@@ -823,24 +827,65 @@ export default function ManagerDashboardPage() {
                       key={court.court_id}
                       className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden"
                     >
-                      {/* Court Header */}
-                      <div className="bg-slate-50 dark:bg-slate-850 px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">{court.court_name}</h3>
-                            <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold uppercase">
-                              {court.sport_type}
+                      {/* Court Header - WCAG 2.2 AA Dark Mode Compliant */}
+                      <div className="bg-slate-100/90 dark:bg-slate-800/95 px-6 py-4 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
+                              {court.court_name}
+                            </h3>
+                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700/70 text-[11px] font-bold">
+                              {translateSportType(court.sport_type)}
+                            </span>
+                            <span className="px-2.5 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 text-[10px] font-medium">
+                              {court.is_indoor ? "Coberta" : "Ao Ar Livre"}
                             </span>
                           </div>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            {court.surface} • {court.is_indoor ? "Coberta" : "Ao Ar Livre"}
+                          <p className="text-xs text-slate-600 dark:text-slate-300 font-medium flex items-center gap-1.5">
+                            <span>Piso: <strong className="text-slate-800 dark:text-slate-200 font-semibold">{translateSurface(court.surface)}</strong></span>
+                            <span>•</span>
+                            <span>Disponíveis: <strong className="text-emerald-700 dark:text-emerald-400 font-bold">{court.slots.filter(s => s.status === "AVAILABLE").length}</strong> de {court.slots.length}</span>
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-3 text-xs">
-                          <span className="font-semibold text-slate-600 dark:text-slate-400">
-                            Total slots: <strong className="text-slate-900 dark:text-white">{visibleSlots.length}</strong>
-                          </span>
+                        {/* Court Action Buttons */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("settings")}
+                            className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
+                            title="Editar especificações e configurações da quadra"
+                          >
+                            <Edit2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span>Editar Quadra</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("settings")}
+                            className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
+                            title="Configurar horários semanais e tabelas de preços"
+                          >
+                            <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span>Horários & Preços</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const firstFree = court.slots.find(s => s.status === "AVAILABLE");
+                              if (firstFree) {
+                                setQuickBookingSlot({ ...firstFree, courtId: court.court_id, courtName: court.court_name });
+                              } else {
+                                alert("Todos os horários desta quadra já estão reservados ou indisponíveis para a data selecionada.");
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs shadow-emerald-600/20"
+                            title="Bloquear ou reservar horário avulso de balcão"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Bloquear Horário</span>
+                          </button>
                         </div>
                       </div>
 
@@ -890,14 +935,14 @@ export default function ManagerDashboardPage() {
                                     <div>
                                       <p className="font-bold text-slate-900 dark:text-slate-100 line-clamp-1">{slot.customer_name || "Cliente Balcão"}</p>
                                       <p className="text-[11px] text-slate-600 dark:text-slate-400 font-medium mt-0.5">
-                                        {slot.booking_type === "ONLINE_SINGLE" ? "Reserva Online (App)" : "Mensalista / Balcão"} • R$ {Number(slot.total_amount || 0).toFixed(2)}
+                                        {slot.booking_type === "ONLINE_SINGLE" ? "Reserva Online (App)" : "Mensalista / Balcão"} • {formatCurrency(slot.total_amount)}
                                       </p>
                                     </div>
                                   ) : (
                                     <div>
                                       <p className="font-medium text-emerald-900 dark:text-emerald-200">Horário Aberto para Aluguel</p>
                                       <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">
-                                        Tarifa: R$ {Number(slot.hourly_rate || 0).toFixed(2)}/h • Clique p/ Bloquear
+                                        Tarifa: {formatCurrency(slot.hourly_rate)}/h • Clique p/ Bloquear
                                       </p>
                                     </div>
                                   )}
@@ -965,7 +1010,7 @@ export default function ManagerDashboardPage() {
                 Carregando contatos de WhatsApp...
               </div>
             ) : whatsappContacts.length === 0 ? (
-              <div className="text-center py-12 px-4 bg-slate-50 dark:bg-slate-850 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700">
+              <div className="text-center py-12 px-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700">
                 <MessageCircle className="w-12 h-12 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
                 <h3 className="text-sm font-bold text-slate-800 dark:text-white">Nenhum número de WhatsApp cadastrado</h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto mt-1 mb-4">
@@ -989,7 +1034,7 @@ export default function ManagerDashboardPage() {
                       key={contact.id}
                       className={`p-5 rounded-2xl border transition relative overflow-hidden flex flex-col justify-between ${
                         contact.is_active
-                          ? "bg-white dark:bg-slate-850 border-slate-200 dark:border-slate-700 shadow-xs"
+                          ? "bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 shadow-xs"
                           : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-60"
                       }`}
                     >
@@ -1085,7 +1130,7 @@ export default function ManagerDashboardPage() {
 
       {/* TAB 3: FINANCEIRO & RECEBIMENTOS MERCADO PAGO */}
       {activeTab === "financial" && (
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-4 pb-12 space-y-6">
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 pb-12 space-y-6">
           {/* Header & Arena Selector */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
@@ -1109,7 +1154,7 @@ export default function ManagerDashboardPage() {
                   <select
                     value={selectedVenueId}
                     onChange={(e) => handleVenueChange(e.target.value)}
-                    className="text-xs font-bold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-800 dark:text-slate-100 focus:outline-none"
+                    className="text-xs font-bold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none"
                   >
                     {managerVenues.map((v) => (
                       <option key={v.id} value={v.id}>{v.name}</option>
@@ -1253,7 +1298,7 @@ export default function ManagerDashboardPage() {
                 </span>
               </div>
               <p className="text-2xl font-black text-slate-900 dark:text-white">
-                R$ {(financialOverview?.metrics.gross_revenue || 0).toFixed(2).replace(".", ",")}
+                {formatCurrency(financialOverview?.metrics.gross_revenue)}
               </p>
               <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
                 {financialOverview?.metrics.count_paid || 0} reservas aprovadas
@@ -1268,7 +1313,7 @@ export default function ManagerDashboardPage() {
                 </span>
               </div>
               <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                R$ {(financialOverview?.metrics.net_revenue || 0).toFixed(2).replace(".", ",")}
+                {formatCurrency(financialOverview?.metrics.net_revenue)}
               </p>
               <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
                 Após dedução das tarifas do gateway
@@ -1283,7 +1328,7 @@ export default function ManagerDashboardPage() {
                 </span>
               </div>
               <p className="text-2xl font-black text-slate-900 dark:text-white">
-                R$ {(financialOverview?.metrics.platform_fees || 0).toFixed(2).replace(".", ",")}
+                {formatCurrency(financialOverview?.metrics.platform_fees)}
               </p>
               <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
                 Custos de processamento Pix/Cartão
@@ -1424,13 +1469,13 @@ export default function ManagerDashboardPage() {
                             </span>
                           </td>
                           <td className="px-4 py-3.5 text-right font-bold text-slate-900 dark:text-white">
-                            R$ {t.amount.toFixed(2).replace(".", ",")}
+                            {formatCurrency(t.amount)}
                           </td>
                           <td className="px-4 py-3.5 text-right text-slate-500">
-                            -R$ {t.platform_fee.toFixed(2).replace(".", ",")}
+                            -{formatCurrency(t.platform_fee)}
                           </td>
                           <td className="px-4 py-3.5 text-right font-extrabold text-emerald-600 dark:text-emerald-400">
-                            R$ {t.net_amount.toFixed(2).replace(".", ",")}
+                            {formatCurrency(t.net_amount)}
                           </td>
                           <td className="px-4 py-3.5 text-center">
                             {isPaid && (
@@ -1521,7 +1566,7 @@ export default function ManagerDashboardPage() {
                 <select
                   value={contactForm.department}
                   onChange={(e) => setContactForm({ ...contactForm, department: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 >
                   {SECTORS_LIST.map((sec) => (
                     <option key={sec} value={sec}>{sec}</option>
@@ -1538,7 +1583,7 @@ export default function ManagerDashboardPage() {
                   placeholder="Ex: WhatsApp Recepção Central, Plantão Noturno"
                   value={contactForm.label || ""}
                   onChange={(e) => setContactForm({ ...contactForm, label: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 />
               </div>
 
@@ -1552,7 +1597,7 @@ export default function ManagerDashboardPage() {
                   placeholder="(11) 98888-7777"
                   value={contactForm.phone_number}
                   onChange={(e) => setContactForm({ ...contactForm, phone_number: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 />
                 <span className="text-[10px] text-slate-500 mt-0.5 block">
                   Validação direta: será formatado e integrado com link seguro wa.me.
@@ -1568,7 +1613,7 @@ export default function ManagerDashboardPage() {
                   placeholder="Ex: Olá, gostaria de informações sobre agendamento de horários."
                   value={contactForm.custom_message || ""}
                   onChange={(e) => setContactForm({ ...contactForm, custom_message: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 />
               </div>
 
@@ -1633,24 +1678,24 @@ export default function ManagerDashboardPage() {
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-850 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white">
+              <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white">
                 <span className="text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300 block">Horário e Quadra</span>
                 <p className="text-sm font-black">{selectedSlotDetails.hour} - {selectedSlotDetails.end_hour} • {selectedSlotDetails.courtName}</p>
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">Data: {currentDate}</p>
               </div>
 
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Cliente Titular:</span>
                   <strong className="text-slate-900 dark:text-white font-bold">{selectedSlotDetails.customer_name}</strong>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Tipo de Reserva:</span>
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">{selectedSlotDetails.booking_type}</span>
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">{translateStatus(selectedSlotDetails.booking_type)}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Valor Cobrado:</span>
-                  <strong className="text-emerald-700 dark:text-emerald-400 font-bold">R$ {Number(selectedSlotDetails.total_amount || 0).toFixed(2)}</strong>
+                  <strong className="text-emerald-700 dark:text-emerald-400 font-bold">{formatCurrency(selectedSlotDetails.total_amount)}</strong>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Status do Pagamento:</span>
@@ -1709,7 +1754,7 @@ export default function ManagerDashboardPage() {
                   placeholder="Ex: Turma do Zé, Rogério Santos..."
                   value={customerNameInput}
                   onChange={(e) => setCustomerNameInput(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-850 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 />
               </div>
             </div>

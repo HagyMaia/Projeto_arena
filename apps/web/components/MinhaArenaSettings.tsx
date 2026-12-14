@@ -38,6 +38,7 @@ import {
   PublicationChecklist,
   ManagerPaymentAccount
 } from "@/lib/api";
+import { formatCurrency, translateSportType, translateSurface, translateStatus } from "@/lib/utils";
 
 const DAYS_OF_WEEK = [
   "Domingo",
@@ -965,11 +966,11 @@ export default function MinhaArenaSettings() {
                   <div className="space-y-1.5 text-xs text-slate-400 mb-4">
                     <p className="flex justify-between">
                       <span>Modalidade:</span>
-                      <span className="text-slate-200 font-semibold">{court.sport_type}</span>
+                      <span className="text-slate-200 font-semibold">{translateSportType(court.sport_type)}</span>
                     </p>
                     <p className="flex justify-between">
                       <span>Piso / Superfície:</span>
-                      <span className="text-slate-200 font-semibold">{court.surface}</span>
+                      <span className="text-slate-200 font-semibold">{translateSurface(court.surface)}</span>
                     </p>
                     <p className="flex justify-between">
                       <span>Cobertura:</span>
@@ -977,7 +978,7 @@ export default function MinhaArenaSettings() {
                     </p>
                     <p className="flex justify-between">
                       <span>Tarifa base:</span>
-                      <span className="text-emerald-400 font-black">R$ {court.default_hourly_rate.toFixed(2)} /h</span>
+                      <span className="text-emerald-400 font-black">{formatCurrency(court.default_hourly_rate)} /h</span>
                     </p>
                   </div>
                 </div>
@@ -1136,7 +1137,7 @@ export default function MinhaArenaSettings() {
               <div key={court.id} className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-black text-white">{court.name}</h3>
-                  <span className="text-xs font-bold text-emerald-400">R$ {court.default_hourly_rate.toFixed(2)}/h</span>
+                  <span className="text-xs font-bold text-emerald-400">{formatCurrency(court.default_hourly_rate)}/h</span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
@@ -1551,7 +1552,7 @@ export default function MinhaArenaSettings() {
               <p className="text-2xl font-black text-white">
                 {subscription?.commission_percentage ? `${subscription.commission_percentage}%` : "0% (Isento)"}
               </p>
-              <p className="text-xs text-slate-400">Valor mensal: R$ {subscription?.monthly_price?.toFixed(2) || "0,00"}</p>
+              <p className="text-xs text-slate-400">Valor mensal: {formatCurrency(subscription?.monthly_price)}</p>
             </div>
           </div>
         </div>

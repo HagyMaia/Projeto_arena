@@ -5,11 +5,92 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatCurrency(amount: number): string {
+export function formatCurrency(amount: number | string | null | undefined): string {
+  if (amount === null || amount === undefined || amount === "") return "R$ 0,00";
+  const num = typeof amount === "string" ? parseFloat(amount) : amount;
+  if (isNaN(num)) return "R$ 0,00";
   return new Intl.NumberFormat("pt-BR", {
     style: "currency",
     currency: "BRL",
-  }).format(amount);
+  }).format(num);
+}
+
+/**
+ * Tradução padronizada e amigável para modalidades esportivas (Enum -> Label).
+ */
+export function translateSportType(sport?: string | null): string {
+  if (!sport) return "Multiesporte";
+  const normalized = sport.trim().toUpperCase().replace(/\s+/g, "_");
+  const map: Record<string, string> = {
+    BEACH_TENNIS: "Beach Tennis",
+    PADEL: "Padel",
+    FUTEVOLEI: "Futevôlei",
+    FOOTVOLLEY: "Futevôlei",
+    FUTEBOLEI: "Futevôlei",
+    SOCIETY: "Futebol Society",
+    FOOTBALL: "Futebol Society",
+    FOOTBALL_SOCIETY: "Futebol Society",
+    FUTSAL: "Futsal",
+    TENNIS: "Tênis",
+    TENIS: "Tênis",
+    PICKLEBALL: "Pickleball",
+    VOLEI: "Vôlei",
+    VOLLEYBALL: "Vôlei de Praia",
+    BEACH_VOLLEY: "Vôlei de Praia",
+    BASQUETE: "Basquete",
+    BASKETBALL: "Basquete",
+    HANDBALL: "Handebol",
+    AREIA: "Esportes de Areia",
+  };
+  return map[normalized] || sport.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
+ * Tradução padronizada para tipos de piso/superfície da quadra.
+ */
+export function translateSurface(surface?: string | null): string {
+  if (!surface) return "Convencional";
+  const normalized = surface.trim().toUpperCase().replace(/\s+/g, "_");
+  const map: Record<string, string> = {
+    SAND: "Areia",
+    GRASS: "Grama Natural",
+    SYNTHETIC: "Grama Sintética",
+    SYNTHETIC_GRASS: "Grama Sintética",
+    HARD: "Piso Rápido / Acrílico",
+    ACRYLIC: "Piso Acrílico",
+    WOOD: "Madeira / Parquet",
+    PARQUET: "Madeira / Parquet",
+    PARQUET_WOOD: "Madeira / Parquet",
+    CLAY: "Saibro",
+    CONCRETE: "Concreto",
+    VINYL: "Piso Asfáltico / Resina",
+  };
+  return map[normalized] || surface.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
+ * Tradução padronizada para status operacionais e de reserva.
+ */
+export function translateStatus(status?: string | null): string {
+  if (!status) return "Indefinido";
+  const normalized = status.trim().toUpperCase();
+  const map: Record<string, string> = {
+    AVAILABLE: "Livre",
+    BOOKED: "Reservado",
+    BLOCKED: "Bloqueado",
+    MAINTENANCE: "Manutenção",
+    PENDING_APPROVAL: "Aguardando Aprovação",
+    DRAFT: "Rascunho",
+    ACTIVE: "Ativa",
+    SUSPENDED: "Suspensa",
+    ARCHIVED: "Arquivada",
+    APPROVED: "Aprovada",
+    REJECTED: "Rejeitada",
+    ONLINE_SINGLE: "Reserva Online (App)",
+    OFFLINE_MANUAL: "Balcão / Offline",
+    RECURRING_MONTHLY: "Mensalista",
+  };
+  return map[normalized] || status;
 }
 
 export function formatDate(dateStr: string): string {

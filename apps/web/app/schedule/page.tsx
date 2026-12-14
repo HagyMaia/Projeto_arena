@@ -37,6 +37,7 @@ import {
   FileText
 } from "lucide-react";
 import { api, Venue, Court, VenueScheduleResponse, getStoredUser } from "@/lib/api";
+import { formatCurrency, translateSportType, translateSurface } from "@/lib/utils";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { triggerGoogleSignIn } from "@/lib/googleAuth";
 import { getOfficialSupportWhatsAppUrl } from "@/lib/utils";
@@ -851,7 +852,7 @@ function ScheduleContent() {
                         />
                         <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-black/80 md:from-transparent to-transparent pointer-events-none" />
                         <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white font-extrabold text-[10px] uppercase">
-                          {court.sport_type || "Esportes de Areia"}
+                          {translateSportType(court.sport_type)}
                         </span>
                       </div>
 
@@ -875,7 +876,7 @@ function ScheduleContent() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-y-1 gap-x-3 text-xs text-slate-500 dark:text-slate-400">
-                            <span>Piso: <strong className="text-slate-700 dark:text-slate-300 capitalize">{court.surface || "Areia tratada"}</strong></span>
+                            <span>Piso: <strong className="text-slate-700 dark:text-slate-300">{translateSurface(court.surface)}</strong></span>
                             <span>•</span>
                             <span>Dimensões: <strong className="text-slate-700 dark:text-slate-300">Oficial</strong></span>
                             <span>•</span>
@@ -887,7 +888,7 @@ function ScheduleContent() {
                           <div className="flex items-baseline gap-2">
                             <span className="text-xs text-slate-400">A partir de</span>
                             <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">
-                              R$ {Number(court.default_hourly_rate).toFixed(2)}
+                              {formatCurrency(court.default_hourly_rate)}
                             </span>
                             <span className="text-xs text-slate-400">/hora</span>
                           </div>
@@ -949,7 +950,7 @@ function ScheduleContent() {
 
                                   <div className="flex items-baseline gap-1">
                                     <span className={`text-xs font-black ${isSelected ? "text-white" : "text-slate-900 dark:text-slate-100"}`}>
-                                      R$ {s.price}
+                                      {formatCurrency(s.price)}
                                     </span>
                                     <span className={`text-[9px] ${isSelected ? "text-emerald-200" : "text-slate-400 dark:text-slate-500"}`}>
                                       /1h
@@ -1175,7 +1176,7 @@ function ScheduleContent() {
                 {(multiHourDiscount > 0 || recurringDiscount > 0) && (
                   <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1 mt-0.5">
                     <Sparkles className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                    Economia de R$ {(multiHourDiscount + recurringDiscount).toFixed(2)} aplicada!
+                    Economia de {formatCurrency(multiHourDiscount + recurringDiscount)} aplicada!
                   </p>
                 )}
               </div>
@@ -1190,11 +1191,11 @@ function ScheduleContent() {
                 <div className="flex items-baseline gap-1.5">
                   {(multiHourDiscount > 0 || recurringDiscount > 0) && (
                     <span className="text-xs text-slate-400 line-through">
-                      R$ {subtotal.toFixed(2)}
+                      {formatCurrency(subtotal)}
                     </span>
                   )}
                   <span className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
-                    R$ {totalAmount.toFixed(2)}
+                    {formatCurrency(totalAmount)}
                   </span>
                 </div>
               </div>

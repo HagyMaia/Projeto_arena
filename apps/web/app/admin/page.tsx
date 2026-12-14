@@ -61,7 +61,7 @@ import {
   VenueAuditImpact,
   getStoredUser
 } from "@/lib/api";
-import { formatWhatsAppUrl } from "@/lib/utils";
+import { formatWhatsAppUrl, formatCurrency, translateSportType, translateSurface, translateStatus } from "@/lib/utils";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 // High quality sports facility images for easy 1-click preview
@@ -1425,9 +1425,9 @@ export default function SuperAdminPage() {
                                 <div className="truncate">
                                   <div className="font-semibold text-slate-200 truncate">{court.name}</div>
                                   <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
-                                    <span>{court.sport_type}</span>
+                                    <span>{translateSportType(court.sport_type)}</span>
                                     <span>•</span>
-                                    <span>{court.surface}</span>
+                                    <span>{translateSurface(court.surface)}</span>
                                     {court.promo_badge && (
                                       <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
                                         {court.promo_badge}
@@ -1442,10 +1442,10 @@ export default function SuperAdminPage() {
                                   {hasDiscount ? (
                                     <>
                                       <span className="text-[10px] text-slate-500 line-through block">
-                                        R$ {court.default_hourly_rate.toFixed(2)}
+                                        {formatCurrency(court.default_hourly_rate)}
                                       </span>
                                       <span className="text-emerald-400 font-bold">
-                                        R$ {court.final_rate.toFixed(2)}/h
+                                        {formatCurrency(court.final_rate)}/h
                                       </span>
                                       <span className="text-[10px] text-amber-400 font-semibold block">
                                         -{court.discount_percentage}% OFF
@@ -1453,7 +1453,7 @@ export default function SuperAdminPage() {
                                     </>
                                   ) : (
                                     <span className="text-white font-bold">
-                                      R$ {court.default_hourly_rate.toFixed(2)}/h
+                                      {formatCurrency(court.default_hourly_rate)}/h
                                     </span>
                                   )}
                                 </div>
@@ -1862,7 +1862,7 @@ export default function SuperAdminPage() {
                                 <div>
                                   <div className="font-bold text-white text-sm">{court.name}</div>
                                   <div className="text-[11px] text-slate-400">
-                                    {court.sport_type} • {court.surface} {court.is_indoor ? "(Coberta)" : "(Aberta)"}
+                                    {translateSportType(court.sport_type)} • {translateSurface(court.surface)} {court.is_indoor ? "(Coberta)" : "(Aberta)"}
                                   </div>
                                 </div>
                               </div>
@@ -1873,7 +1873,7 @@ export default function SuperAdminPage() {
                             </td>
 
                             <td className="py-3.5 px-4 font-mono font-medium text-slate-300">
-                              R$ {court.default_hourly_rate.toFixed(2)}/h
+                              {formatCurrency(court.default_hourly_rate)}/h
                             </td>
 
                             <td className="py-3.5 px-4">
@@ -1888,11 +1888,11 @@ export default function SuperAdminPage() {
 
                             <td className="py-3.5 px-4">
                               <div className="font-bold text-emerald-400 font-mono text-sm">
-                                R$ {court.final_rate.toFixed(2)}/h
+                                {formatCurrency(court.final_rate)}/h
                               </div>
                               {hasDiscount && (
                                 <div className="text-[10px] text-slate-400">
-                                  Economia de R$ {(court.default_hourly_rate - court.final_rate).toFixed(2)}
+                                  Economia de {formatCurrency(court.default_hourly_rate - court.final_rate)}
                                 </div>
                               )}
                             </td>
@@ -2049,7 +2049,7 @@ export default function SuperAdminPage() {
                           <div>
                             <span className="text-[10px] uppercase font-semibold text-slate-400 block">Mensalidade</span>
                             <div className="text-xl font-bold font-mono text-white">
-                              R$ {p.monthly_price.toFixed(2)}
+                              {formatCurrency(p.monthly_price)}
                               <span className="text-xs font-normal text-slate-400">/mês</span>
                             </div>
                           </div>
@@ -2081,7 +2081,7 @@ export default function SuperAdminPage() {
                           <div className="flex items-center justify-between">
                             <span className="text-slate-400">Taxa de setup/adesão:</span>
                             <span className="font-semibold text-white">
-                              {p.setup_fee > 0 ? `R$ ${p.setup_fee.toFixed(2)}` : "R$ 0,00 (Grátis)"}
+                              {p.setup_fee > 0 ? formatCurrency(p.setup_fee) : "R$ 0,00 (Grátis)"}
                             </span>
                           </div>
                         </div>
@@ -2192,7 +2192,7 @@ export default function SuperAdminPage() {
                             </span>
                           </td>
                           <td className="py-3.5 px-4 font-mono font-bold text-white">
-                            R$ {effectivePrice.toFixed(2)}
+                            {formatCurrency(effectivePrice)}
                           </td>
                           <td className="py-3.5 px-4 text-slate-400">
                             Dia {sub.due_day || 10}
@@ -2874,15 +2874,15 @@ export default function SuperAdminPage() {
                     <div>
                       <span className="text-[11px] text-slate-400 block">Cálculo de Desconto em Tempo Real:</span>
                       <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-slate-400">Base: R$ {createBase.toFixed(2)}</span>
+                        <span className="text-slate-400">Base: {formatCurrency(createBase)}</span>
                         <span>-</span>
-                        <span className="text-amber-400">Desconto {createDisc}% (-R$ {createDiscVal.toFixed(2)})</span>
+                        <span className="text-amber-400">Desconto {createDisc}% (-{formatCurrency(createDiscVal)})</span>
                       </div>
                     </div>
                     <div className="text-right">
                       <span className="text-[10px] text-slate-400 uppercase font-semibold block">Valor Cobrado</span>
                       <span className="text-base font-black text-emerald-400 font-mono">
-                        R$ {createFinal.toFixed(2)}/h
+                        {formatCurrency(createFinal)}/h
                       </span>
                     </div>
                   </div>
@@ -3016,19 +3016,19 @@ export default function SuperAdminPage() {
                     <div>
                       <span className="text-[10px] text-slate-400 block">Preço Normal</span>
                       <span className="font-mono text-sm text-slate-300 line-through">
-                        R$ {calcBaseRate.toFixed(2)}
+                        {formatCurrency(calcBaseRate)}
                       </span>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-400 block">Desconto ({calcDiscountPercent}%)</span>
                       <span className="font-mono text-sm text-amber-400 font-bold">
-                        -R$ {calcDiscountValue.toFixed(2)}
+                        -{formatCurrency(calcDiscountValue)}
                       </span>
                     </div>
                     <div>
                       <span className="text-[10px] text-emerald-400 font-bold block">Preço Final</span>
                       <span className="font-mono text-base text-emerald-400 font-black">
-                        R$ {calcFinalRate.toFixed(2)}
+                        {formatCurrency(calcFinalRate)}
                       </span>
                     </div>
                   </div>
