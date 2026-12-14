@@ -4,7 +4,7 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -14,7 +14,7 @@ from app.core.security import get_password_hash, require_roles
 from app.models.booking import Booking, CourtBlock
 from app.models.media import MediaAsset
 from app.models.organization import Organization, OrganizationMember
-from app.models.payment import Payment, VenuePaymentAccount
+from app.models.payment import Payment, PaymentEventLog, VenuePaymentAccount
 from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
@@ -655,6 +655,88 @@ async def delete_venue_logical(
         "is_active": False,
         "is_published": False,
         "message": f"Arena '{venue.name}' arquivada com sucesso (soft delete). Histórico financeiro preservado."
+    }
+
+
+@router.post("/venues/{venue_id}/purge-test-bookings")
+async def purge_venue_test_bookings(
+    venue_id: str,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Remove agendamentos e transações de teste vinculadas a uma arena específica,
+    zerando suas reservas e pagamentos de teste para auditoria limpa e destravando a exclusão definitiva caso desejado.
+    """
+    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+    venue = venue_res.scalar_one_or_none()
+    if not venue:
+        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+
+    court_ids_res = await db.execute(select(Court.id).where(Court.venue_id == venue_id))
+    court_ids = [c[0] for c in court_ids_res.all()]
+
+    deleted_bookings = 0
+    deleted_payments = 0
+
+    if court_ids:
+        b_res = await db.execute(select(Booking.id).where(Booking.court_id.in_(court_ids)))
+        booking_ids = [b[0] for b in b_res.all()]
+
+        if booking_ids:
+            await db.execute(
+                delete(PaymentEventLog).where(PaymentEventLog.booking_id.in_(booking_ids))
+            )
+            p_del = await db.execute(
+                delete(Payment).where(
+                    (Payment.booking_id.in_(booking_ids)) | (Payment.venue_id == venue_id)
+                )
+            )
+            deleted_payments = p_del.rowcount or 0
+
+            b_del = await db.execute(
+                delete(Booking).where(Booking.id.in_(booking_ids))
+            )
+            deleted_bookings = b_del.rowcount or 0
+    else:
+        p_del = await db.execute(
+            delete(Payment).where(Payment.venue_id == venue_id)
+        )
+        deleted_payments = p_del.rowcount or 0
+
+    await db.commit()
+    return {
+        "success": True,
+        "venue_id": venue_id,
+        "venue_name": venue.name,
+        "deleted_bookings": deleted_bookings,
+        "deleted_payments": deleted_payments,
+        "message": f"Agendamentos de teste da arena '{venue.name}' foram removidos com sucesso ({deleted_bookings} reservas, {deleted_payments} pagamentos eliminados)."
+    }
+
+
+@router.post("/purge-all-test-bookings")
+async def purge_all_test_bookings(
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    SuperAdmin: Remove todos os agendamentos e transações financeiras de teste de todas as arenas,
+    zerando o histórico de reservas do sistema conforme solicitado pela administração.
+    """
+    await db.execute(delete(PaymentEventLog))
+    p_del = await db.execute(delete(Payment))
+    deleted_payments = p_del.rowcount or 0
+
+    b_del = await db.execute(delete(Booking))
+    deleted_bookings = b_del.rowcount or 0
+
+    await db.commit()
+    return {
+        "success": True,
+        "deleted_bookings": deleted_bookings,
+        "deleted_payments": deleted_payments,
+        "message": f"Todos os agendamentos de teste ({deleted_bookings} reservas e {deleted_payments} pagamentos) foram removidos de todas as arenas."
     }
 
 

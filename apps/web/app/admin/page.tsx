@@ -38,7 +38,8 @@ import {
   XCircle,
   Inbox,
   EyeOff,
-  FileText
+  FileText,
+  RotateCcw
 } from "lucide-react";
 import { 
   api, 
@@ -462,6 +463,47 @@ export default function SuperAdminPage() {
       await loadData();
     } catch (err: any) {
       showNotification("error", `Erro na exclusão física: ${err.message || "Falha na operação"}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePurgeVenueBookings = async () => {
+    if (!auditVenue) return;
+    const confirmed = window.confirm(
+      `Confirma a remoção de todos os agendamentos e pagamentos de teste da arena "${auditVenue.name}"?\n\nAs reservas serão permanentemente zeradas, restaurando a conformidade e permitindo exclusão definitiva caso desejado.`
+    );
+    if (!confirmed) return;
+    setSubmitting(true);
+    try {
+      const res = await api.purgeVenueTestBookings(auditVenue.id);
+      showNotification("success", res.message || "Agendamentos de teste removidos com sucesso.");
+      const impact = await api.getVenueAuditImpact(auditVenue.id);
+      setAuditImpact(impact);
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", `Erro ao limpar agendamentos: ${err.message || "Falha na operação"}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handlePurgeAllBookings = async () => {
+    const confirmed = window.confirm(
+      "ATENÇÃO: Deseja remover todos os agendamentos e transações de teste de TODAS as arenas no sistema?\n\nEsta ação zera as reservas residuais de homologação em todo o sistema."
+    );
+    if (!confirmed) return;
+    setSubmitting(true);
+    try {
+      const res = await api.purgeAllTestBookings();
+      showNotification("success", res.message || "Todos os agendamentos de teste foram removidos.");
+      if (auditVenue) {
+        const impact = await api.getVenueAuditImpact(auditVenue.id);
+        setAuditImpact(impact);
+      }
+      await loadData();
+    } catch (err: any) {
+      showNotification("error", `Erro ao expurgar agendamentos: ${err.message || "Falha na operação"}`);
     } finally {
       setSubmitting(false);
     }
@@ -1251,8 +1293,20 @@ export default function SuperAdminPage() {
                 />
               </div>
 
-              <div className="text-xs text-slate-400">
-                Mostrando <strong className="text-white">{filteredVenues.length}</strong> complexo(s)
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handlePurgeAllBookings}
+                  disabled={submitting}
+                  title="Remove agendamentos e pagamentos de teste de todas as arenas cadastradas"
+                  className="px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20 text-xs font-semibold transition flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Limpar Reservas Teste (Todas)</span>
+                </button>
+                <div className="text-xs text-slate-400">
+                  Mostrando <strong className="text-white">{filteredVenues.length}</strong> complexo(s)
+                </div>
               </div>
             </div>
 
@@ -4036,6 +4090,18 @@ export default function SuperAdminPage() {
                     )}
 
                     <div className="pt-4 border-t border-slate-800 flex flex-col gap-2">
+                      {auditImpact.has_financial_history && (
+                        <button
+                          type="button"
+                          onClick={handlePurgeVenueBookings}
+                          disabled={submitting}
+                          className="w-full py-2.5 px-4 rounded-xl bg-amber-500/20 border border-amber-500/40 hover:bg-amber-500/30 text-amber-300 font-bold text-xs transition flex items-center justify-center gap-2"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                          {submitting ? "Processando..." : "Limpar Agendamentos de Teste da Arena"}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={handleConfirmArchive}

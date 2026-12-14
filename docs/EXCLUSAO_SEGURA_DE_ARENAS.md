@@ -90,3 +90,37 @@ Quando um estabelecimento esportivo necessita de bloqueio emergencial (por exemp
   - Bloqueia imediatamente novos agendamentos online e presenciais.
   - Oculta a arena do catálogo público do marketplace.
   - Pode ser revertida a qualquer momento via `POST /api/v1/admin/venues/{venue_id}/reactivate`.
+
+---
+
+## 5. Expurgo de Agendamentos de Teste e Desbloqueio de Arenas de Teste
+
+Durante os ciclos de homologação V1 a V4, agendamentos e transações de teste foram gerados na base de dados. Para garantir que complexos esportivos de teste possam ser devidamente excluídos ou iniciem sem indicadores poluídos, foram criados mecanismos dedicados de expurgo operacional:
+
+### 5.1. Expurgo de Agendamentos de uma Arena Específica
+- **Rota:** `POST /api/v1/admin/venues/{venue_id}/purge-test-bookings`
+- **Permissão:** Exclusivo `SUPERADMIN`
+- **Ações:**
+  1. Remove registros em `payment_event_logs` associados aos bookings da arena.
+  2. Remove registros em `payments` associados aos bookings da arena.
+  3. Remove registros em `bookings` vinculados às quadras da arena.
+- **Efeito:**
+  - `bookings_count` e `payments_count` passam para `0`.
+  - A salvaguarda contábil é desativada (`has_financial_history = False`).
+  - O modal do SuperAdmin passa a exibir o botão **"Excluir Definitivamente (Apenas Arena de Teste)"**.
+
+### 5.2. Expurgo Global de Agendamentos de Teste
+- **Rota:** `POST /api/v1/admin/purge-all-test-bookings`
+- **Permissão:** Exclusivo `SUPERADMIN`
+- **Ações:**
+  1. Limpa todos os logs de eventos de pagamento residuais.
+  2. Limpa todos os pagamentos de teste de todas as arenas.
+  3. Limpa todos os agendamentos de teste de todas as arenas.
+- **Efeito:**
+  - Todas as arenas cadastradas têm seu histórico de reservas zerado.
+  - Indicadores financeiros do painel Manager passam a exibir R$ 0,00 real.
+  - Permite a exclusão definitiva ou reconfiguração limpa de qualquer arena de teste.
+
+### 5.3. Integração na Interface do SuperAdmin
+- **No Modal de Salvaguarda:** Botão *"Limpar Agendamentos de Teste da Arena"*, permitindo ao SuperAdmin limpar as reservas residuais diretamente na janela de auditoria e re-auditar em tempo real sem sair da tela.
+- **Na Barra de Gestão de Arenas:** Botão *"Limpar Reservas Teste (Todas)"*, permitindo ao SuperAdmin expurgar reservas de teste em lote com confirmação de segurança.

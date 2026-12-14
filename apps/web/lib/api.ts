@@ -923,6 +923,20 @@ export const api = {
     });
   },
 
+  async purgeVenueTestBookings(venueId: string): Promise<{ success: boolean; deleted_bookings: number; deleted_payments: number; message: string }> {
+    return request<{ success: boolean; deleted_bookings: number; deleted_payments: number; message: string }>(
+      `/admin/venues/${venueId}/purge-test-bookings`,
+      { method: "POST" }
+    );
+  },
+
+  async purgeAllTestBookings(): Promise<{ success: boolean; deleted_bookings: number; deleted_payments: number; message: string }> {
+    return request<{ success: boolean; deleted_bookings: number; deleted_payments: number; message: string }>(
+      `/admin/purge-all-test-bookings`,
+      { method: "POST" }
+    );
+  },
+
   async updateVenueOwner(venueId: string, newOwnerEmail: string): Promise<{ success: boolean; message: string }> {
     return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/owner`, {
       method: "PUT",
