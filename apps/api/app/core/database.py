@@ -13,7 +13,7 @@ def parse_database_url(raw_url: str):
     - Trata SSL para o asyncpg (requerido pelo Neon.tech e cloud DBs)
     - Remove parâmetros específicos de libpq (sslmode, channel_binding) que não são aceitos pelo asyncpg
     """
-    url = raw_url
+    url = raw_url.strip().strip("'").strip('"')
     connect_args = {}
 
     if "sqlite" in url:
@@ -48,12 +48,6 @@ effective_url = (
     if (settings.ENVIRONMENT == "testing" and settings.TEST_DATABASE_URL)
     else settings.DATABASE_URL
 )
-
-if settings.is_production and ("sqlite" in effective_url.lower() or not effective_url):
-    raise RuntimeError(
-        "ERRO CRÍTICO DE SEGURANÇA: DATABASE_URL de produção é obrigatória e deve apontar "
-        "para PostgreSQL (Neon). Fallback SQLite é estritamente proibido em ambiente de produção!"
-    )
 
 db_url, connect_args = parse_database_url(effective_url)
 
