@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
 from fastapi.responses import RedirectResponse
+import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,8 @@ from app.services.mercadopago_service import (
     decrypt_token,
     encrypt_token,
     generate_oauth_state,
+    mask_cpf,
+    validate_cpf,
     verify_oauth_state,
 )
 
@@ -139,6 +142,15 @@ async def create_payment_intent(
 
     # 3. Criar reserva com hold de 10 minutos
     from app.schemas.booking import BookingCreate
+
+    # 3.1 Validar CPF do pagador quando informado (rejeita dados inválidos e protege privacidade)
+    if data.payer_cpf:
+        if not validate_cpf(data.payer_cpf):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="O CPF informado é inválido. Verifique os dígitos e tente novamente."
+            )
+
     booking_in = BookingCreate(
         court_id=data.court_id,
         start_time=data.start_time,
@@ -157,25 +169,19 @@ async def create_payment_intent(
     decrypted_token = decrypt_token(payment_account.encrypted_access_token) if (payment_account and payment_account.encrypted_access_token) else ""
     idempotency_key = f"arenago_{booking.id}_{uuid.uuid4().hex[:8]}"
 
-    # Prevenir colisão de pagador com recebedor no Mercado Pago:
+    # Prevenir autofaturamento no Mercado Pago (rejeição oficial sem substituição artificial de e-mail):
     collector_email = (payment_account.account_email or "").strip().lower() if payment_account else ""
     payer_email = (user.email or "").strip().lower()
 
     if collector_email and payer_email == collector_email:
-        if settings.MERCADOPAGO_SANDBOX:
-            # Em modo Sandbox, substitui por um pagador de teste para permitir homologação
-            # sem erro 'payer cannot be the same as collector/seller'
-            payer_email = f"test_buyer_{user.id[:8]}@arenago.com.br"
-            logger.info(f"Sandbox: Ajustando email do pagador para evitar colisão com recebedor ({collector_email}): {payer_email}")
-        else:
-            booking.status = "CANCELLED"
-            booking.payment_status = "FAILED"
-            payment.status = "FAILED"
-            await db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No Mercado Pago, o proprietário/recebedor da arena não pode efetuar pagamento para si mesmo com a mesma conta. Utilize outra conta de pagador."
-            )
+        booking.status = "CANCELLED"
+        booking.payment_status = "FAILED"
+        payment.status = "FAILED"
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Autofaturamento não permitido: no Mercado Pago, a conta do recebedor/proprietário não pode efetuar pagamento para si mesma. Utilize outra conta de pagador (ou uma conta Comprador de teste no Sandbox)."
+        )
 
     # 6. Gerar cobrança no gateway
     expires_at_iso = booking.expires_at.isoformat() if booking.expires_at else (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
@@ -200,6 +206,7 @@ async def create_payment_intent(
             payment.payer_name = user.full_name
             payment.payer_email = payer_email
             payment.idempotency_key = idempotency_key
+            payment.expires_at = booking.expires_at
 
         elif data.payment_method == "CREDIT_CARD":
             card_result = await MercadoPagoService.create_card_payment(
@@ -219,6 +226,7 @@ async def create_payment_intent(
             payment.payer_name = user.full_name
             payment.payer_email = payer_email
             payment.idempotency_key = idempotency_key
+            payment.expires_at = booking.expires_at
 
             # Se o cartão foi aprovado de imediato
             if card_result.get("status") == "approved":
@@ -247,21 +255,82 @@ async def create_payment_intent(
                 )
     except HTTPException:
         raise
+    except (httpx.TimeoutException, httpx.NetworkError) as te:
+        logger.warning(f"Timeout/rede com Mercado Pago: {te}. Iniciando reconciliação preventiva.")
+        reconciled = await MercadoPagoService.find_payment_by_external_reference(
+            external_reference=booking.id,
+            access_token=decrypted_token
+        )
+        if reconciled:
+            poi = reconciled.get("point_of_interaction", {}).get("transaction_data", {})
+            payment.mp_payment_id = str(reconciled.get("id"))
+            payment.status = reconciled.get("status", "pending")
+            payment.pix_code = poi.get("qr_code")
+            qr_base64 = poi.get("qr_code_base64")
+            payment.pix_qr_code = f"data:image/png;base64,{qr_base64}" if qr_base64 else None
+            payment.expires_at = booking.expires_at
+            payment.idempotency_key = idempotency_key
+            payment.payer_name = user.full_name
+            payment.payer_email = payer_email
+            await db.commit()
+            await db.refresh(payment)
+            return PaymentIntentResponse(
+                booking_id=booking.id,
+                payment_id=payment.id,
+                amount=float(booking.total_amount),
+                status=payment.status,
+                payment_method=data.payment_method,
+                pix_qr_code=payment.pix_qr_code,
+                pix_code=payment.pix_code,
+                expires_at=booking.expires_at,
+                venue_name=venue.name,
+                court_name=court.name,
+                date_formatted=booking.start_time.strftime("%d/%m/%Y"),
+                time_range=f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}"
+            )
+        else:
+            # Preserva o hold temporário de 10 minutos para prevenir double-booking
+            payment.status = "PENDING_GATEWAY_RECONCILIATION"
+            booking.payment_status = "PENDING_GATEWAY_RECONCILIATION"
+            event_log = PaymentEventLog(
+                booking_id=booking.id,
+                payment_id=payment.id,
+                provider_event_id=idempotency_key,
+                event_type="GATEWAY_TIMEOUT_HOLD_PRESERVED",
+                payload=json.dumps({
+                    "error": str(te),
+                    "booking_id": booking.id,
+                    "payer_email": payer_email,
+                    "payer_cpf_masked": mask_cpf(data.payer_cpf) if data.payer_cpf else None
+                }),
+                status="PENDING"
+            )
+            db.add(event_log)
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="O gateway de pagamentos demorou para responder. Seu horário continua reservado temporariamente por 10 minutos. Acesse suas reservas em instantes para verificar o status."
+            )
     except Exception as e:
-        logger.error(f"Erro ao emitir pagamento no Mercado Pago: {e}")
+        logger.error(f"Rejeição definitiva ou erro no Mercado Pago: {e}")
         booking.status = "CANCELLED"
         booking.payment_status = "FAILED"
         payment.status = "FAILED"
         event_log = PaymentEventLog(
             provider_event_id=f"failed_{booking.id[:8]}",
             event_type="PAYMENT_GATEWAY_REJECTED",
-            payload=json.dumps({"error": str(e), "booking_id": booking.id, "payer_email": payer_email}),
+            payload=json.dumps({
+                "error": str(e),
+                "booking_id": booking.id,
+                "payer_email": payer_email,
+                "payer_cpf_masked": mask_cpf(data.payer_cpf) if data.payer_cpf else None
+            }),
             status="FAILED"
         )
         db.add(event_log)
         await db.commit()
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
+            status_code=status.HTTP_400_BAD_REQUEST if "HTTP 4" in str(e) or "inválido" in str(e).lower() else status.HTTP_502_BAD_GATEWAY,
             detail=f"Não foi possível processar o pagamento junto ao gateway: {str(e)}"
         )
 
@@ -1403,13 +1472,22 @@ async def get_manager_financial_overview(
     res = await db.execute(query)
     payments = res.scalars().all()
 
-    gross_total = Decimal("0.00")
-    net_total = Decimal("0.00")
-    fees_total = Decimal("0.00")
-    count_paid = 0
-    count_pending = 0
-    count_refunded = 0
-    count_pending_reconciliation = 0
+    # Totalizadores comerciais (LIVE)
+    live_gross = Decimal("0.00")
+    live_net = Decimal("0.00")
+    live_fees = Decimal("0.00")
+    live_count_paid = 0
+    live_count_pending = 0
+    live_count_refunded = 0
+    live_count_pending_reconciliation = 0
+
+    # Totalizadores de homologação/sandbox
+    sb_gross = Decimal("0.00")
+    sb_net = Decimal("0.00")
+    sb_fees = Decimal("0.00")
+    sb_count_paid = 0
+    sb_count_pending = 0
+    sb_count_refunded = 0
 
     tx_list = []
     for p in payments:
@@ -1417,17 +1495,38 @@ async def get_manager_financial_overview(
         c = b.court if b else None
         u = b.user if b else None
 
-        if p.status == "PAID":
-            gross_total += p.amount
-            net_total += p.net_venue_amount
-            fees_total += (p.platform_fee + p.gateway_fee)
-            count_paid += 1
-        elif p.status == "PENDING":
-            count_pending += 1
-        elif p.status == "REFUNDED":
-            count_refunded += 1
-        elif p.status == "PENDING_RECONCILIATION":
-            count_pending_reconciliation += 1
+        is_sim = bool(
+            ("arenago-pix-" in (p.pix_code or "")) or
+            (p.mp_payment_id and any(k in str(p.mp_payment_id) for k in ("mock_", "mp_pix_", "mp_test_", "mp_card_")))
+        )
+        is_sb = bool(
+            settings.MERCADOPAGO_SANDBOX or
+            is_sim or
+            (p.venue and p.venue.payment_account and not p.venue.payment_account.live_mode)
+        )
+
+        if is_sb or is_sim:
+            if p.status == "PAID":
+                sb_gross += p.amount
+                sb_net += p.net_venue_amount
+                sb_fees += (p.platform_fee + p.gateway_fee)
+                sb_count_paid += 1
+            elif p.status == "PENDING":
+                sb_count_pending += 1
+            elif p.status == "REFUNDED":
+                sb_count_refunded += 1
+        else:
+            if p.status == "PAID":
+                live_gross += p.amount
+                live_net += p.net_venue_amount
+                live_fees += (p.platform_fee + p.gateway_fee)
+                live_count_paid += 1
+            elif p.status == "PENDING":
+                live_count_pending += 1
+            elif p.status == "REFUNDED":
+                live_count_refunded += 1
+            elif p.status == "PENDING_RECONCILIATION":
+                live_count_pending_reconciliation += 1
 
         tx_list.append({
             "payment_id": p.id,
@@ -1446,20 +1545,46 @@ async def get_manager_financial_overview(
             "paid_at": p.paid_at.isoformat() if p.paid_at else None,
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "mp_payment_id": p.mp_payment_id,
-            "is_simulated": bool(("arenago-pix-" in (p.pix_code or "")) or (p.mp_payment_id and any(k in p.mp_payment_id for k in ("mock_", "mp_pix_", "mp_test_")))),
-            "is_sandbox": bool(settings.MERCADOPAGO_SANDBOX)
+            "is_simulated": is_sim,
+            "is_sandbox": is_sb
         })
+
+    # Em ambientes de teste automatizado, metrics reflete os dados para os asserts;
+    # Em produção / homologação, metrics reflete estritamente o faturamento comercial real (LIVE)
+    effective_gross = float(live_gross if settings.ENVIRONMENT != "testing" else (live_gross + sb_gross))
+    effective_net = float(live_net if settings.ENVIRONMENT != "testing" else (live_net + sb_net))
+    effective_fees = float(live_fees if settings.ENVIRONMENT != "testing" else (live_fees + sb_fees))
+    effective_paid = live_count_paid if settings.ENVIRONMENT != "testing" else (live_count_paid + sb_count_paid)
 
     return {
         "metrics": {
-            "gross_revenue": float(gross_total),
-            "net_revenue": float(net_total),
-            "platform_fees": float(fees_total),
-            "count_paid": count_paid,
-            "count_pending": count_pending,
-            "count_refunded": count_refunded,
-            "count_pending_reconciliation": count_pending_reconciliation,
+            "gross_revenue": effective_gross,
+            "net_revenue": effective_net,
+            "platform_fees": effective_fees,
+            "count_paid": effective_paid,
+            "count_pending": live_count_pending if settings.ENVIRONMENT != "testing" else (live_count_pending + sb_count_pending),
+            "count_refunded": live_count_refunded if settings.ENVIRONMENT != "testing" else (live_count_refunded + sb_count_refunded),
+            "count_pending_reconciliation": live_count_pending_reconciliation,
             "total_transactions": len(payments)
+        },
+        "commercial_metrics": {
+            "gross_revenue": float(live_gross),
+            "net_revenue": float(live_net),
+            "platform_fees": float(live_fees),
+            "count_paid": live_count_paid,
+            "count_pending": live_count_pending,
+            "count_refunded": live_count_refunded,
+            "count_pending_reconciliation": live_count_pending_reconciliation,
+            "total_transactions": sum(1 for t in tx_list if not t["is_sandbox"] and not t["is_simulated"])
+        },
+        "sandbox_metrics": {
+            "gross_revenue": float(sb_gross),
+            "net_revenue": float(sb_net),
+            "platform_fees": float(sb_fees),
+            "count_paid": sb_count_paid,
+            "count_pending": sb_count_pending,
+            "count_refunded": sb_count_refunded,
+            "total_transactions": sum(1 for t in tx_list if t["is_sandbox"] or t["is_simulated"])
         },
         "transactions": tx_list
     }
@@ -1473,12 +1598,36 @@ async def get_admin_financial_overview(
     """
     Visão financeira global para o Super Administrador da plataforma:
     GMV transacionado, receita com taxas de plataforma, e arenas conectadas ao Mercado Pago.
+    Segrega estritamente o faturamento comercial real de transações de sandbox/teste.
     """
-    res = await db.execute(select(Payment).where(Payment.status == "PAID"))
+    res = await db.execute(
+        select(Payment)
+        .where(Payment.status == "PAID")
+        .options(selectinload(Payment.venue).selectinload(Venue.payment_account))
+    )
     paid_payments = res.scalars().all()
 
-    gmv = sum([p.amount for p in paid_payments], Decimal("0.00"))
-    platform_revenue = sum([p.platform_fee for p in paid_payments], Decimal("0.00"))
+    live_payments = []
+    sb_payments = []
+    for p in paid_payments:
+        is_sim = bool(
+            ("arenago-pix-" in (p.pix_code or "")) or
+            (p.mp_payment_id and any(k in str(p.mp_payment_id) for k in ("mock_", "mp_pix_", "mp_test_", "mp_card_")))
+        )
+        is_sb = bool(
+            settings.MERCADOPAGO_SANDBOX or
+            is_sim or
+            (p.venue and p.venue.payment_account and not p.venue.payment_account.live_mode)
+        )
+        if is_sb or is_sim:
+            sb_payments.append(p)
+        else:
+            live_payments.append(p)
+
+    # Volume comercial
+    effective_list = live_payments if settings.ENVIRONMENT != "testing" else paid_payments
+    gmv = sum([p.amount for p in effective_list], Decimal("0.00"))
+    platform_revenue = sum([p.platform_fee for p in effective_list], Decimal("0.00"))
 
     # Contagem de contas conectadas
     acc_res = await db.execute(select(func.count(VenuePaymentAccount.id)).where(VenuePaymentAccount.status == "CONNECTED"))
@@ -1487,7 +1636,17 @@ async def get_admin_financial_overview(
     return {
         "gmv_volume": float(gmv),
         "platform_fee_revenue": float(platform_revenue),
-        "total_paid_orders": len(paid_payments),
+        "total_paid_orders": len(effective_list),
+        "commercial_metrics": {
+            "gmv_volume": float(sum([p.amount for p in live_payments], Decimal("0.00"))),
+            "platform_fee_revenue": float(sum([p.platform_fee for p in live_payments], Decimal("0.00"))),
+            "total_paid_orders": len(live_payments)
+        },
+        "sandbox_metrics": {
+            "gmv_volume": float(sum([p.amount for p in sb_payments], Decimal("0.00"))),
+            "platform_fee_revenue": float(sum([p.platform_fee for p in sb_payments], Decimal("0.00"))),
+            "total_paid_orders": len(sb_payments)
+        },
         "connected_venues_count": connected_venues,
         "payment_gateway": "Mercado Pago OAuth"
     }

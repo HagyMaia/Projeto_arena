@@ -18,6 +18,47 @@ from app.core.config import settings
 logger = logging.getLogger("arenago.mercadopago")
 
 
+def validate_cpf(cpf: Optional[str]) -> bool:
+    """
+    Valida CPF conforme algoritmo oficial da Receita Federal (módulo 11).
+    Rejeita CPFs nulos, com tamanho diferente de 11 dígitos ou com todos dígitos repetidos.
+    """
+    if not cpf:
+        return False
+    clean = re.sub(r"\D", "", str(cpf))
+    if len(clean) != 11:
+        return False
+    if clean == clean[0] * 11:
+        return False
+
+    # 1º dígito verificador
+    d1_sum = sum(int(clean[i]) * (10 - i) for i in range(9))
+    d1 = (d1_sum * 10 % 11) % 10
+    if int(clean[9]) != d1:
+        return False
+
+    # 2º dígito verificador
+    d2_sum = sum(int(clean[i]) * (11 - i) for i in range(10))
+    d2 = (d2_sum * 10 % 11) % 10
+    if int(clean[10]) != d2:
+        return False
+
+    return True
+
+
+def mask_cpf(cpf: Optional[str]) -> str:
+    """
+    Mascara CPF para conformidade com LGPD (ex: ***.***.247-25).
+    Nunca expõe CPF em texto plano em logs ou payloads persistidos.
+    """
+    if not cpf:
+        return ""
+    clean = re.sub(r"\D", "", str(cpf))
+    if len(clean) == 11:
+        return f"***.***.{clean[6:9]}-{clean[9:11]}"
+    return "***.***.***-**"
+
+
 def _get_fernet_cipher() -> Fernet:
     """
     Deriva uma chave válida de 32 bytes URL-safe base64 a partir de ENCRYPTION_KEY ou SECRET_KEY.
@@ -120,6 +161,8 @@ class MercadoPagoService:
 
     @classmethod
     def register_simulated_payment(cls, mp_payment_id: str, amount: float, status: str = "pending") -> Dict[str, Any]:
+        if settings.ENVIRONMENT != "testing":
+            raise RuntimeError("Operação de simulação não permitida fora do ambiente de testes automatizados.")
         info = {
             "id": mp_payment_id,
             "status": status,
@@ -135,6 +178,8 @@ class MercadoPagoService:
 
     @classmethod
     def simulate_payment_approval(cls, mp_payment_id: str, amount: Optional[float] = None) -> Dict[str, Any]:
+        if settings.ENVIRONMENT != "testing":
+            raise RuntimeError("Operação de simulação não permitida fora do ambiente de testes automatizados.")
         existing = cls._test_mock_payments.get(mp_payment_id, {})
         trans_amount = amount if amount is not None else existing.get("transaction_amount", 100.0)
         info = {
@@ -150,6 +195,8 @@ class MercadoPagoService:
 
     @classmethod
     def simulate_payment_cancellation(cls, mp_payment_id: str) -> Dict[str, Any]:
+        if settings.ENVIRONMENT != "testing":
+            raise RuntimeError("Operação de simulação não permitida fora do ambiente de testes automatizados.")
         existing = cls._test_mock_payments.get(mp_payment_id, {})
         info = {
             "id": mp_payment_id,
@@ -350,12 +397,13 @@ class MercadoPagoService:
         }
 
         if payer_cpf:
+            if not validate_cpf(payer_cpf):
+                raise ValueError("CPF do pagador informado é inválido.")
             clean_cpf = re.sub(r"\D", "", payer_cpf)
-            if len(clean_cpf) == 11:
-                payer_dict["identification"] = {
-                    "type": "CPF",
-                    "number": clean_cpf
-                }
+            payer_dict["identification"] = {
+                "type": "CPF",
+                "number": clean_cpf
+            }
 
         payload = {
             "transaction_amount": float(amount),
@@ -443,37 +491,30 @@ class MercadoPagoService:
             "notification_url": "https://projetoarena.vercel.app/api/v1/payments/webhook"
         }
 
-        is_test_token = (
-            not access_token or
-            access_token.startswith("TEST-") or
-            access_token.startswith("mock_") or
-            settings.MERCADOPAGO_SANDBOX
-        )
-
-        if not is_test_token and access_token and card_token and not card_token.startswith("tok_test"):
+        # Em ambientes de produção ou homologação real (fora de testes unitários), invoca o gateway oficial
+        if settings.ENVIRONMENT != "testing":
+            if not access_token:
+                raise ValueError("Token de acesso OAuth da arena ausente para cartão.")
             headers = {
                 "Authorization": f"Bearer {access_token}",
                 "Content-Type": "application/json",
                 "X-Idempotency-Key": idempotency_key,
             }
-            try:
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    resp = await client.post(f"{cls.BASE_URL}/v1/payments", json=payload, headers=headers)
-                    if resp.status_code in (200, 201):
-                        data = resp.json()
-                        return {
-                            "mp_payment_id": str(data.get("id")),
-                            "status": data.get("status", "pending"),
-                            "status_detail": data.get("status_detail"),
-                            "live_mode": True
-                        }
-                    else:
-                        logger.warning(f"Falha Cartão Mercado Pago API: {resp.status_code} - {resp.text}")
-            except Exception as e:
-                logger.error(f"Exceção conectando ao Mercado Pago Cartão: {e}")
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(f"{cls.BASE_URL}/v1/payments", json=payload, headers=headers)
+                if resp.status_code in (200, 201):
+                    data = resp.json()
+                    return {
+                        "mp_payment_id": str(data.get("id")),
+                        "status": data.get("status", "pending"),
+                        "status_detail": data.get("status_detail"),
+                        "live_mode": data.get("live_mode", False)
+                    }
+                else:
+                    logger.error(f"Falha Cartão Mercado Pago API: {resp.status_code} - {resp.text}")
+                    raise RuntimeError(f"Erro no processamento do cartão pelo Mercado Pago (HTTP {resp.status_code}): {resp.text}")
 
-        # Simulação Sandbox segura
-        # Se os últimos 4 dígitos forem 0000, simula cartão recusado para testes de rejeição
+        # Simulação Sandbox segura EXCLUSIVAMENTE para suítes de testes unitários automatizados
         if card_last_four == "0000":
             return {
                 "mp_payment_id": f"mp_card_{booking_id[:8]}",
@@ -554,6 +595,34 @@ class MercadoPagoService:
         return False
 
     @classmethod
+    async def find_payment_by_external_reference(
+        cls,
+        external_reference: str,
+        access_token: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Busca pagamentos criados no Mercado Pago pelo external_reference (booking_id).
+        Utilizado para reconciliação preventiva em casos de timeout.
+        """
+        if not access_token:
+            return None
+        headers = {"Authorization": f"Bearer {access_token}"}
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    f"{cls.BASE_URL}/v1/payments/search",
+                    params={"external_reference": external_reference, "sort": "date_created", "criteria": "desc"},
+                    headers=headers
+                )
+                if resp.status_code == 200:
+                    results = resp.json().get("results", [])
+                    if results:
+                        return results[0]
+        except Exception as e:
+            logger.error(f"Erro ao reconciliar pagamento por external_reference: {e}")
+        return None
+
+    @classmethod
     async def fetch_payment_from_gateway(
         cls,
         mp_payment_id: str,
@@ -563,7 +632,7 @@ class MercadoPagoService:
         Consulta o status oficial do pagamento diretamente na API do Mercado Pago.
         NUNCA confia em alegações ou retornos do cliente!
         """
-        if mp_payment_id in cls._test_mock_payments:
+        if settings.ENVIRONMENT == "testing" and mp_payment_id in cls._test_mock_payments:
             return cls._test_mock_payments[mp_payment_id]
 
         if not mp_payment_id or mp_payment_id.startswith("mock_") or mp_payment_id.startswith("mp_pix_") or mp_payment_id.startswith("mp_test_"):
@@ -601,7 +670,8 @@ class MercadoPagoService:
         if not settings.MERCADOPAGO_SANDBOX and not token:
             raise ValueError("Token da arena obrigatório para estorno financeiro.")
 
-        if not token or token.startswith("TEST-") or mp_payment_id.startswith("mp_") or settings.MERCADOPAGO_SANDBOX:
+        # Simulação Sandbox segura EXCLUSIVAMENTE para suíte de testes
+        if settings.ENVIRONMENT == "testing" and (not token or token.startswith("TEST-") or mp_payment_id.startswith("mp_")):
             logger.info(f"Reembolso Sandbox simulado com sucesso para transação {mp_payment_id}")
             return {
                 "id": f"ref_{mp_payment_id}",
@@ -610,6 +680,9 @@ class MercadoPagoService:
                 "amount": float(amount) if amount else 0.0,
                 "created_at": datetime.now(timezone.utc).isoformat()
             }
+
+        if not token:
+            raise ValueError("Token da arena obrigatório para estorno financeiro.")
 
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         payload = {}

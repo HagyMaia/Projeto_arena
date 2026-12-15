@@ -12,11 +12,17 @@ sys.path.insert(0, os.path.abspath("."))
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["MERCADOPAGO_SANDBOX"] = "true"
 
+from app.core.config import settings
+settings.ENVIRONMENT = "testing"
+settings.MERCADOPAGO_SANDBOX = True
+
 from app.services.mercadopago_service import (
     MercadoPagoService,
     decrypt_token,
     encrypt_token,
     format_mercadopago_expiration,
+    mask_cpf,
+    validate_cpf,
 )
 
 
@@ -276,7 +282,7 @@ class PaymentSystemTestCase(unittest.IsolatedAsyncioTestCase):
             payer_name="Roberto Arena",
             expires_at_iso="2026-12-15T17:30:00.123456+00:00",
             idempotency_key="idemp_cpf_1",
-            payer_cpf="123.456.789-00"
+            payer_cpf="529.982.247-25"
         )
         self.assertEqual(res["mp_payment_id"], "123456")
         
@@ -285,8 +291,69 @@ class PaymentSystemTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_json["date_of_expiration"], "2026-12-15T14:30:00.000-03:00")
         self.assertNotIn(".123456", call_json["date_of_expiration"])
         self.assertIn("identification", call_json["payer"])
-        self.assertEqual(call_json["payer"]["identification"], {"type": "CPF", "number": "12345678900"})
+        self.assertEqual(call_json["payer"]["identification"], {"type": "CPF", "number": "52998224725"})
         print("  [OK] Payload Pix com CPF e expiração oficial Mercado Pago validado.")
+
+    def test_12_cpf_validation_and_masking(self):
+        """Valida algoritmo oficial de validação de CPF e mascaramento para LGPD."""
+        # CPFs válidos conhecidos
+        self.assertTrue(validate_cpf("52998224725"))
+        self.assertTrue(validate_cpf("529.982.247-25"))
+        self.assertTrue(validate_cpf("11144477735"))
+
+        # CPFs inválidos
+        self.assertFalse(validate_cpf("12345678900"))  # Dígitos verificadores incorretos
+        self.assertFalse(validate_cpf("11111111111"))  # Todos dígitos repetidos
+        self.assertFalse(validate_cpf("00000000000"))  # Todos zeros
+        self.assertFalse(validate_cpf("123456"))        # Menos de 11 dígitos
+        self.assertFalse(validate_cpf(""))             # Vazio
+        self.assertFalse(validate_cpf(None))           # Nulo
+
+        # Mascaramento LGPD
+        self.assertEqual(mask_cpf("52998224725"), "***.***.247-25")
+        self.assertEqual(mask_cpf("529.982.247-25"), "***.***.247-25")
+        print("  [OK] Validação e mascaramento LGPD de CPF aprovados.")
+
+    def test_13_mock_protection_in_production(self):
+        """Garante que simulações e mocks são inacessíveis quando fora do ambiente de teste."""
+        from app.core.config import settings
+        with patch.object(settings, "ENVIRONMENT", "production"):
+            with self.assertRaises(RuntimeError):
+                MercadoPagoService.register_simulated_payment("mp_mock_1", 100.0)
+            with self.assertRaises(RuntimeError):
+                MercadoPagoService.simulate_payment_approval("mp_mock_1")
+            with self.assertRaises(RuntimeError):
+                MercadoPagoService.simulate_payment_cancellation("mp_mock_1")
+        print("  [OK] Proteção de mocks e simulações em ambiente de produção validada.")
+
+    @patch("httpx.AsyncClient.get")
+    async def test_14_find_payment_by_external_reference(self, mock_get):
+        """Valida busca por external_reference para reconciliação preventiva."""
+        from unittest.mock import MagicMock
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "results": [
+                {
+                    "id": 999111222,
+                    "status": "pending",
+                    "external_reference": "b-ref-123",
+                    "point_of_interaction": {
+                        "transaction_data": {"qr_code": "000201...", "qr_code_base64": "img..."}
+                    }
+                }
+            ]
+        }
+        mock_get.return_value = mock_resp
+
+        payment_found = await MercadoPagoService.find_payment_by_external_reference(
+            external_reference="b-ref-123",
+            access_token="APP_USR-ARENA-TOKEN"
+        )
+        self.assertIsNotNone(payment_found)
+        self.assertEqual(payment_found["id"], 999111222)
+        print("  [OK] Busca e reconciliação preventiva por external_reference validada.")
+
 
 
 if __name__ == "__main__":
