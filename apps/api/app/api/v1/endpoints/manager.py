@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
@@ -1344,6 +1345,36 @@ async def remove_current_employee(
     return {"success": True, "message": "Colaborador desvinculado com sucesso."}
 
 
+def is_valid_cancellation_policy(text: Optional[str]) -> bool:
+    """
+    Valida se a política de cancelamento é real e substantiva.
+    Rejeita placeholders como 'teste', 'test', strings genéricas ou muito curtas.
+    """
+    if not text:
+        return False
+    cleaned = text.strip()
+    if len(cleaned) < 15:
+        return False
+    lower = cleaned.lower()
+    placeholders = {
+        "teste", "test", "testing", "asdf", "qwerty", "placeholder",
+        "regras", "regra", "a definir", "padrao", "padrão", "sem regras",
+        "nenhuma", "nao informado", "não informado", "cancelamento",
+        "politica", "política", "sem regra", "n/a", "qualquer"
+    }
+    if lower in placeholders:
+        return False
+    words = [w for w in re.split(r"\s+", lower) if w]
+    if len(words) < 2:
+        return False
+    if all(w in placeholders for w in words):
+        return False
+    # Rejeitar strings com caracteres essencialmente repetidos
+    if len(set(lower.replace(" ", ""))) < 4:
+        return False
+    return True
+
+
 @router.get("/venues/current/checklist", response_model=PublicationChecklistResponse)
 async def get_publication_checklist(
     venue_id: Optional[str] = Query(None),
@@ -1393,8 +1424,8 @@ async def get_publication_checklist(
     # 7. Preços definidos (pelo menos uma quadra com tarifa > 0)
     has_pricing = any(c.default_hourly_rate > 0 for c in courts)
 
-    # 8. Regras de cancelamento (mínimo 3 caracteres para regras válidas)
-    has_cancellation = bool(venue.cancellation_rules and len(venue.cancellation_rules.strip()) >= 3)
+    # 8. Regras de cancelamento (política real e substantiva, sem placeholders como 'teste')
+    has_cancellation = is_valid_cancellation_policy(venue.cancellation_rules)
 
     # 9. Método de pagamento disponível (Mercado Pago ou Presencial)
     has_payment = True  # Presencial é sempre aceito por padrão
@@ -1459,7 +1490,7 @@ async def get_publication_checklist(
         {
             "id": "cancellation_policy",
             "title": "Política de cancelamento configurada",
-            "description": "Regras claras sobre prazos e reembolso em cancelamentos.",
+            "description": "Regras claras sobre prazos e reembolso em cancelamentos (mínimo 15 caracteres, sem termos de teste).",
             "completed": has_cancellation,
             "action_tab": "rules",
             "required": True,

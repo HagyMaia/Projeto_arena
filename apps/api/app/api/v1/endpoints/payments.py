@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -292,10 +292,13 @@ async def mercadopago_webhook(
         return {"status": "ignored", "reason": "no_payment_id"}
 
     # 1. Validação de assinatura se configurada
-    if not MercadoPagoService.verify_webhook_signature(x_signature, x_request_id, str(mp_payment_id)):
-        logger.warning(f"Assinatura inválida no webhook Mercado Pago para {mp_payment_id}")
-        if settings.is_production or not settings.MERCADOPAGO_SANDBOX:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Assinatura inválida do webhook Mercado Pago.")
+    if x_signature is not None or settings.MERCADOPAGO_WEBHOOK_SECRET:
+        if not MercadoPagoService.verify_webhook_signature(x_signature, x_request_id, str(mp_payment_id)):
+            logger.warning(f"Assinatura inválida no webhook Mercado Pago para {mp_payment_id}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Assinatura inválida do webhook Mercado Pago."
+            )
 
     # 2. Log de auditoria
     event_log = PaymentEventLog(
@@ -346,19 +349,52 @@ async def mercadopago_webhook(
     mp_status = payment_info.get("status")
 
     if mp_status in ("approved", "accredited"):
-        # Validar moeda e valor oficial
+        # Validar moeda oficial BRL
         currency = payment_info.get("currency_id")
         if currency and currency != "BRL":
             logger.error(f"Webhook: moeda inválida {currency} para pagamento {mp_payment_id}")
             return {"status": "currency_mismatch", "booking_id": booking.id}
 
-        trans_amount = Decimal(str(payment_info.get("transaction_amount", 0)))
-        if abs(trans_amount - booking.total_amount) > Decimal("0.05"):
-            logger.error(f"Webhook: divergência de valor para {mp_payment_id}: recebido {trans_amount}, esperado {booking.total_amount}")
+        # Validar recebedor (collector_id) e isolamento multi-tenant
+        collector_id = payment_info.get("collector_id")
+        venue_acc = booking.court.venue.payment_account if (booking.court and booking.court.venue) else None
+        if venue_acc and venue_acc.mp_user_id and collector_id:
+            if str(collector_id) != str(venue_acc.mp_user_id):
+                logger.error(f"Webhook: recebedor incompatível para {mp_payment_id}: recebido {collector_id}, esperado {venue_acc.mp_user_id}")
+                payment.status = "RECEIVER_MISMATCH"
+                await db.commit()
+                return {"status": "receiver_mismatch", "booking_id": booking.id}
+
+        # Validar isolamento de ambiente (Sandbox vs LIVE)
+        live_mode = payment_info.get("live_mode")
+        if live_mode is not None:
+            if settings.MERCADOPAGO_SANDBOX and live_mode is True:
+                logger.error(f"Webhook: transação LIVE recebida em ambiente configurado como Sandbox: {mp_payment_id}")
+                payment.status = "ENVIRONMENT_MISMATCH"
+                await db.commit()
+                return {"status": "environment_mismatch", "booking_id": booking.id}
+            if not settings.MERCADOPAGO_SANDBOX and live_mode is False:
+                logger.error(f"Webhook: transação SANDBOX recebida em ambiente configurado como Produção: {mp_payment_id}")
+                payment.status = "ENVIRONMENT_MISMATCH"
+                await db.commit()
+                return {"status": "environment_mismatch", "booking_id": booking.id}
+
+        # Comparação financeira exata em centavos inteiros (sem tolerância de R$0,05)
+        expected_cents = int(round(Decimal(str(booking.total_amount)) * 100))
+        received_cents = int(round(Decimal(str(payment_info.get("transaction_amount", 0))) * 100))
+        if expected_cents != received_cents:
+            logger.error(f"Webhook: divergência monetária exata para {mp_payment_id}: recebido {received_cents} centavos, esperado {expected_cents} centavos")
             payment.status = "AMOUNT_MISMATCH"
             await db.commit()
             return {"status": "amount_mismatch", "booking_id": booking.id}
-        # Tratar caso de pagamento aprovado após expiração ou cancelamento
+
+        # 1. Advisory Lock Transacional por quadra no PostgreSQL para serializar confirmação ACID
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
+            {"lock_key": f"court_occupancy_{booking.court_id}"}
+        )
+
+        # 2. Tratar caso de pagamento aprovado após expiração ou cancelamento (Pagamento Tardio)
         now = datetime.now(timezone.utc)
         if booking.status == "CANCELLED" or (booking.expires_at and booking.expires_at < now and booking.status != "CONFIRMED"):
             logger.warning(f"Pagamento recebido após expiração para reserva {booking.id}. Gerando pendência persistida de reconciliação.")
@@ -380,6 +416,36 @@ async def mercadopago_webhook(
             db.add(recon_log)
             await db.commit()
             return {"status": "pending_reconciliation", "booking_id": booking.id, "payment_id": payment.id}
+
+        # 3. Prevenção estrita de Double Booking: verificar se não há outra reserva CONFIRMED no mesmo horário
+        conflict_stmt = select(Booking).where(
+            Booking.court_id == booking.court_id,
+            Booking.id != booking.id,
+            Booking.status == "CONFIRMED",
+            Booking.start_time < booking.end_time,
+            Booking.end_time > booking.start_time
+        )
+        conflict_res = await db.execute(conflict_stmt)
+        conflict = conflict_res.scalar_one_or_none()
+        if conflict:
+            logger.error(f"Conflito de horário detectado: slot já reservado por {conflict.id}. Isolando reserva {booking.id} para reconciliação/estorno.")
+            payment.status = "PENDING_RECONCILIATION"
+            booking.status = "CANCELLED"
+            booking.payment_status = "PENDING_RECONCILIATION"
+            conflict_log = PaymentEventLog(
+                booking_id=booking.id,
+                payment_id=payment.id,
+                provider_event_id=str(mp_payment_id),
+                event_type="SLOT_CONFLICT_PENDING_RECONCILIATION",
+                payload=json.dumps({
+                    "conflicting_booking_id": conflict.id,
+                    "reason": "Conflito concorrente de horário com reserva já confirmada"
+                }),
+                status="SUCCESS"
+            )
+            db.add(conflict_log)
+            await db.commit()
+            return {"status": "slot_conflict_pending_reconciliation", "booking_id": booking.id}
 
         # Confirmação oficial atômica
         payment.status = "PAID"
@@ -474,13 +540,28 @@ async def get_payment_status(
             # Verificar se foi aprovado no gateway oficial usando o token da arena
             info = await MercadoPagoService.fetch_payment_from_gateway(payment.mp_payment_id, access_token=venue_token)
             if info and info.get("status") in ("approved", "accredited"):
-                trans_amount = Decimal(str(info.get("transaction_amount", 0)))
-                if abs(trans_amount - booking.total_amount) <= Decimal("0.05"):
-                    booking.status = "CONFIRMED"
-                    booking.payment_status = "PAID"
-                    payment.status = "PAID"
-                    payment.paid_at = now
-                    await db.commit()
+                expected_cents = int(round(Decimal(str(booking.total_amount)) * 100))
+                received_cents = int(round(Decimal(str(info.get("transaction_amount", 0))) * 100))
+                if expected_cents == received_cents:
+                    # Travar quadra com advisory lock antes de confirmar
+                    await db.execute(
+                        text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
+                        {"lock_key": f"court_occupancy_{booking.court_id}"}
+                    )
+                    conflict_q = select(Booking).where(
+                        Booking.court_id == booking.court_id,
+                        Booking.id != booking.id,
+                        Booking.status == "CONFIRMED",
+                        Booking.start_time < booking.end_time,
+                        Booking.end_time > booking.start_time
+                    )
+                    conflict_res = await db.execute(conflict_q)
+                    if not conflict_res.scalar_one_or_none():
+                        booking.status = "CONFIRMED"
+                        booking.payment_status = "PAID"
+                        payment.status = "PAID"
+                        payment.paid_at = now
+                        await db.commit()
 
     is_confirmed = (booking.status == "CONFIRMED" and booking.payment_status == "PAID")
     voucher = f"AG-{booking.id[:8].upper()}" if is_confirmed else None
@@ -555,6 +636,11 @@ async def cancel_pending_payment(
 
     # Se possui pagamento pendente com MP ID, cancelar no gateway oficial
     payment = booking.payment
+    if booking.court_id:
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
+            {"lock_key": f"court_occupancy_{booking.court_id}"}
+        )
     if payment and payment.mp_payment_id:
         venue_token = None
         if booking.court and booking.court.venue and booking.court.venue.payment_account:
@@ -1330,7 +1416,9 @@ async def get_manager_financial_overview(
             "end_time": b.end_time.isoformat() if b else None,
             "paid_at": p.paid_at.isoformat() if p.paid_at else None,
             "created_at": p.created_at.isoformat() if p.created_at else None,
-            "mp_payment_id": p.mp_payment_id
+            "mp_payment_id": p.mp_payment_id,
+            "is_simulated": bool(("arenago-pix-" in (p.pix_code or "")) or (p.mp_payment_id and any(k in p.mp_payment_id for k in ("mock_", "mp_pix_", "mp_test_")))),
+            "is_sandbox": bool(settings.MERCADOPAGO_SANDBOX)
         })
 
     return {

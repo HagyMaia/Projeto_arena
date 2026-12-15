@@ -460,12 +460,12 @@ class MercadoPagoService:
     ) -> bool:
         """
         Valida a assinatura criptográfica do webhook do Mercado Pago (ts e v1 HMAC-SHA256).
-        Se em sandbox e sem secret configurado, permite para testes controlados.
+        Garante integridade e autenticidade da requisição notificada.
         """
         secret = settings.MERCADOPAGO_WEBHOOK_SECRET
         if not secret:
-            # Em desenvolvimento/sandbox sem secret configurado, permite consulta direta da transação
-            return True
+            # Sem secret configurado: aceita apenas se nenhuma assinatura foi reivindicada
+            return x_signature_header is None
 
         if not x_signature_header:
             return False

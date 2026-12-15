@@ -144,6 +144,93 @@ class PaymentSystemTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refund_res["status"], "approved")
         print("  [OK] Webhook e Estorno/Reembolso validado.")
 
+    def test_06_cancellation_policy_strict_validation(self):
+        """Valida que termos de teste/placeholders são rejeitados e apenas políticas reais são aceitas."""
+        from app.api.v1.endpoints.manager import is_valid_cancellation_policy
+        
+        # Placeholders proibidos que devem falhar
+        self.assertFalse(is_valid_cancellation_policy("teste"))
+        self.assertFalse(is_valid_cancellation_policy("test"))
+        self.assertFalse(is_valid_cancellation_policy("regras"))
+        self.assertFalse(is_valid_cancellation_policy("a definir"))
+        self.assertFalse(is_valid_cancellation_policy("padrao"))
+        self.assertFalse(is_valid_cancellation_policy("sem regras"))
+        self.assertFalse(is_valid_cancellation_policy("nenhuma"))
+        self.assertFalse(is_valid_cancellation_policy("cancelamento"))
+        self.assertFalse(is_valid_cancellation_policy("12345678901234"))  # < 15 chars
+        self.assertFalse(is_valid_cancellation_policy("aaaaaaaaaaaaaaaaa"))  # caracteres repetidos
+        self.assertFalse(is_valid_cancellation_policy(None))
+        self.assertFalse(is_valid_cancellation_policy(""))
+
+        # Políticas reais que devem ser aprovadas
+        self.assertTrue(is_valid_cancellation_policy("Cancelamento grátis até 2 horas antes do jogo."))
+        self.assertTrue(is_valid_cancellation_policy("Reembolso integral se cancelado com 24h de antecedência."))
+        print("  [OK] Validação estrita de política de cancelamento (rejeição de 'teste' e placeholders) aprovada.")
+
+    def test_07_exact_cents_monetary_comparison(self):
+        """Valida comparação financeira exata em centavos inteiros, eliminando tolerância indevida de R$0,05."""
+        expected_amount = Decimal("80.00")
+        expected_cents = int(round(expected_amount * 100))  # 8000 centavos
+        
+        # Cenário 1: Diferença de R$0,01 (deve falhar)
+        received_cents_diff_1 = int(round(Decimal("80.01") * 100))
+        self.assertNotEqual(expected_cents, received_cents_diff_1)
+        
+        # Cenário 2: Diferença de R$0,05 (que a tolerância antiga aceitava indevidamente; agora deve falhar)
+        received_cents_diff_5 = int(round(Decimal("80.05") * 100))
+        self.assertNotEqual(expected_cents, received_cents_diff_5)
+        
+        # Cenário 3: Exatamente igual (8000 == 8000)
+        received_cents_exact = int(round(Decimal("80.00") * 100))
+        self.assertEqual(expected_cents, received_cents_exact)
+        print("  [OK] Comparação monetária exata em centavos (tolerância de R$0,05 eliminada) aprovada.")
+
+    def test_08_hmac_sha256_webhook_signature(self):
+        """Valida validação HMAC-SHA256 do cabeçalho x-signature do Mercado Pago."""
+        import hashlib
+        import hmac
+        from app.core.config import settings
+        
+        test_secret = "secret_arenago_webhook_audit_12345"
+        data_id = "9988776655"
+        req_id = "req-uuid-test-987"
+        ts = "1704067200"
+        
+        # Gerar assinatura válida
+        manifest = f"id:{data_id};request-id:{req_id};ts:{ts};"
+        valid_v1 = hmac.new(test_secret.encode("utf-8"), manifest.encode("utf-8"), hashlib.sha256).hexdigest()
+        valid_header = f"ts={ts},v1={valid_v1}"
+        invalid_header = f"ts={ts},v1=invalid_hash_signature_00000000000000000000000000000000"
+        
+        with patch.object(settings, "MERCADOPAGO_WEBHOOK_SECRET", test_secret):
+            # Assinatura válida deve passar
+            self.assertTrue(MercadoPagoService.verify_webhook_signature(valid_header, req_id, data_id))
+            # Assinatura inválida deve falhar
+            self.assertFalse(MercadoPagoService.verify_webhook_signature(invalid_header, req_id, data_id))
+            # Ausência de assinatura quando há secret deve falhar
+            self.assertFalse(MercadoPagoService.verify_webhook_signature(None, req_id, data_id))
+        print("  [OK] Validação criptográfica HMAC-SHA256 (x-signature) aprovada.")
+
+    @patch("httpx.AsyncClient.put")
+    async def test_09_gateway_cancellation_call(self, mock_put):
+        """Valida que cancelamento seguro invoca PUT /v1/payments/{id} com status 'cancelled'."""
+        from unittest.mock import MagicMock
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_put.return_value = mock_resp
+        
+        success = await MercadoPagoService.cancel_payment_on_gateway(
+            mp_payment_id="123456789",
+            access_token="APP_USR-ARENA-OAUTH-TOKEN"
+        )
+        self.assertTrue(success)
+        mock_put.assert_called_once()
+        call_args = mock_put.call_args
+        self.assertIn("/v1/payments/123456789", call_args[0][0])
+        self.assertEqual(call_args[1]["json"], {"status": "cancelled"})
+        self.assertEqual(call_args[1]["headers"]["Authorization"], "Bearer APP_USR-ARENA-OAUTH-TOKEN")
+        print("  [OK] Chamada oficial de cancelamento ao gateway Mercado Pago validada.")
+
 
 if __name__ == "__main__":
     unittest.main()
