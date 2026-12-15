@@ -15,6 +15,7 @@ logger = logging.getLogger("arenago")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings.validate_production_security()
     logger.info("Inicializando ArenaGo API...")
     # Criação das tabelas do banco
     async with engine.begin() as conn:
@@ -31,6 +32,7 @@ async def lifespan(app: FastAPI):
             await conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS mp_preference_id VARCHAR(100);"))
             await conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100);"))
             await conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS gateway_fee NUMERIC(10, 2) DEFAULT 0;"))
+            await conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS live_mode BOOLEAN DEFAULT FALSE;"))
             await conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS card_brand VARCHAR(50);"))
             await conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS card_last_four VARCHAR(4);"))
             await conn.execute(text("ALTER TABLE payments ADD COLUMN IF NOT EXISTS payer_name VARCHAR(255);"))

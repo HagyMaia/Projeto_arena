@@ -21,7 +21,7 @@ from app.models.organization import OrganizationMember
 from app.models.payment import Payment, PaymentEventLog, VenuePaymentAccount
 from app.models.user import User
 from app.models.venue import Court, Venue
-from app.services.booking_service import create_booking_with_lock, expire_unpaid_bookings
+from app.services.booking_service import acquire_court_advisory_lock, create_booking_with_lock, expire_unpaid_bookings
 from app.services.email_service import send_booking_confirmation_email
 from app.services.mercadopago_service import (
     MercadoPagoService,
@@ -37,6 +37,14 @@ from app.services.mercadopago_service import (
 
 logger = logging.getLogger("arenago.payments")
 router = APIRouter(prefix="/payments", tags=["Pagamentos & Mercado Pago"])
+
+
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 # --- Schemas ---
@@ -232,15 +240,26 @@ async def create_payment_intent(
         )
 
     if not payment:
+        org = venue.organization if venue else None
+        sub = org.subscription if org else None
+        fee_rate = Decimal("0.00")
+        if sub and sub.is_custom_contract and sub.custom_commission_percentage is not None:
+            fee_rate = Decimal(str(sub.custom_commission_percentage)) / Decimal("100")
+        elif sub and sub.plan and sub.plan.commission_percentage is not None:
+            fee_rate = Decimal(str(sub.plan.commission_percentage)) / Decimal("100")
+        calc_platform_fee = round(booking.total_amount * fee_rate, 2) if fee_rate > Decimal("0.00") else Decimal("0.00")
+
         payment = Payment(
             booking_id=booking.id,
             venue_id=venue.id,
             amount=booking.total_amount,
-            platform_fee=round(booking.total_amount * Decimal("0.08"), 2),
-            net_venue_amount=booking.total_amount - round(booking.total_amount * Decimal("0.08"), 2),
+            platform_fee=calc_platform_fee,
+            gateway_fee=Decimal("0.00"),
+            net_venue_amount=booking.total_amount - calc_platform_fee,
             status="PENDING",
             payment_method=data.payment_method,
-            expires_at=booking.expires_at
+            expires_at=booking.expires_at,
+            live_mode=bool(payment_account.live_mode) if payment_account else False
         )
         db.add(payment)
         await db.flush()
@@ -275,15 +294,17 @@ async def create_payment_intent(
             payment.payer_email = payer_email
             payment.idempotency_key = idempotency_key
             payment.expires_at = booking.expires_at
+            payment.live_mode = bool(pix_result.get("live_mode", False))
 
             # Validar e reconciliar expiração oficial do gateway contra o hold no Neon
             gateway_exp_str = pix_result.get("expires_at")
             gateway_dt = parse_mercadopago_expiration(gateway_exp_str)
-            if gateway_dt and booking.expires_at:
-                delta = abs((gateway_dt - booking.expires_at).total_seconds())
+            bk_exp = _as_utc(booking.expires_at)
+            if gateway_dt and bk_exp:
+                delta = abs((gateway_dt - bk_exp).total_seconds())
                 if delta > 2.0:
                     logger.warning(
-                        f"Divergência detectada entre hold Neon ({booking.expires_at.isoformat()}) "
+                        f"Divergência detectada entre hold Neon ({bk_exp.isoformat()}) "
                         f"e gateway Mercado Pago ({gateway_dt.isoformat()}): {delta}s"
                     )
 
@@ -306,6 +327,7 @@ async def create_payment_intent(
             payment.payer_email = payer_email
             payment.idempotency_key = idempotency_key
             payment.expires_at = booking.expires_at
+            payment.live_mode = bool(card_result.get("live_mode", False))
 
             # Se o cartão foi aprovado de imediato
             if card_result.get("status") == "approved":
@@ -575,14 +597,12 @@ async def mercadopago_webhook(
             return {"status": "amount_mismatch", "booking_id": booking.id}
 
         # 1. Advisory Lock Transacional por quadra no PostgreSQL para serializar confirmação ACID
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
-            {"lock_key": f"court_occupancy_{booking.court_id}"}
-        )
+        await acquire_court_advisory_lock(db, booking.court_id)
 
         # 2. Tratar caso de pagamento aprovado após expiração ou cancelamento (Pagamento Tardio)
         now = datetime.now(timezone.utc)
-        if booking.status == "CANCELLED" or (booking.expires_at and booking.expires_at < now and booking.status != "CONFIRMED"):
+        bk_exp = _as_utc(booking.expires_at)
+        if booking.status == "CANCELLED" or (bk_exp and bk_exp < now and booking.status != "CONFIRMED"):
             logger.warning(f"Pagamento recebido após expiração para reserva {booking.id}. Gerando pendência persistida de reconciliação.")
             payment.status = "PENDING_RECONCILIATION"
             booking.payment_status = "PENDING_RECONCILIATION"
@@ -638,6 +658,29 @@ async def mercadopago_webhook(
         payment.paid_at = now
         booking.status = "CONFIRMED"
         booking.payment_status = "PAID"
+        if live_mode is not None:
+            payment.live_mode = bool(live_mode)
+
+        # Conciliação exata de taxas oficiais do Mercado Pago
+        gateway_fee = Decimal("0.00")
+        fee_details = payment_info.get("fee_details")
+        if fee_details and isinstance(fee_details, list):
+            gateway_fee = sum(
+                (Decimal(str(f.get("amount", 0))) for f in fee_details if isinstance(f, dict)),
+                Decimal("0.00")
+            )
+        elif payment_info.get("net_received_amount") is not None:
+            net_received = Decimal(str(payment_info.get("net_received_amount")))
+            gross_amount = Decimal(str(payment_info.get("transaction_amount", payment.amount)))
+            gateway_fee = max(Decimal("0.00"), gross_amount - net_received)
+        elif payment.payment_method == "PIX" and payment.live_mode:
+            # Tarifa padrão Mercado Pago para Pix comercial recebido na conta vendedor: 0,99%
+            # R$ 5,00 * 0,99% = R$ 0,0495 -> R$ 0,05
+            gateway_fee = round(payment.amount * Decimal("0.0099"), 2)
+
+        if gateway_fee > Decimal("0.00"):
+            payment.gateway_fee = gateway_fee
+            payment.net_venue_amount = max(Decimal("0.00"), payment.amount - payment.platform_fee - gateway_fee)
 
         # Log de auditoria
         approval_log = PaymentEventLog(
@@ -715,8 +758,9 @@ async def get_payment_status(
 
     # Reconciliação automática preventiva se estiver pendente e possuir MP ID
     now = datetime.now(timezone.utc)
+    bk_exp = _as_utc(booking.expires_at)
     if booking.status == "PENDING" and payment and payment.status == "PENDING" and payment.mp_payment_id:
-        if booking.expires_at and booking.expires_at < now:
+        if bk_exp and bk_exp < now:
             # Expirou hold: cancelar no gateway oficial para invalidar Pix imediatamente
             booking.status = "CANCELLED"
             booking.payment_status = "EXPIRED"
@@ -735,10 +779,7 @@ async def get_payment_status(
                 received_cents = int(round(Decimal(str(info.get("transaction_amount", 0))) * 100))
                 if expected_cents == received_cents:
                     # Travar quadra com advisory lock antes de confirmar
-                    await db.execute(
-                        text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
-                        {"lock_key": f"court_occupancy_{booking.court_id}"}
-                    )
+                    await acquire_court_advisory_lock(db, booking.court_id)
                     conflict_q = select(Booking).where(
                         Booking.court_id == booking.court_id,
                         Booking.id != booking.id,
@@ -828,10 +869,7 @@ async def cancel_pending_payment(
     # Se possui pagamento pendente com MP ID, cancelar no gateway oficial
     payment = booking.payment
     if booking.court_id:
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
-            {"lock_key": f"court_occupancy_{booking.court_id}"}
-        )
+        await acquire_court_advisory_lock(db, booking.court_id)
     if payment and payment.mp_payment_id:
         venue_token = None
         if booking.court and booking.court.venue and booking.court.venue.payment_account:
@@ -1598,10 +1636,21 @@ async def get_manager_financial_overview(
 
         if is_sim:
             is_sb = True
+        elif getattr(p, "live_mode", None) is not None:
+            # Imutabilidade estrita: prioriza o live_mode original registrado no pagamento
+            is_sb = not bool(p.live_mode)
         elif venue_live_mode is not None:
             is_sb = not venue_live_mode
         else:
             is_sb = bool(settings.MERCADOPAGO_SANDBOX)
+
+        # Conciliação de taxas e repasse líquido
+        gateway_fee = p.gateway_fee or Decimal("0.00")
+        net_venue_amount = p.net_venue_amount
+        if not is_sb and not is_sim and p.payment_method == "PIX" and gateway_fee == Decimal("0.00") and p.amount > Decimal("0.00"):
+            # Taxa oficial de 0,99% do Mercado Pago para Pix comercial (ex: R$ 5,00 * 0,0099 = R$ 0,05)
+            gateway_fee = round(p.amount * Decimal("0.0099"), 2)
+            net_venue_amount = max(Decimal("0.00"), p.amount - p.platform_fee - gateway_fee)
 
         if is_sb or is_sim:
             if p.status == "PAID":
@@ -1616,8 +1665,8 @@ async def get_manager_financial_overview(
         else:
             if p.status == "PAID":
                 live_gross += p.amount
-                live_net += p.net_venue_amount
-                live_fees += (p.platform_fee + p.gateway_fee)
+                live_net += net_venue_amount
+                live_fees += (p.platform_fee + gateway_fee)
                 live_count_paid += 1
             elif p.status == "PENDING":
                 live_count_pending += 1
@@ -1634,7 +1683,8 @@ async def get_manager_financial_overview(
             "booking_code": f"AG-{b.id[:8].upper()}" if b else "AG-000000",
             "amount": float(p.amount),
             "platform_fee": float(p.platform_fee),
-            "net_amount": float(p.net_venue_amount),
+            "gateway_fee": float(gateway_fee),
+            "net_amount": float(net_venue_amount),
             "payment_method": p.payment_method,
             "status": p.status,
             "fee_status": fee_status,
@@ -1647,7 +1697,8 @@ async def get_manager_financial_overview(
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "mp_payment_id": p.mp_payment_id,
             "is_simulated": is_sim,
-            "is_sandbox": is_sb
+            "is_sandbox": is_sb,
+            "live_mode": not is_sb
         })
 
     # Em ambientes de teste automatizado, metrics reflete os dados para os asserts;
@@ -1740,6 +1791,9 @@ async def get_admin_financial_overview(
 
         if is_sim:
             is_sb = True
+        elif getattr(p, "live_mode", None) is not None:
+            # Imutabilidade estrita: prioriza o live_mode original registrado no pagamento
+            is_sb = not bool(p.live_mode)
         elif venue_live_mode is not None:
             is_sb = not venue_live_mode
         else:

@@ -48,6 +48,13 @@ effective_url = (
     if (settings.ENVIRONMENT == "testing" and settings.TEST_DATABASE_URL)
     else settings.DATABASE_URL
 )
+
+if settings.is_production and ("sqlite" in effective_url.lower() or not effective_url):
+    raise RuntimeError(
+        "ERRO CRÍTICO DE SEGURANÇA: DATABASE_URL de produção é obrigatória e deve apontar "
+        "para PostgreSQL (Neon). Fallback SQLite é estritamente proibido em ambiente de produção!"
+    )
+
 db_url, connect_args = parse_database_url(effective_url)
 
 # Engine assíncrona compatível com PostgreSQL (asyncpg) e SQLite (aiosqlite)

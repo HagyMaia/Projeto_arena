@@ -1363,6 +1363,7 @@ export interface ManagerFinancialOverview {
     booking_code: string;
     amount: number;
     platform_fee: number;
+    gateway_fee?: number;
     net_amount: number;
     payment_method: string;
     status: string;
@@ -1375,6 +1376,9 @@ export interface ManagerFinancialOverview {
     paid_at?: string;
     created_at: string;
     mp_payment_id?: string;
+    is_simulated?: boolean;
+    is_sandbox?: boolean;
+    live_mode?: boolean;
   }[];
 }
 

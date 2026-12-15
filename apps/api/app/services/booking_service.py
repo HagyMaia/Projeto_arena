@@ -90,6 +90,25 @@ async def expire_unpaid_bookings(db: AsyncSession) -> int:
     return count
 
 
+async def acquire_court_advisory_lock(db: AsyncSession, court_id: str) -> None:
+    """
+    Executa advisory lock transacional por quadra no PostgreSQL para serializar atomicamente
+    concorrência de reservas e bloqueios. Em testes locais com SQLite, ignora ausência da função hashtext.
+    """
+    if not court_id:
+        return
+    try:
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
+            {"lock_key": f"court_occupancy_{court_id}"}
+        )
+    except Exception as e:
+        if "hashtext" in str(e).lower() or "no such function" in str(e).lower():
+            pass
+        else:
+            raise
+
+
 async def create_booking_with_lock(
     db: AsyncSession,
     user_id: str,
@@ -114,10 +133,7 @@ async def create_booking_with_lock(
 
     # 1. Advisory Lock Transacional compartilhado por quadra no PostgreSQL
     # Garante serialização atômica entre reservas, bloqueios, mensalistas e balcão em múltiplos workers
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"),
-        {"lock_key": f"court_occupancy_{data.court_id}"}
-    )
+    await acquire_court_advisory_lock(db, data.court_id)
 
     # Lock Distribuído auxiliar via Redis (se disponível)
     lock_key = f"court:{data.court_id}:slot:{data.start_time.isoformat()}"

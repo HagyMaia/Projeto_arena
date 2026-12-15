@@ -16,6 +16,7 @@ from app.models.payment import Payment, PaymentEventLog
 from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
+from app.services.booking_service import acquire_court_advisory_lock
 from app.services.operating_hours_service import (
     generate_operational_hourly_slots,
     get_venue_day_operating_hours,
@@ -527,8 +528,7 @@ async def create_court_block(
         )
 
     # 0. Controle de concorrência transacional compartilhado por quadra (Advisory Lock)
-    lock_key = f"court_occupancy_{court_id}"
-    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:lock_key));"), {"lock_key": lock_key})
+    await acquire_court_advisory_lock(db, court_id)
 
     # 1. Validar se há reservas confirmadas ou pendentes no intervalo
     now = datetime.now(timezone.utc)

@@ -55,6 +55,7 @@ class Payment(Base):
     payment_method = Column(String(30), nullable=False) # PIX, CREDIT_CARD, CASH_AT_VENUE
     pix_qr_code = Column(Text, nullable=True)
     pix_code = Column(Text, nullable=True)
+    live_mode = Column(Boolean, default=False, nullable=True, index=True)
 
     card_brand = Column(String(50), nullable=True)
     card_last_four = Column(String(4), nullable=True)

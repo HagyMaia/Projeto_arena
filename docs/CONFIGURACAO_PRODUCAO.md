@@ -83,7 +83,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES=1440
 
 # 3. Banco de Dados PostgreSQL (Neon Serverless)
 # Utilize a string com sslmode=require e o endpoint pooled para alta concorrência
-DATABASE_URL=postgresql+asyncpg://neondb_owner:npg_gS19DksjXfha@ep-orange-glade-a44ebj0z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require
+DATABASE_URL=postgresql+asyncpg://neondb_owner:SUA_SENHA_NEON_AQUI@ep-orange-glade-a44ebj0z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require
 
 # 4. Gateway Mercado Pago (Credenciais de Produção da Plataforma)
 # Obtidas em https://www.mercadopago.com.br/developers/panel/app

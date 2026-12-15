@@ -66,11 +66,16 @@ class Settings(BaseSettings):
 
     @property
     def is_production(self) -> bool:
-        return self.ENVIRONMENT.lower() in ("production", "prod")
+        return self.ENVIRONMENT.lower() in ("production", "prod", "staging")
 
     def validate_production_security(self) -> None:
         """Valida que configurações inseguras não estejam ativas em produção comercial."""
         if self.is_production:
+            if not self.DATABASE_URL or "sqlite" in self.DATABASE_URL.lower():
+                raise RuntimeError(
+                    "ERRO CRÍTICO DE SEGURANÇA: DATABASE_URL de produção é obrigatória e deve apontar "
+                    "para PostgreSQL (Neon). Fallback SQLite é estritamente proibido em ambiente de produção!"
+                )
             if not self.SECRET_KEY or self.SECRET_KEY == "arenago_super_jwt_secret_key_change_in_production":
                 raise RuntimeError("ERRO CRÍTICO DE SEGURANÇA: SECRET_KEY padrão não permitida em ambiente de produção!")
             if not self.MERCADOPAGO_ACCESS_TOKEN and not self.MERCADOPAGO_SANDBOX:

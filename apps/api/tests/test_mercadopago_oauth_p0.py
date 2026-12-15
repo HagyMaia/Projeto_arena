@@ -42,8 +42,9 @@ class TestMercadoPagoOAuthP0(unittest.IsolatedAsyncioTestCase):
     """
 
     async def asyncSetUp(self):
-        from app.core.database import engine
-        await engine.dispose()
+        from app.core.database import engine, Base
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
         self.transport = ASGITransport(app=app)
         self.client = AsyncClient(transport=self.transport, base_url="http://testserver")
 

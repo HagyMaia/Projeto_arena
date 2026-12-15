@@ -91,6 +91,7 @@ export default function ManagerDashboardPage() {
   const [paymentAccount, setPaymentAccount] = useState<ManagerPaymentAccount | null>(null);
   const [financialLoading, setFinancialLoading] = useState(false);
   const [financialFilter, setFinancialFilter] = useState<string>("ALL");
+  const [financialError, setFinancialError] = useState<string | null>(null);
   const [refundLoadingId, setRefundLoadingId] = useState<string | null>(null);
 
   const [currentDate, setCurrentDate] = useState<string>(() => {
@@ -276,40 +277,29 @@ export default function ManagerDashboardPage() {
     const targetVenueId = venueId || selectedVenueId || (managerVenues[0]?.id);
     setFinancialLoading(true);
     try {
-      const [overview, account] = await Promise.all([
-        api.getManagerFinancialOverview(targetVenueId, financialFilter !== "ALL" ? financialFilter : undefined).catch(() => null),
-        api.getManagerPaymentAccount(targetVenueId).catch(() => null)
+      const [overviewRes, accountRes] = await Promise.allSettled([
+        api.getManagerFinancialOverview(targetVenueId, financialFilter !== "ALL" ? financialFilter : undefined),
+        api.getManagerPaymentAccount(targetVenueId)
       ]);
-      if (overview) {
-        setFinancialOverview(overview);
+
+      if (overviewRes.status === "fulfilled") {
+        setFinancialOverview(overviewRes.value);
+        setFinancialError(null);
       } else {
-        setFinancialOverview({
-          metrics: {
-            gross_revenue: 0.0,
-            net_revenue: 0.0,
-            platform_fees: 0.0,
-            count_paid: 0,
-            count_pending: 0,
-            count_refunded: 0,
-            total_transactions: 0
-          },
-          transactions: []
-        });
+        const errorMsg = overviewRes.reason?.message || "Não foi possível carregar os dados financeiros do servidor.";
+        console.error("Falha ao obter overview financeiro:", overviewRes.reason);
+        setFinancialError(errorMsg);
+        // Não sobrescreve com faturamento zerado falso se o servidor falhar
       }
 
-      if (account) {
-        setPaymentAccount(account);
+      if (accountRes.status === "fulfilled") {
+        setPaymentAccount(accountRes.value);
       } else {
-        setPaymentAccount({
-          connected: false,
-          account_name: "",
-          account_email: "",
-          public_key: "",
-          live_mode: false,
-        });
+        console.warn("Falha ao obter conta Mercado Pago:", accountRes.reason);
       }
-    } catch (e) {
-      console.warn("Falha ao carregar dados financeiros:", e);
+    } catch (e: any) {
+      console.error("Falha inesperada ao carregar dados financeiros:", e);
+      setFinancialError(e?.message || "Falha inesperada de comunicação.");
     } finally {
       setFinancialLoading(false);
     }
@@ -1220,6 +1210,27 @@ export default function ManagerDashboardPage() {
             </div>
           </div>
 
+          {/* Alerta de erro na sincronização financeira */}
+          {financialError && (
+            <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-900 dark:text-rose-200">
+              <div className="flex items-center gap-3">
+                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
+                <div>
+                  <p className="text-xs font-bold">Falha ao sincronizar dados com o servidor financeiro</p>
+                  <p className="text-[11px] text-rose-600 dark:text-rose-300">{financialError} (O faturamento real foi preservado e não foi zerado).</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadFinancialData()}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tentar Novamente</span>
+              </button>
+            </div>
+          )}
+
           {/* CARD 1: CONFIGURAÇÃO DE RECEBIMENTOS (MERCADO PAGO CONNECT OAUTH) */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -1559,10 +1570,10 @@ export default function ManagerDashboardPage() {
                           </td>
                           <td className="px-4 py-3.5 text-right text-slate-500 text-xs">
                             {isPaid ? (
-                              <span>-{formatCurrency(t.platform_fee)}</span>
+                              <span>-{formatCurrency((t.gateway_fee ?? 0) + (t.platform_fee ?? 0))}</span>
                             ) : (
                               <span className="text-slate-400 italic" title="Estimativa de taxa antes da liquidação bancária">
-                                ~{formatCurrency(t.platform_fee)} (est.)
+                                ~{formatCurrency((t.gateway_fee ?? 0) + (t.platform_fee ?? 0))} (est.)
                               </span>
                             )}
                           </td>

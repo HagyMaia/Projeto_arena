@@ -51,8 +51,9 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
     """
 
     async def asyncSetUp(self):
-        from app.core.database import engine
-        await engine.dispose()
+        from app.core.database import engine, Base
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
         self.transport = ASGITransport(app=app)
         self.client = AsyncClient(transport=self.transport, base_url="http://testserver")
 
@@ -318,6 +319,31 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         async with AsyncSessionLocal() as db:
             v_res = await db.execute(select(Venue).limit(1))
             venue = v_res.scalar_one_or_none()
+            if not venue:
+                from app.models.organization import Organization
+                org = Organization(name="Org Test 03")
+                db.add(org)
+                await db.flush()
+                self.created_org_ids.append(org.id)
+                venue = Venue(
+                    organization_id=org.id,
+                    name="Arena Test 03",
+                    slug=f"arena-test-{uuid.uuid4().hex[:6]}",
+                    address_street="Rua Teste",
+                    address_number="100",
+                    neighborhood="Bairro",
+                    city="Manaus",
+                    state="AM",
+                    postal_code="69000-000",
+                    is_published=True,
+                    is_active=True
+                )
+                db.add(venue)
+                await db.flush()
+                self.created_venue_ids.append(venue.id)
+                vpa = VenuePaymentAccount(venue_id=venue.id, status="DISCONNECTED")
+                db.add(vpa)
+                await db.commit()
             self.assertIsNotNone(venue)
             venue_id = venue.id
 
@@ -367,6 +393,38 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 .limit(1)
             )
             court = c_res.scalar_one_or_none()
+            if not court:
+                from app.models.organization import Organization
+                org = Organization(name="Org Test 04")
+                db.add(org)
+                await db.flush()
+                self.created_org_ids.append(org.id)
+                v = Venue(
+                    organization_id=org.id,
+                    name="Arena Test 04",
+                    slug=f"arena-test-{uuid.uuid4().hex[:6]}",
+                    address_street="Rua Teste",
+                    address_number="100",
+                    neighborhood="Bairro",
+                    city="Manaus",
+                    state="AM",
+                    postal_code="69000-000",
+                    is_published=True,
+                    is_active=True
+                )
+                db.add(v)
+                await db.flush()
+                self.created_venue_ids.append(v.id)
+                court = Court(
+                    venue_id=v.id,
+                    name="Quadra 01",
+                    sport_type="BEACH_TENNIS",
+                    surface="SAND",
+                    default_hourly_rate=100.0,
+                    is_active=True
+                )
+                db.add(court)
+                await db.flush()
             self.assertIsNotNone(court)
             court_id = court.id
             venue_id = court.venue_id
