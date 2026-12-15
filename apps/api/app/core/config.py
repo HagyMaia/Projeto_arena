@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     )
     MERCADOPAGO_WEBHOOK_SECRET: str = os.getenv("MERCADOPAGO_WEBHOOK_SECRET", "")
     MERCADOPAGO_SANDBOX: bool = os.getenv("MERCADOPAGO_SANDBOX", "true").lower() in ("true", "1", "yes")
+    LIVE_PILOT_ENABLED: bool = os.getenv("LIVE_PILOT_ENABLED", "false").lower() in ("true", "1", "yes")
     ENCRYPTION_KEY: str = os.getenv("ENCRYPTION_KEY", "")
 
     @property

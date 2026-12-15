@@ -131,15 +131,22 @@ def verify_oauth_state(state: str) -> Optional[Dict[str, str]]:
         return None
 
 
-def format_mercadopago_expiration(exp_val: Any) -> str:
+def format_mercadopago_expiration(exp_val: Any, target_tz: Optional[timezone] = None) -> str:
     """
     Formata data de expiração no formato estrito aceito pela API do Mercado Pago:
-    yyyy-MM-dd'T'HH:mm:ss.000-03:00
-    Evita rejeição HTTP 400 por formato inválido ou microssegundos (ex: .123456+00:00).
+    yyyy-MM-dd'T'HH:mm:ss.000-03:00 (ou offset dinâmico correspondente ao fuso fornecido)
+    Garante sincronismo absoluto com o hold da reserva no Neon:
+    1. Preserva rigorosamente o instante físico UTC original.
+    2. Realiza conversão timezone-aware legítima (.astimezone) sem substituição artificial de offset.
+    3. Normaliza microssegundos (.123456) para exatamente 3 casas decimais (.000) requeridas pelo gateway.
     """
-    if isinstance(exp_val, str):
+    if exp_val is None:
+        dt = datetime.now(timezone.utc) + timedelta(minutes=10)
+    elif isinstance(exp_val, str):
+        cleaned = exp_val.strip()
+        if cleaned.endswith("Z") or cleaned.endswith("z"):
+            cleaned = cleaned[:-1] + "+00:00"
         try:
-            cleaned = exp_val.replace("Z", "+00:00")
             dt = datetime.fromisoformat(cleaned)
         except Exception:
             dt = datetime.now(timezone.utc) + timedelta(minutes=10)
@@ -148,11 +155,50 @@ def format_mercadopago_expiration(exp_val: Any) -> str:
     else:
         dt = datetime.now(timezone.utc) + timedelta(minutes=10)
 
-    tz_br = timezone(timedelta(hours=-3))
+    # Se a data for naive, assume UTC para consistência com o banco PostgreSQL
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    dt_br = dt.astimezone(tz_br)
-    return dt_br.strftime("%Y-%m-%dT%H:%M:%S.000-03:00")
+
+    # Fuso padrão: Horário Oficial de Brasília (UTC-3), aceito nativamente pelo Mercado Pago Brasil
+    tz = target_tz if target_tz is not None else timezone(timedelta(hours=-3))
+    
+    # Conversão rigorosa timezone-aware: recalcula o relógio para o fuso preservando o timestamp UTC
+    dt_converted = dt.astimezone(tz)
+    
+    # Determina o offset de forma dinâmica sem strings hardcoded
+    offset = dt_converted.utcoffset()
+    if offset is not None:
+        total_seconds = int(offset.total_seconds())
+        sign = "+" if total_seconds >= 0 else "-"
+        total_seconds = abs(total_seconds)
+        hours = total_seconds // 3600
+        minutes = (total_seconds % 3600) // 60
+        tz_str = f"{sign}{hours:02d}:{minutes:02d}"
+    else:
+        tz_str = "-03:00"
+
+    # Trunca microssegundos para milissegundos (.000) mantendo conformidade com o Mercado Pago
+    return dt_converted.strftime(f"%Y-%m-%dT%H:%M:%S.000{tz_str}")
+
+
+def parse_mercadopago_expiration(exp_str: Optional[str]) -> Optional[datetime]:
+    """
+    Converte a string date_of_expiration retornada pelo Mercado Pago para datetime timezone-aware em UTC.
+    Permite validar e reconciliar a expiração do gateway contra o hold da reserva no Neon.
+    """
+    if not exp_str:
+        return None
+    try:
+        cleaned = exp_str.strip()
+        if cleaned.endswith("Z") or cleaned.endswith("z"):
+            cleaned = cleaned[:-1] + "+00:00"
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception as e:
+        logger.warning(f"Erro ao parsear date_of_expiration '{exp_str}': {e}")
+        return None
 
 
 class MercadoPagoService:

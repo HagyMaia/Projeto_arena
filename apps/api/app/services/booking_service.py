@@ -13,6 +13,7 @@ from app.models.payment import Payment, PaymentEventLog
 from app.models.subscription import Plan, Subscription
 from app.models.venue import Court, Venue
 from app.schemas.booking import BookingCreate
+from app.services.mercadopago_service import MercadoPagoService, decrypt_token
 from app.services.realtime_service import RealtimeBroadcaster
 
 
@@ -30,7 +31,11 @@ async def expire_unpaid_bookings(db: AsyncSession) -> int:
             Booking.expires_at < now
         )
         .with_for_update(skip_locked=True)
-        .options(selectinload(Booking.court))
+        .options(
+            selectinload(Booking.court)
+            .selectinload(Court.venue)
+            .selectinload(Venue.payment_account)
+        )
     )
     result = await db.execute(stmt)
     expired_bookings = result.scalars().all()
@@ -40,11 +45,19 @@ async def expire_unpaid_bookings(db: AsyncSession) -> int:
         b.status = "CANCELLED"
         b.payment_status = "EXPIRED"
         
-        # Se houver pagamento associado, marcar como expirado
+        # Se houver pagamento associado, marcar como expirado e invalidar no gateway
         pay_res = await db.execute(select(Payment).where(Payment.booking_id == b.id))
         payment = pay_res.scalar_one_or_none()
         if payment and payment.status == "PENDING":
             payment.status = "EXPIRED"
+            if payment.mp_payment_id:
+                venue_token = None
+                if b.court and b.court.venue and b.court.venue.payment_account:
+                    venue_token = decrypt_token(b.court.venue.payment_account.encrypted_access_token)
+                try:
+                    await MercadoPagoService.cancel_payment_on_gateway(payment.mp_payment_id, access_token=venue_token)
+                except Exception:
+                    pass
         
         # Registrar log de auditoria
         log = PaymentEventLog(

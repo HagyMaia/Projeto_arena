@@ -27,8 +27,10 @@ from app.services.mercadopago_service import (
     MercadoPagoService,
     decrypt_token,
     encrypt_token,
+    format_mercadopago_expiration,
     generate_oauth_state,
     mask_cpf,
+    parse_mercadopago_expiration,
     validate_cpf,
     verify_oauth_state,
 )
@@ -127,14 +129,31 @@ async def create_payment_intent(
             detail="Esta arena ainda não configurou sua conta de recebimentos do Mercado Pago para pagamentos online. Entre em contato com a arena."
         )
 
-    # 2.1 Salvaguarda estrita Sandbox vs Produção
-    # Impede que contas LIVE gerem débitos reais quando o sistema opera em Sandbox de homologação
-    if settings.MERCADOPAGO_SANDBOX and payment_account.live_mode:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="O sistema está em modo Sandbox de testes. Esta arena está conectada com uma conta em modo LIVE (Produção). Cobranças reais estão bloqueadas por segurança. Desconecte e autorize uma conta Vendedor de teste criada no Mercado Pago Developers."
-        )
-    if not settings.MERCADOPAGO_SANDBOX and not payment_account.live_mode:
+    # 2.1 Salvaguarda estrita Sandbox vs Produção e Go-Live controlado
+    if payment_account.live_mode:
+        if settings.MERCADOPAGO_SANDBOX:
+            # Modo Sandbox ativo: por padrão bloqueia contas LIVE contra cobranças reais acidentais
+            # Se LIVE_PILOT_ENABLED for ativado, restringe exclusivamente a SUPERADMIN ou MANAGER da organização da arena
+            is_authorized_pilot = False
+            if settings.LIVE_PILOT_ENABLED:
+                if user.role == "SUPERADMIN":
+                    is_authorized_pilot = True
+                elif user.role == "MANAGER":
+                    mem_q = select(OrganizationMember).where(
+                        OrganizationMember.user_id == user.id,
+                        OrganizationMember.organization_id == venue.organization_id,
+                        OrganizationMember.role.in_(["MANAGER", "SUPERADMIN"])
+                    )
+                    mem_res = await db.execute(mem_q)
+                    if mem_res.scalar_one_or_none():
+                        is_authorized_pilot = True
+
+            if not is_authorized_pilot:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="O sistema está em modo Sandbox de testes. Esta arena está conectada com uma conta em modo LIVE (Produção). Cobranças reais estão restritas à homologação controlada por gestores autorizados."
+                )
+    elif not settings.MERCADOPAGO_SANDBOX:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="O sistema está em modo Produção. Esta arena está conectada com uma conta de teste (Sandbox). É necessário conectar uma conta oficial de Produção."
@@ -195,6 +214,17 @@ async def create_payment_intent(
             payment.payer_email = payer_email
             payment.idempotency_key = idempotency_key
             payment.expires_at = booking.expires_at
+
+            # Validar e reconciliar expiração oficial do gateway contra o hold no Neon
+            gateway_exp_str = pix_result.get("expires_at")
+            gateway_dt = parse_mercadopago_expiration(gateway_exp_str)
+            if gateway_dt and booking.expires_at:
+                delta = abs((gateway_dt - booking.expires_at).total_seconds())
+                if delta > 2.0:
+                    logger.warning(
+                        f"Divergência detectada entre hold Neon ({booking.expires_at.isoformat()}) "
+                        f"e gateway Mercado Pago ({gateway_dt.isoformat()}): {delta}s"
+                    )
 
         elif data.payment_method == "CREDIT_CARD":
             card_result = await MercadoPagoService.create_card_payment(
@@ -462,11 +492,13 @@ async def mercadopago_webhook(
         live_mode = payment_info.get("live_mode")
         if live_mode is not None:
             if settings.MERCADOPAGO_SANDBOX and live_mode is True:
-                logger.error(f"Webhook: transação LIVE recebida em ambiente configurado como Sandbox: {mp_payment_id}")
-                payment.status = "ENVIRONMENT_MISMATCH"
-                await db.commit()
-                return {"status": "environment_mismatch", "booking_id": booking.id}
-            if not settings.MERCADOPAGO_SANDBOX and live_mode is False:
+                # Se em Sandbox global, aceita webhook LIVE apenas se o piloto controlado estiver ativo e a arena for explicitamente LIVE
+                if not (settings.LIVE_PILOT_ENABLED and venue_acc and venue_acc.live_mode):
+                    logger.error(f"Webhook: transação LIVE recebida em ambiente configurado como Sandbox: {mp_payment_id}")
+                    payment.status = "ENVIRONMENT_MISMATCH"
+                    await db.commit()
+                    return {"status": "environment_mismatch", "booking_id": booking.id}
+            elif not settings.MERCADOPAGO_SANDBOX and live_mode is False:
                 logger.error(f"Webhook: transação SANDBOX recebida em ambiente configurado como Produção: {mp_payment_id}")
                 payment.status = "ENVIRONMENT_MISMATCH"
                 await db.commit()
@@ -624,10 +656,15 @@ async def get_payment_status(
     now = datetime.now(timezone.utc)
     if booking.status == "PENDING" and payment and payment.status == "PENDING" and payment.mp_payment_id:
         if booking.expires_at and booking.expires_at < now:
-            # Expirou hold
+            # Expirou hold: cancelar no gateway oficial para invalidar Pix imediatamente
             booking.status = "CANCELLED"
             booking.payment_status = "EXPIRED"
             payment.status = "EXPIRED"
+            if payment.mp_payment_id:
+                try:
+                    await MercadoPagoService.cancel_payment_on_gateway(payment.mp_payment_id, access_token=venue_token)
+                except Exception as e:
+                    logger.warning(f"Erro ao cancelar Pix expirado no gateway para reserva {booking.id}: {e}")
             await db.commit()
         else:
             # Verificar se foi aprovado no gateway oficial usando o token da arena
