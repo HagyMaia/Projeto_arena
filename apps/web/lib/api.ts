@@ -1088,6 +1088,7 @@ export const api = {
     booking_type?: string;
     payment_method: "PIX" | "CREDIT_CARD";
     notes?: string;
+    payer_cpf?: string;
     card_token?: string;
     card_brand?: string;
     card_last_four?: string;

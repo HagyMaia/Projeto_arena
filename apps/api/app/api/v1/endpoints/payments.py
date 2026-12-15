@@ -43,6 +43,7 @@ class PaymentIntentCreate(BaseModel):
     booking_type: Optional[str] = "ONLINE_SINGLE"
     payment_method: str = "PIX"  # PIX ou CREDIT_CARD
     notes: Optional[str] = None
+    payer_cpf: Optional[str] = None
     card_token: Optional[str] = None
     card_brand: Optional[str] = "visa"
     card_last_four: Optional[str] = "4242"
@@ -156,6 +157,26 @@ async def create_payment_intent(
     decrypted_token = decrypt_token(payment_account.encrypted_access_token) if (payment_account and payment_account.encrypted_access_token) else ""
     idempotency_key = f"arenago_{booking.id}_{uuid.uuid4().hex[:8]}"
 
+    # Prevenir colisão de pagador com recebedor no Mercado Pago:
+    collector_email = (payment_account.account_email or "").strip().lower() if payment_account else ""
+    payer_email = (user.email or "").strip().lower()
+
+    if collector_email and payer_email == collector_email:
+        if settings.MERCADOPAGO_SANDBOX:
+            # Em modo Sandbox, substitui por um pagador de teste para permitir homologação
+            # sem erro 'payer cannot be the same as collector/seller'
+            payer_email = f"test_buyer_{user.id[:8]}@arenago.com.br"
+            logger.info(f"Sandbox: Ajustando email do pagador para evitar colisão com recebedor ({collector_email}): {payer_email}")
+        else:
+            booking.status = "CANCELLED"
+            booking.payment_status = "FAILED"
+            payment.status = "FAILED"
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No Mercado Pago, o proprietário/recebedor da arena não pode efetuar pagamento para si mesmo com a mesma conta. Utilize outra conta de pagador."
+            )
+
     # 6. Gerar cobrança no gateway
     expires_at_iso = booking.expires_at.isoformat() if booking.expires_at else (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
     description = f"Reserva {court.name} - {venue.name}"
@@ -167,16 +188,17 @@ async def create_payment_intent(
                 amount=booking.total_amount,
                 booking_id=booking.id,
                 description=description,
-                payer_email=user.email,
+                payer_email=payer_email,
                 payer_name=user.full_name or "Jogador ArenaGo",
                 expires_at_iso=expires_at_iso,
-                idempotency_key=idempotency_key
+                idempotency_key=idempotency_key,
+                payer_cpf=data.payer_cpf
             )
             payment.mp_payment_id = pix_result.get("mp_payment_id")
             payment.pix_code = pix_result.get("pix_code")
             payment.pix_qr_code = pix_result.get("pix_qr_code")
             payment.payer_name = user.full_name
-            payment.payer_email = user.email
+            payment.payer_email = payer_email
             payment.idempotency_key = idempotency_key
 
         elif data.payment_method == "CREDIT_CARD":
@@ -185,7 +207,7 @@ async def create_payment_intent(
                 amount=booking.total_amount,
                 booking_id=booking.id,
                 description=description,
-                payer_email=user.email,
+                payer_email=payer_email,
                 card_token=data.card_token or "tok_test_card",
                 card_brand=data.card_brand or "visa",
                 card_last_four=data.card_last_four or "4242",
@@ -195,7 +217,7 @@ async def create_payment_intent(
             payment.card_brand = data.card_brand
             payment.card_last_four = data.card_last_four
             payment.payer_name = user.full_name
-            payment.payer_email = user.email
+            payment.payer_email = payer_email
             payment.idempotency_key = idempotency_key
 
             # Se o cartão foi aprovado de imediato
@@ -207,7 +229,7 @@ async def create_payment_intent(
 
                 # Envia email de confirmação
                 await send_booking_confirmation_email(
-                    to_email=user.email,
+                    to_email=payer_email,
                     player_name=user.full_name,
                     booking_code=booking.id[:8].upper(),
                     venue_name=venue.name,
@@ -230,6 +252,13 @@ async def create_payment_intent(
         booking.status = "CANCELLED"
         booking.payment_status = "FAILED"
         payment.status = "FAILED"
+        event_log = PaymentEventLog(
+            provider_event_id=f"failed_{booking.id[:8]}",
+            event_type="PAYMENT_GATEWAY_REJECTED",
+            payload=json.dumps({"error": str(e), "booking_id": booking.id, "payer_email": payer_email}),
+            status="FAILED"
+        )
+        db.add(event_log)
         await db.commit()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

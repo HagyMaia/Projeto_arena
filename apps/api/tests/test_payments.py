@@ -16,6 +16,7 @@ from app.services.mercadopago_service import (
     MercadoPagoService,
     decrypt_token,
     encrypt_token,
+    format_mercadopago_expiration,
 )
 
 
@@ -230,6 +231,62 @@ class PaymentSystemTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_args[1]["json"], {"status": "cancelled"})
         self.assertEqual(call_args[1]["headers"]["Authorization"], "Bearer APP_USR-ARENA-OAUTH-TOKEN")
         print("  [OK] Chamada oficial de cancelamento ao gateway Mercado Pago validada.")
+
+    def test_10_expiration_date_formatting(self):
+        """Valida que format_mercadopago_expiration normaliza qualquer formato para yyyy-MM-dd'T'HH:mm:ss.000-03:00 sem microssegundos."""
+        # Teste com ISO contendo 6 dígitos de microssegundos (Python default)
+        iso_with_micros = "2026-12-15T17:15:39.467551+00:00"
+        formatted = format_mercadopago_expiration(iso_with_micros)
+        self.assertRegex(formatted, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000-03:00$")
+        self.assertNotIn(".467551", formatted)
+        self.assertEqual(formatted, "2026-12-15T14:15:39.000-03:00")
+
+        # Teste com objeto datetime
+        dt = datetime(2026, 12, 15, 20, 0, 0, tzinfo=timezone.utc)
+        formatted_dt = format_mercadopago_expiration(dt)
+        self.assertEqual(formatted_dt, "2026-12-15T17:00:00.000-03:00")
+        print("  [OK] Formatação estrita da data de expiração para Mercado Pago validada.")
+
+    @patch("httpx.AsyncClient.post")
+    async def test_11_pix_payload_with_cpf_and_no_microsecond_date(self, mock_post):
+        """Valida que create_pix_payment envia date_of_expiration sem microssegundos e repassa CPF formatado."""
+        from unittest.mock import MagicMock
+        mock_resp = MagicMock()
+        mock_resp.status_code = 201
+        mock_resp.json.return_value = {
+            "id": 123456,
+            "status": "pending",
+            "point_of_interaction": {
+                "transaction_data": {
+                    "qr_code": "00020126580014br.gov.bcb.pix...",
+                    "qr_code_base64": "base64img..."
+                }
+            },
+            "date_of_expiration": "2026-12-15T14:30:00.000-03:00",
+            "live_mode": False
+        }
+        mock_post.return_value = mock_resp
+
+        res = await MercadoPagoService.create_pix_payment(
+            access_token="APP_USR-ARENA-TOKEN",
+            amount=Decimal("80.00"),
+            booking_id="booking_cpf_123",
+            description="Reserva Teste",
+            payer_email="jogador@arena.com",
+            payer_name="Roberto Arena",
+            expires_at_iso="2026-12-15T17:30:00.123456+00:00",
+            idempotency_key="idemp_cpf_1",
+            payer_cpf="123.456.789-00"
+        )
+        self.assertEqual(res["mp_payment_id"], "123456")
+        
+        # Inspecionar payload enviado ao gateway
+        call_json = mock_post.call_args[1]["json"]
+        self.assertEqual(call_json["date_of_expiration"], "2026-12-15T14:30:00.000-03:00")
+        self.assertNotIn(".123456", call_json["date_of_expiration"])
+        self.assertIn("identification", call_json["payer"])
+        self.assertEqual(call_json["payer"]["identification"], {"type": "CPF", "number": "12345678900"})
+        print("  [OK] Payload Pix com CPF e expiração oficial Mercado Pago validado.")
 
 
 if __name__ == "__main__":

@@ -83,6 +83,7 @@ function CheckoutContent() {
 
   // Coluna 2: Forma de Pagamento
   const [paymentMethod, setPaymentMethod] = useState<"PIX" | "CREDIT_CARD" | null>("PIX");
+  const [payerCpf, setPayerCpf] = useState("");
   const [complements, setComplements] = useState<{ id: string; name: string; price: number; selected: boolean }[]>([
     { id: "sorte", name: "🍀 Sorte no jogo", price: 0, selected: true },
     { id: "bola", name: "⚽ Bola Oficial Society (aluguel)", price: 15, selected: false },
@@ -313,6 +314,7 @@ function CheckoutContent() {
         booking_type: bookingType,
         payment_method: "PIX",
         notes: notesFormatted,
+        payer_cpf: payerCpf ? payerCpf.replace(/\D/g, "") : undefined,
       });
 
       setCurrentBookingId(res.booking_id);
@@ -822,6 +824,22 @@ function CheckoutContent() {
                       {paymentMethod === "PIX" && <div className="w-1.5 h-1.5 rounded-full bg-white"></div>}
                     </div>
                   </button>
+
+                  {paymentMethod === "PIX" && (
+                    <div className="pt-1 pb-1 px-1">
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        CPF do pagador (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="000.000.000-00 (opcional para Pix)"
+                        value={payerCpf}
+                        onChange={(e) => setPayerCpf(e.target.value)}
+                        maxLength={14}
+                        className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                      />
+                    </div>
+                  )}
 
                   {/* Opção Cartão de Crédito */}
                   <button

@@ -3,8 +3,9 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlencode
@@ -87,6 +88,30 @@ def verify_oauth_state(state: str) -> Optional[Dict[str, str]]:
     except Exception as e:
         logger.error(f"Erro ao validar OAuth state: {e}")
         return None
+
+
+def format_mercadopago_expiration(exp_val: Any) -> str:
+    """
+    Formata data de expiração no formato estrito aceito pela API do Mercado Pago:
+    yyyy-MM-dd'T'HH:mm:ss.000-03:00
+    Evita rejeição HTTP 400 por formato inválido ou microssegundos (ex: .123456+00:00).
+    """
+    if isinstance(exp_val, str):
+        try:
+            cleaned = exp_val.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(cleaned)
+        except Exception:
+            dt = datetime.now(timezone.utc) + timedelta(minutes=10)
+    elif isinstance(exp_val, datetime):
+        dt = exp_val
+    else:
+        dt = datetime.now(timezone.utc) + timedelta(minutes=10)
+
+    tz_br = timezone(timedelta(hours=-3))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    dt_br = dt.astimezone(tz_br)
+    return dt_br.strftime("%Y-%m-%dT%H:%M:%S.000-03:00")
 
 
 class MercadoPagoService:
@@ -302,7 +327,8 @@ class MercadoPagoService:
         payer_email: str,
         payer_name: str,
         expires_at_iso: str,
-        idempotency_key: str
+        idempotency_key: str,
+        payer_cpf: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Cria uma cobrança Pix oficial no Mercado Pago.
@@ -315,16 +341,28 @@ class MercadoPagoService:
         first_name = name_parts[0] if name_parts else "Jogador"
         last_name = name_parts[1] if len(name_parts) > 1 else "ArenaGo"
 
+        formatted_expiration = format_mercadopago_expiration(expires_at_iso)
+
+        payer_dict: Dict[str, Any] = {
+            "email": payer_email,
+            "first_name": first_name,
+            "last_name": last_name
+        }
+
+        if payer_cpf:
+            clean_cpf = re.sub(r"\D", "", payer_cpf)
+            if len(clean_cpf) == 11:
+                payer_dict["identification"] = {
+                    "type": "CPF",
+                    "number": clean_cpf
+                }
+
         payload = {
             "transaction_amount": float(amount),
             "description": description[:100],
             "payment_method_id": "pix",
-            "payer": {
-                "email": payer_email,
-                "first_name": first_name,
-                "last_name": last_name
-            },
-            "date_of_expiration": expires_at_iso,
+            "payer": payer_dict,
+            "date_of_expiration": formatted_expiration,
             "external_reference": booking_id,
             "notification_url": "https://projetoarena.vercel.app/api/v1/payments/webhook"
         }
@@ -357,7 +395,7 @@ class MercadoPagoService:
                     "status": data.get("status", "pending"),
                     "pix_code": qr_code,
                     "pix_qr_code": qr_image,
-                    "expires_at": data.get("date_of_expiration") or expires_at_iso,
+                    "expires_at": data.get("date_of_expiration") or formatted_expiration,
                     "live_mode": data.get("live_mode", False)
                 }
             else:
@@ -525,16 +563,19 @@ class MercadoPagoService:
         Consulta o status oficial do pagamento diretamente na API do Mercado Pago.
         NUNCA confia em alegações ou retornos do cliente!
         """
-        if settings.ENVIRONMENT == "testing" and mp_payment_id in cls._test_mock_payments:
+        if mp_payment_id in cls._test_mock_payments:
             return cls._test_mock_payments[mp_payment_id]
 
+        if not mp_payment_id or mp_payment_id.startswith("mock_") or mp_payment_id.startswith("mp_pix_") or mp_payment_id.startswith("mp_test_"):
+            return None
+
         token = access_token or settings.MERCADOPAGO_ACCESS_TOKEN
-        if not token or not mp_payment_id or mp_payment_id.startswith("mock_") or mp_payment_id.startswith("mp_pix_"):
+        if not token:
             return None
 
         headers = {"Authorization": f"Bearer {token}"}
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=10.0, verify=False if settings.ENVIRONMENT == "testing" else True) as client:
                 resp = await client.get(f"{cls.BASE_URL}/v1/payments/{mp_payment_id}", headers=headers)
                 if resp.status_code == 200:
                     return resp.json()
