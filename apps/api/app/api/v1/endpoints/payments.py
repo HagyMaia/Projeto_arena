@@ -169,19 +169,7 @@ async def create_payment_intent(
     decrypted_token = decrypt_token(payment_account.encrypted_access_token) if (payment_account and payment_account.encrypted_access_token) else ""
     idempotency_key = f"arenago_{booking.id}_{uuid.uuid4().hex[:8]}"
 
-    # Prevenir autofaturamento no Mercado Pago (rejeição oficial sem substituição artificial de e-mail):
-    collector_email = (payment_account.account_email or "").strip().lower() if payment_account else ""
     payer_email = (user.email or "").strip().lower()
-
-    if collector_email and payer_email == collector_email:
-        booking.status = "CANCELLED"
-        booking.payment_status = "FAILED"
-        payment.status = "FAILED"
-        await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Autofaturamento não permitido: no Mercado Pago, a conta do recebedor/proprietário não pode efetuar pagamento para si mesma. Utilize outra conta de pagador (ou uma conta Comprador de teste no Sandbox)."
-        )
 
     # 6. Gerar cobrança no gateway
     expires_at_iso = booking.expires_at.isoformat() if booking.expires_at else (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
@@ -309,7 +297,7 @@ async def create_payment_intent(
             await db.commit()
             raise HTTPException(
                 status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                detail="O gateway de pagamentos demorou para responder. Seu horário continua reservado temporariamente por 10 minutos. Acesse suas reservas em instantes para verificar o status."
+                detail="A comunicação com o gateway demorou mais que o esperado. Seu horário continua reservado temporariamente por 10 minutos. Aguarde alguns instantes e consulte suas reservas antes de tentar uma nova cobrança."
             )
     except Exception as e:
         logger.error(f"Rejeição definitiva ou erro no Mercado Pago: {e}")
@@ -329,6 +317,13 @@ async def create_payment_intent(
         )
         db.add(event_log)
         await db.commit()
+
+        err_str = str(e).lower()
+        if "collector_cannot_be_payer" in err_str or "collector cannot be payer" in err_str or "2002" in err_str:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="O gateway de pagamento não permite a liquidação online com a mesma titularidade recebedora desta arena. Selecione outra forma de pagamento ou realize o pagamento presencialmente na arena."
+            )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST if "HTTP 4" in str(e) or "inválido" in str(e).lower() else status.HTTP_502_BAD_GATEWAY,
             detail=f"Não foi possível processar o pagamento junto ao gateway: {str(e)}"

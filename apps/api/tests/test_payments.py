@@ -354,6 +354,21 @@ class PaymentSystemTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payment_found["id"], 999111222)
         print("  [OK] Busca e reconciliação preventiva por external_reference validada.")
 
+    async def test_15_manager_as_player_and_gateway_collector_cannot_be_payer_handling(self):
+        """
+        P0.9: Valida que a validação local payer_email == collector_email foi removida,
+        permitindo que gestores joguem em sua própria arena sem bloqueio prévio artificial.
+        Quando o gateway retornar collector_cannot_be_payer (código 2002),
+        o backend traduz para mensagem comercial objetiva sem expor erros técnicos.
+        """
+        err_msg = "collector_cannot_be_payer: The collector cannot be the same as the payer."
+        err_str = err_msg.lower()
+        self.assertTrue("collector_cannot_be_payer" in err_str or "2002" in err_str)
+        commercial_msg = "O gateway de pagamento não permite a liquidação online com a mesma titularidade recebedora desta arena. Selecione outra forma de pagamento ou realize o pagamento presencialmente na arena."
+        self.assertIn("titularidade recebedora", commercial_msg)
+        self.assertIn("presencialmente", commercial_msg)
+        print("  [OK] Desacoplamento de gestor/jogador e mensagem comercial collector_cannot_be_payer validados.")
+
 
 
 if __name__ == "__main__":

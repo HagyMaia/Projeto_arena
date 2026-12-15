@@ -118,12 +118,6 @@ function CheckoutContent() {
   const [isAutoPolling, setIsAutoPolling] = useState(false);
 
   // Classificação dos Erros do Gateway / Regras de Negócio
-  const isSelfBilling = useMemo(() => {
-    if (!paymentError) return false;
-    const errLower = paymentError.toLowerCase();
-    return errLower.includes("autofaturamento") || errLower.includes("mesmo recebedor") || errLower.includes("não pode efetuar pagamento para si mesma");
-  }, [paymentError]);
-
   const isCpfError = useMemo(() => {
     if (!paymentError) return false;
     const errLower = paymentError.toLowerCase();
@@ -135,18 +129,6 @@ function CheckoutContent() {
     const errLower = paymentError.toLowerCase();
     return errLower.includes("gateway") || errLower.includes("indisponível") || errLower.includes("timeout") || errLower.includes("502") || errLower.includes("504");
   }, [paymentError]);
-
-  // Troca de conta (por exemplo, quando usuário é o gestor e precisa pagar como jogador)
-  const handleSwitchAccount = () => {
-    if (typeof window !== "undefined" && activeIntent) {
-      sessionStorage.setItem("arenago_checkout_intent", JSON.stringify(activeIntent));
-      localStorage.setItem("arenago_checkout_intent", JSON.stringify(activeIntent));
-    }
-    clearStoredToken();
-    setCurrentUser(null);
-    setPaymentError(null);
-    setAuthModalOpen(true);
-  };
 
   // Dados do Cartão
   const [cardNumber, setCardNumber] = useState("");
@@ -1091,12 +1073,10 @@ function CheckoutContent() {
                   </button>
                 </p>
 
-                {/* Exibição Clara e Tratada de Erros no Checkout (Autofaturamento, CPF, Gateway, etc.) */}
+                {/* Exibição Clara e Tratada de Erros no Checkout (CPF, Gateway, Disponibilidade) */}
                 {paymentError && (
                   <div className={`mt-3 p-3.5 rounded-xl border text-xs space-y-2 animate-in fade-in ${
-                    isSelfBilling 
-                      ? "bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200"
-                      : isCpfError
+                    isCpfError
                       ? "bg-orange-50 dark:bg-orange-950/60 border-orange-300 dark:border-orange-800 text-orange-900 dark:text-orange-200"
                       : isGatewayError
                       ? "bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-800 text-blue-900 dark:text-blue-200"
@@ -1104,9 +1084,7 @@ function CheckoutContent() {
                   }`}>
                     <div className="flex items-start gap-2.5">
                       <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${
-                        isSelfBilling 
-                          ? "text-amber-600 dark:text-amber-400" 
-                          : isCpfError
+                        isCpfError
                           ? "text-orange-600 dark:text-orange-400"
                           : isGatewayError
                           ? "text-blue-600 dark:text-blue-400"
@@ -1114,9 +1092,7 @@ function CheckoutContent() {
                       }`} />
                       <div className="flex-1 space-y-1">
                         <p className="font-bold leading-tight text-xs">
-                          {isSelfBilling 
-                            ? "Autofaturamento não permitido" 
-                            : isCpfError
+                          {isCpfError
                             ? "CPF Inválido"
                             : isGatewayError
                             ? "Instabilidade no Gateway"
@@ -1136,21 +1112,6 @@ function CheckoutContent() {
                       </button>
                     </div>
 
-                    {isSelfBilling && (
-                      <div className="pt-2 border-t border-amber-200 dark:border-amber-800/80 space-y-2">
-                        <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-tight">
-                          Você está conectado com a conta recebedora desta arena no Mercado Pago. O gateway não permite que o recebedor pague a si próprio. Entre com uma conta de jogador para concluir.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={handleSwitchAccount}
-                          className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white font-bold text-xs transition cursor-pointer shadow-sm flex items-center justify-center gap-1.5"
-                        >
-                          <span>Trocar de Conta / Entrar como Jogador</span>
-                        </button>
-                      </div>
-                    )}
-
                     {isCpfError && (
                       <div className="pt-1.5 border-t border-orange-200 dark:border-orange-800/80">
                         <p className="text-[11px] text-orange-800 dark:text-orange-300">
@@ -1162,7 +1123,7 @@ function CheckoutContent() {
                     {isGatewayError && (
                       <div className="pt-1.5 border-t border-blue-200 dark:border-blue-800/80 flex items-center justify-between">
                         <span className="text-[11px] text-blue-800 dark:text-blue-300">
-                          Horário seguro. Nenhuma cobrança foi gerada.
+                          Aguarde alguns instantes antes de tentar novamente ou consulte suas reservas.
                         </span>
                         <button
                           type="button"
@@ -1355,18 +1316,6 @@ function CheckoutContent() {
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
                   <span className="flex-1">{paymentError}</span>
                 </div>
-                {isSelfBilling && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCardModalOpen(false);
-                      handleSwitchAccount();
-                    }}
-                    className="w-full py-1.5 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer"
-                  >
-                    Trocar de Conta / Entrar como Jogador
-                  </button>
-                )}
               </div>
             )}
 
