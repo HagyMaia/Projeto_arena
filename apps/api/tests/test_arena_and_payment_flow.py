@@ -13,6 +13,10 @@ sys.path.insert(0, os.path.abspath("."))
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["MERCADOPAGO_SANDBOX"] = "true"
 
+from app.core.config import settings
+settings.ENVIRONMENT = "testing"
+settings.MERCADOPAGO_SANDBOX = True
+
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
