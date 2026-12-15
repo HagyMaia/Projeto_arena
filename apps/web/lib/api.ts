@@ -600,10 +600,19 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     let errorDetail = `Erro HTTP ${res.status}`;
     try {
       const errorJson = await res.json();
-      errorDetail = errorJson.detail || errorDetail;
+      if (typeof errorJson.detail === "string") {
+        errorDetail = errorJson.detail;
+      } else if (Array.isArray(errorJson.detail)) {
+        errorDetail = errorJson.detail.map((item: any) => item.msg || JSON.stringify(item)).join("; ");
+      } else if (typeof errorJson.message === "string") {
+        errorDetail = errorJson.message;
+      } else if (typeof errorJson.error === "string") {
+        errorDetail = errorJson.error;
+      }
     } catch {}
     const err: any = new Error(errorDetail);
     err.status = res.status;
+    err.detail = errorDetail;
     throw err;
   }
 

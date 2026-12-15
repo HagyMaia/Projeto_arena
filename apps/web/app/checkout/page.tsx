@@ -117,6 +117,37 @@ function CheckoutContent() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [isAutoPolling, setIsAutoPolling] = useState(false);
 
+  // Classificação dos Erros do Gateway / Regras de Negócio
+  const isSelfBilling = useMemo(() => {
+    if (!paymentError) return false;
+    const errLower = paymentError.toLowerCase();
+    return errLower.includes("autofaturamento") || errLower.includes("mesmo recebedor") || errLower.includes("não pode efetuar pagamento para si mesma");
+  }, [paymentError]);
+
+  const isCpfError = useMemo(() => {
+    if (!paymentError) return false;
+    const errLower = paymentError.toLowerCase();
+    return errLower.includes("cpf");
+  }, [paymentError]);
+
+  const isGatewayError = useMemo(() => {
+    if (!paymentError) return false;
+    const errLower = paymentError.toLowerCase();
+    return errLower.includes("gateway") || errLower.includes("indisponível") || errLower.includes("timeout") || errLower.includes("502") || errLower.includes("504");
+  }, [paymentError]);
+
+  // Troca de conta (por exemplo, quando usuário é o gestor e precisa pagar como jogador)
+  const handleSwitchAccount = () => {
+    if (typeof window !== "undefined" && activeIntent) {
+      sessionStorage.setItem("arenago_checkout_intent", JSON.stringify(activeIntent));
+      localStorage.setItem("arenago_checkout_intent", JSON.stringify(activeIntent));
+    }
+    clearStoredToken();
+    setCurrentUser(null);
+    setPaymentError(null);
+    setAuthModalOpen(true);
+  };
+
   // Dados do Cartão
   const [cardNumber, setCardNumber] = useState("");
   const [cardHolder, setCardHolder] = useState("");
@@ -288,7 +319,7 @@ function CheckoutContent() {
 
   // Iniciar Cobrança Pix oficial via Mercado Pago
   const handleInitiatePixPayment = async () => {
-    if (!activeIntent) return;
+    if (!activeIntent || isProcessing) return;
     setIsProcessing(true);
     setPaymentError(null);
 
@@ -303,7 +334,6 @@ function CheckoutContent() {
       if (avail && !avail.available) {
         setAvailabilityConflict(avail.reason || "Os horários selecionados não estão mais disponíveis. Outro usuário concluiu a reserva recentemente.");
         setIsAvailabilityConfirmed(false);
-        setIsProcessing(false);
         return;
       }
 
@@ -342,7 +372,7 @@ function CheckoutContent() {
 
   // Processar Pagamento com Cartão via Mercado Pago
   const handleExecuteCardPayment = async () => {
-    if (!activeIntent) return;
+    if (!activeIntent || isProcessing) return;
     setIsProcessing(true);
     setPaymentError(null);
     const playerEmail = currentUser?.email || (typeof window !== "undefined" ? localStorage.getItem("arenago_email") : null) || "";
@@ -515,7 +545,7 @@ function CheckoutContent() {
 
   // Clique no botão principal de pagamento
   const handlePrimaryButtonClick = () => {
-    if (!paymentMethod) return;
+    if (!paymentMethod || isProcessing) return;
 
     if (availabilityConflict || isCheckingAvailability) return;
 
@@ -834,10 +864,22 @@ function CheckoutContent() {
                         type="text"
                         placeholder="000.000.000-00 (opcional para Pix)"
                         value={payerCpf}
-                        onChange={(e) => setPayerCpf(e.target.value)}
+                        onChange={(e) => {
+                          setPayerCpf(e.target.value);
+                          if (isCpfError) setPaymentError(null);
+                        }}
                         maxLength={14}
-                        className="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                        className={`w-full text-xs px-3 py-2 rounded-lg border bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 ${
+                          isCpfError
+                            ? "border-red-500 ring-1 ring-red-500"
+                            : "border-slate-200 dark:border-slate-700 focus:ring-emerald-500"
+                        }`}
                       />
+                      {isCpfError && (
+                        <p className="text-[10px] text-red-600 dark:text-red-400 mt-1 font-semibold">
+                          {paymentError}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -1049,6 +1091,94 @@ function CheckoutContent() {
                   </button>
                 </p>
 
+                {/* Exibição Clara e Tratada de Erros no Checkout (Autofaturamento, CPF, Gateway, etc.) */}
+                {paymentError && (
+                  <div className={`mt-3 p-3.5 rounded-xl border text-xs space-y-2 animate-in fade-in ${
+                    isSelfBilling 
+                      ? "bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200"
+                      : isCpfError
+                      ? "bg-orange-50 dark:bg-orange-950/60 border-orange-300 dark:border-orange-800 text-orange-900 dark:text-orange-200"
+                      : isGatewayError
+                      ? "bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-800 text-blue-900 dark:text-blue-200"
+                      : "bg-red-50 dark:bg-red-950/60 border-red-300 dark:border-red-800 text-red-900 dark:text-red-200"
+                  }`}>
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        isSelfBilling 
+                          ? "text-amber-600 dark:text-amber-400" 
+                          : isCpfError
+                          ? "text-orange-600 dark:text-orange-400"
+                          : isGatewayError
+                          ? "text-blue-600 dark:text-blue-400"
+                          : "text-red-600 dark:text-red-400"
+                      }`} />
+                      <div className="flex-1 space-y-1">
+                        <p className="font-bold leading-tight text-xs">
+                          {isSelfBilling 
+                            ? "Autofaturamento não permitido" 
+                            : isCpfError
+                            ? "CPF Inválido"
+                            : isGatewayError
+                            ? "Instabilidade no Gateway"
+                            : "Aviso no Agendamento"}
+                        </p>
+                        <p className="text-[11px] leading-relaxed opacity-95">
+                          {paymentError}
+                        </p>
+                      </div>
+                      <button 
+                        type="button" 
+                        onClick={() => setPaymentError(null)}
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded cursor-pointer"
+                        title="Fechar aviso"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {isSelfBilling && (
+                      <div className="pt-2 border-t border-amber-200 dark:border-amber-800/80 space-y-2">
+                        <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-tight">
+                          Você está conectado com a conta recebedora desta arena no Mercado Pago. O gateway não permite que o recebedor pague a si próprio. Entre com uma conta de jogador para concluir.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleSwitchAccount}
+                          className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white font-bold text-xs transition cursor-pointer shadow-sm flex items-center justify-center gap-1.5"
+                        >
+                          <span>Trocar de Conta / Entrar como Jogador</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {isCpfError && (
+                      <div className="pt-1.5 border-t border-orange-200 dark:border-orange-800/80">
+                        <p className="text-[11px] text-orange-800 dark:text-orange-300">
+                          Informe um CPF válido com 11 dígitos no campo de pagamento ou deixe em branco para gerar o Pix sem CPF.
+                        </p>
+                      </div>
+                    )}
+
+                    {isGatewayError && (
+                      <div className="pt-1.5 border-t border-blue-200 dark:border-blue-800/80 flex items-center justify-between">
+                        <span className="text-[11px] text-blue-800 dark:text-blue-300">
+                          Horário seguro. Nenhuma cobrança foi gerada.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentError(null);
+                            handlePrimaryButtonClick();
+                          }}
+                          className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Tentar Novamente
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Botão de Confirmação Principal */}
                 <button
                   type="button"
@@ -1102,6 +1232,13 @@ function CheckoutContent() {
                 Pelo app do seu banco, pague via QR Code ou Copia e Cola. A confirmação é instantânea pelo Mercado Pago.
               </p>
             </div>
+
+            {paymentError && (
+              <div className="bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 p-2.5 rounded-xl text-xs mb-3 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                <span className="flex-1 text-[11px]">{paymentError}</span>
+              </div>
+            )}
 
             {/* QR Code Real Oficial do Mercado Pago / Fallback BACEN */}
             <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col items-center justify-center mb-3">
@@ -1213,9 +1350,23 @@ function CheckoutContent() {
             </div>
 
             {paymentError && (
-              <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 p-3 rounded-xl text-xs mb-3 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
-                <span>{paymentError}</span>
+              <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 p-3 rounded-xl text-xs mb-3 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+                  <span className="flex-1">{paymentError}</span>
+                </div>
+                {isSelfBilling && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCardModalOpen(false);
+                      handleSwitchAccount();
+                    }}
+                    className="w-full py-1.5 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer"
+                  >
+                    Trocar de Conta / Entrar como Jogador
+                  </button>
+                )}
               </div>
             )}
 
