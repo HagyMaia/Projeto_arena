@@ -103,6 +103,12 @@ async def create_payment_intent(
     3. Cria a reserva com lock distribuído e hold de 10 min.
     4. Gera cobrança real no Mercado Pago (Pix com QR Code ou Cartão).
     """
+    if settings.PAYMENTS_SUSPENDED:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="A geração de novas cobranças está temporariamente suspensa para auditoria de segurança e conciliação. A conciliação de pagamentos já efetuados continua ativa."
+        )
+
     user_id = payload.get("sub")
     u_res = await db.execute(select(User).where(User.id == user_id))
     user = u_res.scalar_one_or_none()
@@ -1545,7 +1551,7 @@ async def get_manager_financial_overview(
         .options(
             selectinload(Payment.booking).selectinload(Booking.court),
             selectinload(Payment.booking).selectinload(Booking.user),
-            selectinload(Payment.venue)
+            selectinload(Payment.venue).selectinload(Venue.payment_account)
         )
         .order_by(Payment.created_at.desc())
     )
@@ -1586,11 +1592,16 @@ async def get_manager_financial_overview(
             ("arenago-pix-" in (p.pix_code or "")) or
             (p.mp_payment_id and any(k in str(p.mp_payment_id) for k in ("mock_", "mp_pix_", "mp_test_", "mp_card_")))
         )
-        is_sb = bool(
-            settings.MERCADOPAGO_SANDBOX or
-            is_sim or
-            (p.venue and p.venue.payment_account and not p.venue.payment_account.live_mode)
-        )
+        venue_live_mode = None
+        if p.venue and p.venue.payment_account:
+            venue_live_mode = p.venue.payment_account.live_mode
+
+        if is_sim:
+            is_sb = True
+        elif venue_live_mode is not None:
+            is_sb = not venue_live_mode
+        else:
+            is_sb = bool(settings.MERCADOPAGO_SANDBOX)
 
         if is_sb or is_sim:
             if p.status == "PAID":
@@ -1640,11 +1651,30 @@ async def get_manager_financial_overview(
         })
 
     # Em ambientes de teste automatizado, metrics reflete os dados para os asserts;
-    # Em produção / homologação, metrics reflete estritamente o faturamento comercial real (LIVE)
-    effective_gross = float(live_gross if settings.ENVIRONMENT != "testing" else (live_gross + sb_gross))
-    effective_net = float(live_net if settings.ENVIRONMENT != "testing" else (live_net + sb_net))
-    effective_fees = float(live_fees if settings.ENVIRONMENT != "testing" else (live_fees + sb_fees))
-    effective_paid = live_count_paid if settings.ENVIRONMENT != "testing" else (live_count_paid + sb_count_paid)
+    # Em produção / homologação:
+    # Se existirem transações LIVE reais, metrics prioriza e reflete o faturamento comercial LIVE.
+    # Caso contrário (arena em homologação/sandbox), metrics reflete os dados de homologação para validação operacional.
+    if settings.ENVIRONMENT == "testing":
+        effective_gross = float(live_gross + sb_gross)
+        effective_net = float(live_net + sb_net)
+        effective_fees = float(live_fees + sb_fees)
+        effective_paid = live_count_paid + sb_count_paid
+        effective_pending = live_count_pending + sb_count_pending
+        effective_refunded = live_count_refunded + sb_count_refunded
+    elif live_gross > 0 or live_count_paid > 0:
+        effective_gross = float(live_gross)
+        effective_net = float(live_net)
+        effective_fees = float(live_fees)
+        effective_paid = live_count_paid
+        effective_pending = live_count_pending
+        effective_refunded = live_count_refunded
+    else:
+        effective_gross = float(sb_gross)
+        effective_net = float(sb_net)
+        effective_fees = float(sb_fees)
+        effective_paid = sb_count_paid
+        effective_pending = sb_count_pending
+        effective_refunded = sb_count_refunded
 
     return {
         "metrics": {
@@ -1652,8 +1682,8 @@ async def get_manager_financial_overview(
             "net_revenue": effective_net,
             "platform_fees": effective_fees,
             "count_paid": effective_paid,
-            "count_pending": live_count_pending if settings.ENVIRONMENT != "testing" else (live_count_pending + sb_count_pending),
-            "count_refunded": live_count_refunded if settings.ENVIRONMENT != "testing" else (live_count_refunded + sb_count_refunded),
+            "count_pending": effective_pending,
+            "count_refunded": effective_refunded,
             "count_pending_reconciliation": live_count_pending_reconciliation,
             "total_transactions": len(payments)
         },
@@ -1704,11 +1734,16 @@ async def get_admin_financial_overview(
             ("arenago-pix-" in (p.pix_code or "")) or
             (p.mp_payment_id and any(k in str(p.mp_payment_id) for k in ("mock_", "mp_pix_", "mp_test_", "mp_card_")))
         )
-        is_sb = bool(
-            settings.MERCADOPAGO_SANDBOX or
-            is_sim or
-            (p.venue and p.venue.payment_account and not p.venue.payment_account.live_mode)
-        )
+        venue_live_mode = None
+        if p.venue and p.venue.payment_account:
+            venue_live_mode = p.venue.payment_account.live_mode
+
+        if is_sim:
+            is_sb = True
+        elif venue_live_mode is not None:
+            is_sb = not venue_live_mode
+        else:
+            is_sb = bool(settings.MERCADOPAGO_SANDBOX)
         if is_sb or is_sim:
             sb_payments.append(p)
         else:

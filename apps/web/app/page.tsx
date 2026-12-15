@@ -31,7 +31,12 @@ import {
   Building2
 } from "lucide-react";
 import { api, Venue, Booking, getStoredUser, clearStoredToken } from "@/lib/api";
-import { getOfficialSupportWhatsAppUrl, OFFICIAL_SUPPORT_PHONE_RAW } from "@/lib/utils";
+import { 
+  getOfficialSupportWhatsAppUrl, 
+  OFFICIAL_SUPPORT_PHONE_RAW,
+  translateSportType,
+  formatCurrency
+} from "@/lib/utils";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ArenaGoLogo } from "@/components/ArenaGoLogo";
@@ -318,13 +323,44 @@ export default function PlayerMarketplacePage() {
     setUserMenuOpen(false);
   };
 
-  // Próximo agendamento (calcula o mais próximo do jogador)
-  const nextBooking = useMemo((): Booking | null => {
-    if (userBookings.length > 0) {
-      const active = userBookings.filter(b => b.status === "CONFIRMED" || b.status === "PENDING");
-      if (active.length > 0) return active[0];
-    }
-    return null;
+  // Próximo agendamento dinâmico e real do atleta
+  const nextBooking = useMemo((): (Booking & { days_away_label: string; date_label: string; time_label: string }) | null => {
+    if (!userBookings || userBookings.length === 0) return null;
+    const now = new Date();
+    // Filtra reservas ativas cujo término seja no futuro
+    const active = userBookings
+      .filter(b => (b.status === "CONFIRMED" || b.status === "PENDING") && new Date(b.end_time) > now)
+      .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+
+    if (active.length === 0) return null;
+    const b = active[0];
+    const start = new Date(b.start_time);
+    const end = new Date(b.end_time);
+
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const bookingDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    const diffDays = Math.round((bookingDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+    let daysLabel = "HOJE";
+    if (diffDays === 1) daysLabel = "AMANHÃ";
+    else if (diffDays > 1) daysLabel = `EM ${diffDays} DIAS`;
+    else if (diffDays < 0) daysLabel = "EM ANDAMENTO";
+
+    const dateLabel = start.toLocaleDateString("pt-BR", {
+      weekday: "long",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric"
+    });
+
+    const timeLabel = `${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")} às ${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}`;
+
+    return {
+      ...b,
+      days_away_label: daysLabel,
+      date_label: dateLabel,
+      time_label: timeLabel
+    };
   }, [userBookings]);
 
 
@@ -667,19 +703,21 @@ export default function PlayerMarketplacePage() {
                             </span>
                           </div>
 
-                          {/* Badges de Quadras / Esportes disponíveis */}
+                          {/* Badges de Quadras / Esportes disponíveis padronizados e sem duplicação */}
                           <div className="flex items-center gap-1.5 mt-2 overflow-hidden flex-wrap">
-                            {venue.courts?.slice(0, 3).map((court, idx) => (
+                            {Array.from(
+                              new Set(venue.courts?.map(c => translateSportType(c.sport_type)) || [])
+                            ).slice(0, 4).map((sportLabel, idx) => (
                               <span
                                 key={idx}
                                 className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
                               >
-                                {court.sport_type.replace(/_/g, " ")}
+                                {sportLabel}
                               </span>
                             ))}
                             {venue.courts && venue.courts.length > 3 && (
                               <span className="text-[10px] text-slate-400 font-semibold">
-                                +{venue.courts.length - 3} quadras
+                                {venue.courts.length} quadras no complexo
                               </span>
                             )}
                           </div>
@@ -766,28 +804,28 @@ export default function PlayerMarketplacePage() {
                 <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-50/70 via-slate-50 to-teal-50/40 dark:from-slate-800/70 dark:via-slate-800/40 dark:to-emerald-950/20 border border-emerald-500/30 shadow-xs relative overflow-hidden">
                   <div className="flex items-start justify-between gap-2 mb-2">
                     <span className="text-[11px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                      {nextBooking.days_away_label || "EM 3 DIAS"}
+                      {nextBooking.days_away_label}
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-emerald-500 text-white font-black text-[9px] uppercase tracking-wider">
-                      AGENDADO
+                      {nextBooking.status === "CONFIRMED" ? "CONFIRMADO" : "AGENDADO"}
                     </span>
                   </div>
 
                   <p className="text-lg font-black text-slate-900 dark:text-white leading-tight">
-                    {nextBooking.time_label || "18:00 às 20:00"}
+                    {nextBooking.time_label}
                   </p>
-                  <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    {nextBooking.date_label || "domingo, 18/10/2026"}
+                  <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 capitalize">
+                    {nextBooking.date_label}
                   </p>
 
                   <div className="my-3 border-t border-slate-200/60 dark:border-slate-700/60" />
 
                   <p className="text-xs text-slate-700 dark:text-slate-200 font-medium leading-relaxed">
-                    {nextBooking.court_name}
+                    {nextBooking.court_name || "Quadra Esportiva"}
                   </p>
 
                   <p className="text-[11px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider mt-2">
-                    {nextBooking.venue_name || "ARENA SHOW"}
+                    {nextBooking.venue_name || "ARENA PARCEIRA"}
                   </p>
 
                   <div className="mt-4 flex items-center gap-2">

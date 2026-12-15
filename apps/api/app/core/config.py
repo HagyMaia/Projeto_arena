@@ -16,10 +16,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 horas
 
     # Conexão Banco: Neon PostgreSQL (asyncpg) ou SQLite (aiosqlite)
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        "postgresql://neondb_owner:npg_BOZw5Q0UKJyz@ep-steep-thunder-b489dz1y-pooler.c-6.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
-    )
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./arenago.db")
     TEST_DATABASE_URL: str = os.getenv("TEST_DATABASE_URL", "")
 
     # Conexão Redis
@@ -64,6 +61,7 @@ class Settings(BaseSettings):
     MERCADOPAGO_WEBHOOK_SECRET: str = os.getenv("MERCADOPAGO_WEBHOOK_SECRET", "")
     MERCADOPAGO_SANDBOX: bool = os.getenv("MERCADOPAGO_SANDBOX", "true").lower() in ("true", "1", "yes")
     LIVE_PILOT_ENABLED: bool = os.getenv("LIVE_PILOT_ENABLED", "false").lower() in ("true", "1", "yes")
+    PAYMENTS_SUSPENDED: bool = os.getenv("PAYMENTS_SUSPENDED", "false").lower() in ("true", "1", "yes")
     ENCRYPTION_KEY: str = os.getenv("ENCRYPTION_KEY", "")
 
     @property
