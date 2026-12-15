@@ -34,8 +34,23 @@ export default function Navbar() {
 
   const officialSupportUrl = getOfficialSupportWhatsAppUrl();
 
-  useEffect(() => {
+  const refreshUser = () => {
     setUser(getStoredUser());
+  };
+
+  useEffect(() => {
+    refreshUser();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.addEventListener("arenago-auth-change", refreshUser);
+      window.addEventListener("storage", refreshUser);
+      return () => {
+        window.removeEventListener("arenago-auth-change", refreshUser);
+        window.removeEventListener("storage", refreshUser);
+      };
+    }
   }, []);
 
   useEffect(() => {

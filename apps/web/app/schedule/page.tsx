@@ -263,11 +263,7 @@ function ScheduleContent() {
         if (!badge) {
           badge = `${courtDiscount}% OFF`;
         }
-      } else if (h < 12) {
-        slotRate = Math.round(baseRate * 0.85);
-        badge = "PROMO DIURNA (-15%)";
       } else if (h >= 18 && h <= 21) {
-        slotRate = Math.round(baseRate * 1.15);
         badge = "HORÁRIO NOBRE 🔥";
       }
 
@@ -329,9 +325,9 @@ function ScheduleContent() {
   // Cálculos financeiros do resumo
   const totalHours = selectedSlots.length;
   const subtotal = selectedSlots.reduce((acc, curr) => acc + curr.price, 0);
-  const multiHourDiscount = totalHours >= 2 ? Math.round(subtotal * 0.05) : 0;
+  const multiHourDiscount = 0;
   const recurringDiscount = bookingMode === "RECURRING" ? Math.round(subtotal * 0.10) : 0;
-  const totalAmount = Math.max(0, subtotal - multiHourDiscount - recurringDiscount);
+  const totalAmount = Math.max(0, subtotal - recurringDiscount);
 
   const timeRangeLabel = useMemo(() => {
     if (selectedSlots.length === 0) return "";
@@ -550,18 +546,18 @@ function ScheduleContent() {
                     <CheckCircle2 className="w-3.5 h-3.5" />
                   </div>
                   <div>
-                    <span className="text-xs font-bold text-white block">Cupom PRIMEIRAJOGADA</span>
-                    <span className="text-[11px] text-slate-300">10% OFF no seu primeiro agendamento online</span>
+                    <span className="text-xs font-bold text-white block">Preço Oficial da Arena</span>
+                    <span className="text-[11px] text-slate-300">Valores cadastrados e atualizados diretamente pela administração</span>
                   </div>
                 </div>
 
                 <div className="flex items-start gap-2.5 bg-slate-800/60 p-2.5 rounded-xl border border-slate-700/50">
-                  <div className="p-1 rounded-lg bg-[#ff7043]/10 text-[#ff7043] shrink-0">
-                    <Sun className="w-3.5 h-3.5" />
+                  <div className="p-1 rounded-lg bg-emerald-500/10 text-emerald-400 shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
                   </div>
                   <div>
-                    <span className="text-xs font-bold text-white block">Tarifa Diurna (-15%)</span>
-                    <span className="text-[11px] text-slate-300">Horários promocionais das 07h às 12h</span>
+                    <span className="text-xs font-bold text-white block">Reserva Instantânea</span>
+                    <span className="text-[11px] text-slate-300">Confirmação imediata via Pix com segurança bancária</span>
                   </div>
                 </div>
               </div>

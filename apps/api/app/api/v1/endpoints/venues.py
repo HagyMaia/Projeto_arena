@@ -182,11 +182,6 @@ async def get_venue_schedule(
                 badge = court.promo_badge or f"-{int(discount_pct)}%"
             elif 18 <= hour <= 21:
                 badge = "🔥"
-            elif hour < 12:
-                # Promoção diurna padrão
-                current_rate = round(base_rate * Decimal("0.85"), 2)
-                has_discount = True
-                badge = "%"
 
             slots.append(
                 CourtScheduleSlot(
@@ -212,10 +207,8 @@ async def get_venue_schedule(
         badge_text = court.promo_badge
         if not badge_text and has_custom_discount:
             badge_text = f"PROMO -{int(discount_pct)}% OFF"
-        elif not badge_text:
-            badge_text = "R$ 10,00 de desconto a cada 2h"
 
-        sub_text = court.promo_subtext or "Promoção especial ativa para este local"
+        sub_text = court.promo_subtext if (court.promo_badge or has_custom_discount) else None
 
         courts_schedule.append(
             CourtSchedule(

@@ -170,19 +170,74 @@ async def create_payment_intent(
                 detail="O CPF informado é inválido. Verifique os dígitos e tente novamente."
             )
 
-    booking_in = BookingCreate(
-        court_id=data.court_id,
-        start_time=data.start_time,
-        end_time=data.end_time,
-        booking_type=data.booking_type or "ONLINE_SINGLE",
-        payment_method=data.payment_method,
-        notes=data.notes
+    # 3.2 Verificar se o próprio usuário já possui uma reserva ativa em hold para este mesmo horário e quadra
+    now_utc = datetime.now(timezone.utc)
+    existing_hold_q = select(Booking).options(
+        selectinload(Booking.payment)
+    ).where(
+        Booking.user_id == user_id,
+        Booking.court_id == data.court_id,
+        Booking.start_time == data.start_time,
+        Booking.end_time == data.end_time,
+        Booking.status == "PENDING",
+        Booking.expires_at > now_utc
     )
-    booking = await create_booking_with_lock(db=db, user_id=user_id, data=booking_in)
+    existing_hold_res = await db.execute(existing_hold_q)
+    existing_booking = existing_hold_res.scalar_one_or_none()
 
-    # 4. Obter o registro de pagamento gerado pelo lock
-    p_res = await db.execute(select(Payment).where(Payment.booking_id == booking.id))
-    payment = p_res.scalar_one_or_none()
+    if existing_booking:
+        booking = existing_booking
+        p_res = await db.execute(select(Payment).where(Payment.booking_id == booking.id))
+        payment = p_res.scalar_one_or_none()
+        # Se já existe intenção Pix ativa válida para este hold próprio, reutiliza imediatamente
+        if payment and payment.status == "PENDING" and payment.pix_code and data.payment_method == "PIX":
+            return PaymentIntentResponse(
+                booking_id=booking.id,
+                payment_id=payment.id,
+                amount=float(booking.total_amount),
+                status=payment.status,
+                payment_method=payment.payment_method or data.payment_method,
+                pix_qr_code=payment.pix_qr_code,
+                pix_code=payment.pix_code,
+                expires_at=booking.expires_at,
+                venue_name=venue.name,
+                court_name=court.name,
+                date_formatted=booking.start_time.strftime("%d/%m/%Y"),
+                time_range=f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}"
+            )
+    else:
+        booking_in = BookingCreate(
+            court_id=data.court_id,
+            start_time=data.start_time,
+            end_time=data.end_time,
+            booking_type=data.booking_type or "ONLINE_SINGLE",
+            payment_method=data.payment_method,
+            notes=data.notes
+        )
+        booking = await create_booking_with_lock(db=db, user_id=user_id, data=booking_in)
+        p_res = await db.execute(select(Payment).where(Payment.booking_id == booking.id))
+        payment = p_res.scalar_one_or_none()
+
+    # 3.3 Validação de valor mínimo financeiro: impede geração de Pix R$ 0,00 ou negativo
+    if booking.total_amount <= Decimal("0.00"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O valor total da reserva deve ser maior que R$ 0,00 para pagamentos online."
+        )
+
+    if not payment:
+        payment = Payment(
+            booking_id=booking.id,
+            venue_id=venue.id,
+            amount=booking.total_amount,
+            platform_fee=round(booking.total_amount * Decimal("0.08"), 2),
+            net_venue_amount=booking.total_amount - round(booking.total_amount * Decimal("0.08"), 2),
+            status="PENDING",
+            payment_method=data.payment_method,
+            expires_at=booking.expires_at
+        )
+        db.add(payment)
+        await db.flush()
 
     # 5. Obter credencial do gestor
     decrypted_token = decrypt_token(payment_account.encrypted_access_token) if (payment_account and payment_account.encrypted_access_token) else ""
@@ -1560,6 +1615,8 @@ async def get_manager_financial_overview(
             elif p.status == "PENDING_RECONCILIATION":
                 live_count_pending_reconciliation += 1
 
+        fee_status = "SETTLED" if p.status == "PAID" else ("ESTIMATED" if p.status in ("PENDING", "PENDING_RECONCILIATION") else "WAIVED")
+
         tx_list.append({
             "payment_id": p.id,
             "booking_id": b.id if b else None,
@@ -1569,6 +1626,7 @@ async def get_manager_financial_overview(
             "net_amount": float(p.net_venue_amount),
             "payment_method": p.payment_method,
             "status": p.status,
+            "fee_status": fee_status,
             "payer_name": p.payer_name or (u.full_name if u else "Jogador"),
             "payer_email": p.payer_email or (u.email if u else ""),
             "court_name": c.name if c else "Quadra",

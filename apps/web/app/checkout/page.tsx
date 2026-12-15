@@ -191,7 +191,7 @@ function CheckoutContent() {
     setIsCheckingAvailability(true);
     try {
       const res = await api.checkAvailability(courtId, start, end);
-      if (res && !res.available) {
+      if (res && (!res.available && !res.is_own_hold)) {
         setAvailabilityConflict(res.reason || "Os horários selecionados não estão mais disponíveis. Outro usuário concluiu a reserva recentemente.");
         setIsAvailabilityConfirmed(false);
       } else {
@@ -225,8 +225,8 @@ function CheckoutContent() {
     if (!activeIntent) {
       return { subtotalBase: 0, complementsTotal: 0, totalDiscounts: 0, finalToPay: 0 };
     }
-    const base = activeIntent.subtotal || 240;
-    const multiHourDisc = activeIntent.discount || 10;
+    const base = typeof activeIntent.subtotal === "number" ? activeIntent.subtotal : 0;
+    const multiHourDisc = typeof activeIntent.discount === "number" ? activeIntent.discount : 0;
     const compTotal = complements.filter(c => c.selected).reduce((acc, c) => acc + c.price, 0);
     const couponDisc = appliedCoupon ? appliedCoupon.discount : 0;
     const totalDisc = multiHourDisc + couponDisc;
@@ -1143,10 +1143,10 @@ function CheckoutContent() {
                 {/* Botão de Confirmação Principal */}
                 <button
                   type="button"
-                  disabled={!paymentMethod || isProcessing || isCheckingAvailability || Boolean(availabilityConflict)}
+                  disabled={!paymentMethod || isProcessing || isCheckingAvailability || Boolean(availabilityConflict) || finalToPay <= 0}
                   onClick={handlePrimaryButtonClick}
                   className={`w-full mt-4 py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                    !paymentMethod || isProcessing || isCheckingAvailability || Boolean(availabilityConflict)
+                    !paymentMethod || isProcessing || isCheckingAvailability || Boolean(availabilityConflict) || finalToPay <= 0
                       ? "bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-600 cursor-not-allowed"
                       : "btn-coral-gradient hover:scale-[1.01] active:scale-[0.99] shadow-lg"
                   }`}

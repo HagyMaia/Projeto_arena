@@ -63,6 +63,23 @@ const SECTORS_LIST = [
   "Suporte Geral"
 ];
 
+function formatSlotTimeRange(startTime?: string, endTime?: string): string {
+  if (!startTime) return "—";
+  try {
+    const s = new Date(startTime);
+    const sHours = String(s.getUTCHours()).padStart(2, "0");
+    const sMins = String(s.getUTCMinutes()).padStart(2, "0");
+    const sDate = `${String(s.getUTCDate()).padStart(2, "0")}/${String(s.getUTCMonth() + 1).padStart(2, "0")}/${s.getUTCFullYear()}`;
+    if (!endTime) return `${sDate} às ${sHours}:${sMins}`;
+    const e = new Date(endTime);
+    const eHours = String(e.getUTCHours()).padStart(2, "0");
+    const eMins = String(e.getUTCMinutes()).padStart(2, "0");
+    return `${sDate} • ${sHours}:${sMins} às ${eHours}:${eMins}`;
+  } catch {
+    return `${startTime} - ${endTime || ""}`;
+  }
+}
+
 export default function ManagerDashboardPage() {
   const router = useRouter();
   const [userRole, setUserRole] = useState<string | null>(null);
@@ -550,7 +567,7 @@ export default function ManagerDashboardPage() {
   const filteredCourts = courtsList.filter(c => selectedCourtFilter === "ALL" || c.court_id === selectedCourtFilter);
   const totalSlotsCount = courtsList.reduce((acc, c) => acc + c.slots.length, 0);
   const bookedSlotsCount = courtsList.reduce((acc, c) => acc + c.slots.filter(s => s.status === "BOOKED").length, 0);
-  const calculatedRevenue = courtsList.reduce((acc, c) => acc + c.slots.filter(s => s.status === "BOOKED").reduce((sum, s) => sum + Number(s.total_amount || s.hourly_rate || 0), 0), 0);
+  const calculatedRevenue = courtsList.reduce((acc, c) => acc + c.slots.filter(s => (s.is_paid === true || s.payment_status === "PAID")).reduce((sum, s) => sum + Number(s.total_amount || 0), 0), 0);
   const realOccupancy = totalSlotsCount > 0 ? Math.round((bookedSlotsCount / totalSlotsCount) * 100) : 0;
 
   return (
@@ -713,7 +730,7 @@ export default function ManagerDashboardPage() {
                   <DollarSign className="w-4 h-4 text-emerald-400" />
                 </div>
                 <p className="text-2xl font-black text-emerald-400">
-                  {formatCurrency(stats?.revenue_today ? Number(stats.revenue_today) : calculatedRevenue)}
+                  {formatCurrency(stats?.revenue_today !== undefined && stats?.revenue_today !== null ? Number(stats.revenue_today) : calculatedRevenue)}
                 </p>
                 <span className="text-[10px] text-emerald-400 font-medium">Total apurado no dia</span>
               </div>
@@ -1519,7 +1536,7 @@ export default function ManagerDashboardPage() {
                               {t.court_name}
                             </span>
                             <span className="text-[10px] text-slate-400">
-                              {t.start_time} - {t.end_time}
+                              {formatSlotTimeRange(t.start_time, t.end_time)}
                             </span>
                           </td>
                           <td className="px-4 py-3.5">
@@ -1540,29 +1557,62 @@ export default function ManagerDashboardPage() {
                           <td className="px-4 py-3.5 text-right font-bold text-slate-900 dark:text-white">
                             {formatCurrency(t.amount)}
                           </td>
-                          <td className="px-4 py-3.5 text-right text-slate-500">
-                            -{formatCurrency(t.platform_fee)}
+                          <td className="px-4 py-3.5 text-right text-slate-500 text-xs">
+                            {isPaid ? (
+                              <span>-{formatCurrency(t.platform_fee)}</span>
+                            ) : (
+                              <span className="text-slate-400 italic" title="Estimativa de taxa antes da liquidação bancária">
+                                ~{formatCurrency(t.platform_fee)} (est.)
+                              </span>
+                            )}
                           </td>
-                          <td className="px-4 py-3.5 text-right font-extrabold text-emerald-600 dark:text-emerald-400">
-                            {formatCurrency(t.net_amount)}
+                          <td className="px-4 py-3.5 text-right font-extrabold text-xs">
+                            {isPaid ? (
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                {formatCurrency(t.net_amount)}
+                              </span>
+                            ) : isPending ? (
+                              <span className="text-amber-600 dark:text-amber-400 text-[11px] font-semibold">
+                                Aguardando liquidação
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">
+                                R$ 0,00
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3.5 text-center">
-                            {isPaid && (
+                            {isPaid ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
                                 <Check className="w-3 h-3 text-emerald-600" />
                                 Pago
                               </span>
-                            )}
-                            {isPending && (
+                            ) : isPending ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
                                 <Clock className="w-3 h-3 text-amber-600" />
                                 Aguardando
                               </span>
-                            )}
-                            {isRefunded && (
+                            ) : isRefunded ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300">
                                 <RotateCcw className="w-3 h-3 text-purple-600" />
                                 Reembolsado
+                              </span>
+                            ) : t.status === "PENDING_RECONCILIATION" ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300">
+                                <Clock className="w-3 h-3 text-blue-600" />
+                                Em Conciliação
+                              </span>
+                            ) : t.status === "EXPIRED" ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                                Expirado
+                              </span>
+                            ) : t.status === "CANCELLED" ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300">
+                                Cancelado
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                                {t.status || "Pendente"}
                               </span>
                             )}
                           </td>
@@ -1768,7 +1818,13 @@ export default function ManagerDashboardPage() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Status do Pagamento:</span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">PAGO (PIX)</span>
+                  {selectedSlotDetails.is_paid || selectedSlotDetails.payment_status === "PAID" ? (
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">PAGO (CONFIRMADO)</span>
+                  ) : selectedSlotDetails.payment_status === "PENDING" || selectedSlotDetails.status === "HOLD" ? (
+                    <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold text-[10px]">AGUARDANDO PAGAMENTO (HOLD)</span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[10px]">{selectedSlotDetails.payment_status || "PENDENTE"}</span>
+                  )}
                 </div>
               </div>
             </div>

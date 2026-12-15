@@ -79,14 +79,19 @@ export interface Booking {
 export interface ManagerSlot {
   hour: string;
   end_hour: string;
-  status: "AVAILABLE" | "BOOKED";
+  status: "AVAILABLE" | "BOOKED" | "BLOCKED" | "HOLD";
   color: string;
   booking_id?: string | null;
   customer_name?: string | null;
+  customer_email?: string | null;
   booking_type?: string | null;
+  payment_status?: string | null;
+  is_paid?: boolean;
   label: string;
   total_amount?: number;
   hourly_rate?: number;
+  block_id?: string | null;
+  reason?: string | null;
 }
 
 export interface ManagerCourtTimeline {
@@ -554,6 +559,7 @@ export function setStoredToken(token: string, role?: string, fullName?: string, 
   if (email) localStorage.setItem("arenago_email", email);
   if (userId) localStorage.setItem("arenago_user_id", userId);
   if (avatarUrl) localStorage.setItem("arenago_avatar", avatarUrl);
+  window.dispatchEvent(new Event("arenago-auth-change"));
 }
 
 export function clearStoredToken() {
@@ -564,16 +570,35 @@ export function clearStoredToken() {
   localStorage.removeItem("arenago_email");
   localStorage.removeItem("arenago_user_id");
   localStorage.removeItem("arenago_avatar");
+  window.dispatchEvent(new Event("arenago-auth-change"));
 }
 
 export function getStoredUser(): { id?: string; role: string; name: string; email?: string; avatarUrl?: string } | null {
   if (typeof window === "undefined") return null;
   const token = localStorage.getItem("arenago_token");
-  const role = localStorage.getItem("arenago_role");
-  const name = localStorage.getItem("arenago_name");
-  const email = localStorage.getItem("arenago_email");
+  let role = localStorage.getItem("arenago_role");
+  let name = localStorage.getItem("arenago_name");
+  let email = localStorage.getItem("arenago_email");
   const avatarUrl = localStorage.getItem("arenago_avatar") || undefined;
-  const id = localStorage.getItem("arenago_user_id") || undefined;
+  let id = localStorage.getItem("arenago_user_id") || undefined;
+
+  if (token && !role) {
+    try {
+      const payloadBase64 = token.split(".")[1];
+      if (payloadBase64) {
+        const decoded = JSON.parse(atob(payloadBase64.replace(/-/g, "+").replace(/_/g, "/")));
+        role = decoded.role || "PLAYER";
+        if (!email) email = decoded.email;
+        if (!name) name = decoded.name;
+        if (!id) id = decoded.sub;
+        if (role) localStorage.setItem("arenago_role", role);
+        if (email) localStorage.setItem("arenago_email", email);
+        if (name) localStorage.setItem("arenago_name", name);
+        if (id) localStorage.setItem("arenago_user_id", id);
+      }
+    } catch {}
+  }
+
   if (!token || !role) return null;
   return { id, role, name: name || "Usuário", email: email || undefined, avatarUrl };
 }
@@ -758,6 +783,7 @@ export const api = {
     start_time: string;
     end_time: string;
     reason?: string;
+    is_own_hold?: boolean;
   }> {
     return request<{
       available: boolean;
@@ -765,6 +791,7 @@ export const api = {
       start_time: string;
       end_time: string;
       reason?: string;
+      is_own_hold?: boolean;
     }>("/bookings/check-availability", {
       method: "POST",
       body: JSON.stringify({
@@ -1339,6 +1366,7 @@ export interface ManagerFinancialOverview {
     net_amount: number;
     payment_method: string;
     status: string;
+    fee_status?: "SETTLED" | "ESTIMATED" | "WAIVED" | string;
     payer_name: string;
     payer_email: string;
     court_name: string;

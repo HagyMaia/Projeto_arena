@@ -142,15 +142,20 @@ async def get_manager_timeline(
                 block = next((bk for bk in court_blocks if bk.start_time < slot_dt_end and bk.end_time > slot_dt_start), None)
 
                 if booking:
+                    is_hold = booking.status == "PENDING" or booking.payment_status == "PENDING"
+                    is_paid = booking.payment_status == "PAID"
                     slots.append({
                         "hour": slot_time,
                         "end_hour": slot_end,
-                        "status": "BOOKED",
-                        "color": "#0F172A",  # Azul-marinho oficial
+                        "status": "HOLD" if is_hold else "BOOKED",
+                        "color": "#D97706" if is_hold else "#0F172A",
                         "booking_id": booking.id,
                         "customer_name": booking.user.full_name if booking.user else "Cliente Balcão",
+                        "customer_email": booking.user.email if booking.user else None,
                         "booking_type": booking.booking_type,
-                        "label": f"{slot_time} - {slot_end} • {court.name} -- {'avulsa' if booking.booking_type == 'ONLINE_SINGLE' else 'mensalista'}",
+                        "payment_status": booking.payment_status,
+                        "is_paid": is_paid,
+                        "label": f"{slot_time} - {slot_end} • {court.name} -- {'Aguardando Pagamento (Hold)' if is_hold else 'Confirmado'}",
                         "total_amount": float(booking.total_amount)
                     })
                 elif block:

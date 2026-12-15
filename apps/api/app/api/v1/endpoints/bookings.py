@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.security import get_current_user_payload
+from app.core.security import get_current_user_payload, get_optional_user_payload
 from app.models.booking import Booking, CourtBlock
 from app.models.user import User
 from app.models.venue import Court, Venue
@@ -30,6 +30,7 @@ class CheckAvailabilityRequest(BaseModel):
 
 class CheckAvailabilityResponse(BaseModel):
     available: bool
+    is_own_hold: bool = False
     court_id: str
     court_name: Optional[str] = None
     venue_name: Optional[str] = None
@@ -39,11 +40,13 @@ class CheckAvailabilityResponse(BaseModel):
 @router.post("/check-availability", response_model=CheckAvailabilityResponse)
 async def check_booking_availability(
     req: CheckAvailabilityRequest,
+    user_payload: Optional[dict] = Depends(get_optional_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     """
     Revalida a disponibilidade de um horário antes ou após o login do usuário,
     garantindo que não ocorram reservas duplicadas ou conflitos de agendamento.
+    Diferencia hold temporário do próprio usuário de conflitos de terceiros.
     """
     from app.services.booking_service import expire_unpaid_bookings
     await expire_unpaid_bookings(db)
@@ -56,6 +59,7 @@ async def check_booking_availability(
     if not court:
         return CheckAvailabilityResponse(
             available=False,
+            is_own_hold=False,
             court_id=req.court_id,
             message="Quadra não encontrada ou inativa."
         )
@@ -82,18 +86,32 @@ async def check_booking_availability(
         )
     )
     existing_result = await db.execute(overlap_query)
-    conflict = existing_result.scalar_one_or_none()
+    conflicts = existing_result.scalars().all()
 
     c_name = court.name
     v_name = court.venue.name if court.venue else "ArenaGo"
 
-    if conflict:
+    user_id = user_payload.get("sub") if user_payload else None
+    third_party_conflict = any(c.status == "CONFIRMED" or (c.user_id != user_id) for c in conflicts)
+
+    if third_party_conflict:
         return CheckAvailabilityResponse(
             available=False,
+            is_own_hold=False,
             court_id=court.id,
             court_name=c_name,
             venue_name=v_name,
-            message="O horário selecionado não está mais disponível pois já foi reservado ou está em processo de pagamento."
+            message="O horário selecionado não está mais disponível pois já foi reservado ou está em processo de pagamento por outro usuário."
+        )
+    elif conflicts and user_id:
+        # Conflito é unicamente da reserva em hold do próprio usuário autenticado
+        return CheckAvailabilityResponse(
+            available=True,
+            is_own_hold=True,
+            court_id=court.id,
+            court_name=c_name,
+            venue_name=v_name,
+            message="Você já possui uma reserva em andamento para este horário. Prossiga para concluir o pagamento."
         )
 
     # 4. Verificar se há bloqueio administrativo (manutenção / reformas)
