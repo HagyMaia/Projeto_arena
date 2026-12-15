@@ -569,7 +569,7 @@ export default function MinhaArenaSettings() {
           <div className="flex flex-wrap items-center gap-3">
             {venue?.slug && (
               <a
-                href={`/arenas/${venue.slug}`}
+                href={`/schedule?venue=${venue.slug}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition flex items-center gap-2"

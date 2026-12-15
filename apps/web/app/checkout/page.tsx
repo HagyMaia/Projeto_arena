@@ -25,7 +25,8 @@ import {
   MessageCircle,
   HelpCircle,
   Mail,
-  AlertCircle
+  AlertCircle,
+  XCircle
 } from "lucide-react";
 import { api, getStoredUser, clearStoredToken } from "@/lib/api";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -445,6 +446,33 @@ function CheckoutContent() {
     }
   };
 
+  const [isCancelling, setIsCancelling] = useState(false);
+
+  const handleCancelPayment = async () => {
+    if (!currentBookingId) {
+      setPixModalOpen(false);
+      return;
+    }
+    const confirmCancel = window.confirm("Deseja cancelar esta cobrança Pix e liberar o horário imediatamente?");
+    if (!confirmCancel) return;
+
+    try {
+      setIsCancelling(true);
+      await api.cancelPayment(currentBookingId);
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("arenago_checkout_intent");
+        localStorage.removeItem("arenago_checkout_intent");
+      }
+      setPixModalOpen(false);
+      setCurrentBookingId(null);
+      setPaymentError("Cobrança cancelada com sucesso. O horário foi liberado.");
+    } catch (err: any) {
+      setPaymentError(err?.message || "Erro ao cancelar cobrança.");
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
   // Autenticação com Google dentro do Checkout (direto com a conta ativa do Chrome sem digitação manual)
   const handleGoogleLoginInCheckout = () => {
     setAuthModalOpen(false);
@@ -531,8 +559,8 @@ function CheckoutContent() {
     );
   }
 
-  // Código PIX Copia e Cola exibido
-  const activePixString = dynamicPixCode || `00020126580014br.gov.bcb.pix0136arenago-pagamentos@arenago.com.br520400005303986540${finalToPay.toFixed(2)}5802BR5916ARENAGO TECH LTDA6009SAO PAULO62140510ARENAGO${activeIntent.date.replace(/-/g, "")}6304`;
+  // Código PIX Copia e Cola oficial retornado pelo gateway
+  const activePixString = dynamicPixCode || "";
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1220] text-slate-800 dark:text-slate-100 flex flex-col selection:bg-emerald-600 selection:text-white pb-20 transition-colors duration-200">
@@ -1120,22 +1148,22 @@ function CheckoutContent() {
               </div>
             </div>
 
-            {/* Ação de Verificação Imediata */}
+            {/* Cancelar Cobrança e Liberar Horário */}
             <button
               type="button"
-              disabled={isProcessing}
-              onClick={checkPixPaymentStatusNow}
-              className="w-full btn-emerald-gradient text-white font-bold py-3.5 rounded-xl text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              disabled={isCancelling}
+              onClick={handleCancelPayment}
+              className="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 font-bold py-3 rounded-xl text-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
-              {isProcessing ? (
+              {isCancelling ? (
                 <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Consultando compensação...</span>
+                  <div className="w-3.5 h-3.5 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
+                  <span>Liberando horário...</span>
                 </>
               ) : (
                 <>
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Já realizei o pagamento (Verificar)</span>
+                  <XCircle className="w-4 h-4 text-rose-400" />
+                  <span>Cancelar pagamento e liberar horário</span>
                 </>
               )}
             </button>

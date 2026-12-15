@@ -268,6 +268,7 @@ class ChecklistItem(BaseModel):
     description: str
     completed: bool
     action_tab: str
+    required: bool = True
 
 
 class PublicationChecklistResponse(BaseModel):

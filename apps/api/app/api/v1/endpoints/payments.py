@@ -160,68 +160,81 @@ async def create_payment_intent(
     expires_at_iso = booking.expires_at.isoformat() if booking.expires_at else (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
     description = f"Reserva {court.name} - {venue.name}"
 
-    if data.payment_method == "PIX":
-        pix_result = await MercadoPagoService.create_pix_payment(
-            access_token=decrypted_token,
-            amount=booking.total_amount,
-            booking_id=booking.id,
-            description=description,
-            payer_email=user.email,
-            payer_name=user.full_name or "Jogador ArenaGo",
-            expires_at_iso=expires_at_iso,
-            idempotency_key=idempotency_key
-        )
-        payment.mp_payment_id = pix_result.get("mp_payment_id")
-        payment.pix_code = pix_result.get("pix_code")
-        payment.pix_qr_code = pix_result.get("pix_qr_code")
-        payment.payer_name = user.full_name
-        payment.payer_email = user.email
-        payment.idempotency_key = idempotency_key
-
-    elif data.payment_method == "CREDIT_CARD":
-        card_result = await MercadoPagoService.create_card_payment(
-            access_token=decrypted_token,
-            amount=booking.total_amount,
-            booking_id=booking.id,
-            description=description,
-            payer_email=user.email,
-            card_token=data.card_token or "tok_test_card",
-            card_brand=data.card_brand or "visa",
-            card_last_four=data.card_last_four or "4242",
-            idempotency_key=idempotency_key
-        )
-        payment.mp_payment_id = card_result.get("mp_payment_id")
-        payment.card_brand = data.card_brand
-        payment.card_last_four = data.card_last_four
-        payment.payer_name = user.full_name
-        payment.payer_email = user.email
-        payment.idempotency_key = idempotency_key
-
-        # Se o cartão foi aprovado de imediato
-        if card_result.get("status") == "approved":
-            payment.status = "PAID"
-            payment.paid_at = datetime.now(timezone.utc)
-            booking.status = "CONFIRMED"
-            booking.payment_status = "PAID"
-
-            # Envia email de confirmação
-            await send_booking_confirmation_email(
-                to_email=user.email,
-                player_name=user.full_name,
-                booking_code=booking.id[:8].upper(),
-                venue_name=venue.name,
-                court_name=court.name,
-                date_formatted=booking.start_time.strftime("%d/%m"),
-                time_range=f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}",
-                total_amount=float(booking.total_amount),
-                payment_method="Cartão de Crédito"
+    try:
+        if data.payment_method == "PIX":
+            pix_result = await MercadoPagoService.create_pix_payment(
+                access_token=decrypted_token,
+                amount=booking.total_amount,
+                booking_id=booking.id,
+                description=description,
+                payer_email=user.email,
+                payer_name=user.full_name or "Jogador ArenaGo",
+                expires_at_iso=expires_at_iso,
+                idempotency_key=idempotency_key
             )
-        elif card_result.get("status") == "rejected":
-            payment.status = "REJECTED"
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Pagamento com cartão recusado pela operadora. Tente outro cartão ou utilize Pix."
+            payment.mp_payment_id = pix_result.get("mp_payment_id")
+            payment.pix_code = pix_result.get("pix_code")
+            payment.pix_qr_code = pix_result.get("pix_qr_code")
+            payment.payer_name = user.full_name
+            payment.payer_email = user.email
+            payment.idempotency_key = idempotency_key
+
+        elif data.payment_method == "CREDIT_CARD":
+            card_result = await MercadoPagoService.create_card_payment(
+                access_token=decrypted_token,
+                amount=booking.total_amount,
+                booking_id=booking.id,
+                description=description,
+                payer_email=user.email,
+                card_token=data.card_token or "tok_test_card",
+                card_brand=data.card_brand or "visa",
+                card_last_four=data.card_last_four or "4242",
+                idempotency_key=idempotency_key
             )
+            payment.mp_payment_id = card_result.get("mp_payment_id")
+            payment.card_brand = data.card_brand
+            payment.card_last_four = data.card_last_four
+            payment.payer_name = user.full_name
+            payment.payer_email = user.email
+            payment.idempotency_key = idempotency_key
+
+            # Se o cartão foi aprovado de imediato
+            if card_result.get("status") == "approved":
+                payment.status = "PAID"
+                payment.paid_at = datetime.now(timezone.utc)
+                booking.status = "CONFIRMED"
+                booking.payment_status = "PAID"
+
+                # Envia email de confirmação
+                await send_booking_confirmation_email(
+                    to_email=user.email,
+                    player_name=user.full_name,
+                    booking_code=booking.id[:8].upper(),
+                    venue_name=venue.name,
+                    court_name=court.name,
+                    date_formatted=booking.start_time.strftime("%d/%m"),
+                    time_range=f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}",
+                    total_amount=float(booking.total_amount),
+                    payment_method="Cartão de Crédito"
+                )
+            elif card_result.get("status") == "rejected":
+                payment.status = "REJECTED"
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Pagamento com cartão recusado pela operadora. Tente outro cartão ou utilize Pix."
+                )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Erro ao emitir pagamento no Mercado Pago: {e}")
+        booking.status = "CANCELLED"
+        booking.payment_status = "FAILED"
+        payment.status = "FAILED"
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Não foi possível processar o pagamento junto ao gateway: {str(e)}"
+        )
 
     await db.commit()
     await db.refresh(payment)
@@ -326,9 +339,25 @@ async def mercadopago_webhook(
     if booking.court and booking.court.venue and booking.court.venue.payment_account:
         venue_token = decrypt_token(booking.court.venue.payment_account.encrypted_access_token)
     payment_info = await MercadoPagoService.fetch_payment_from_gateway(str(mp_payment_id), access_token=venue_token)
-    mp_status = payment_info.get("status") if payment_info else "approved"
+    if not payment_info:
+        logger.warning(f"Webhook: transação {mp_payment_id} não retornou dados oficiais do Mercado Pago.")
+        return {"status": "pending_verification", "mp_payment_id": mp_payment_id}
+
+    mp_status = payment_info.get("status")
 
     if mp_status in ("approved", "accredited"):
+        # Validar moeda e valor oficial
+        currency = payment_info.get("currency_id")
+        if currency and currency != "BRL":
+            logger.error(f"Webhook: moeda inválida {currency} para pagamento {mp_payment_id}")
+            return {"status": "currency_mismatch", "booking_id": booking.id}
+
+        trans_amount = Decimal(str(payment_info.get("transaction_amount", 0)))
+        if abs(trans_amount - booking.total_amount) > Decimal("0.05"):
+            logger.error(f"Webhook: divergência de valor para {mp_payment_id}: recebido {trans_amount}, esperado {booking.total_amount}")
+            payment.status = "AMOUNT_MISMATCH"
+            await db.commit()
+            return {"status": "amount_mismatch", "booking_id": booking.id}
         # Tratar caso de pagamento aprovado após expiração ou cancelamento
         now = datetime.now(timezone.utc)
         if booking.status == "CANCELLED" or (booking.expires_at and booking.expires_at < now and booking.status != "CONFIRMED"):
@@ -416,7 +445,10 @@ async def get_payment_status(
     stmt = (
         select(Booking)
         .where(Booking.id == booking_id)
-        .options(selectinload(Booking.payment))
+        .options(
+            selectinload(Booking.payment),
+            selectinload(Booking.court).selectinload(Court.venue).selectinload(Venue.payment_account)
+        )
     )
     res = await db.execute(stmt)
     booking = res.scalar_one_or_none()
@@ -424,6 +456,10 @@ async def get_payment_status(
         raise HTTPException(status_code=404, detail="Reserva não encontrada.")
 
     payment = booking.payment
+
+    venue_token = None
+    if booking.court and booking.court.venue and booking.court.venue.payment_account:
+        venue_token = decrypt_token(booking.court.venue.payment_account.encrypted_access_token)
 
     # Reconciliação automática preventiva se estiver pendente e possuir MP ID
     now = datetime.now(timezone.utc)
@@ -435,14 +471,16 @@ async def get_payment_status(
             payment.status = "EXPIRED"
             await db.commit()
         else:
-            # Verificar se foi aprovado no gateway
-            info = await MercadoPagoService.fetch_payment_from_gateway(payment.mp_payment_id)
+            # Verificar se foi aprovado no gateway oficial usando o token da arena
+            info = await MercadoPagoService.fetch_payment_from_gateway(payment.mp_payment_id, access_token=venue_token)
             if info and info.get("status") in ("approved", "accredited"):
-                booking.status = "CONFIRMED"
-                booking.payment_status = "PAID"
-                payment.status = "PAID"
-                payment.paid_at = now
-                await db.commit()
+                trans_amount = Decimal(str(info.get("transaction_amount", 0)))
+                if abs(trans_amount - booking.total_amount) <= Decimal("0.05"):
+                    booking.status = "CONFIRMED"
+                    booking.payment_status = "PAID"
+                    payment.status = "PAID"
+                    payment.paid_at = now
+                    await db.commit()
 
     is_confirmed = (booking.status == "CONFIRMED" and booking.payment_status == "PAID")
     voucher = f"AG-{booking.id[:8].upper()}" if is_confirmed else None
@@ -460,6 +498,81 @@ async def get_payment_status(
         paid_at=payment.paid_at if payment else None,
         voucher_code=voucher
     )
+
+
+@router.post("/{booking_id}/cancel")
+async def cancel_pending_payment(
+    booking_id: str,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Cancela com segurança uma reserva e cobrança pendente.
+    Cancela o pagamento na API do Mercado Pago e libera imediatamente o horário para outros atletas.
+    """
+    user_id = payload.get("sub")
+    user_role = payload.get("role")
+
+    stmt = (
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(
+            selectinload(Booking.payment),
+            selectinload(Booking.court).selectinload(Court.venue).selectinload(Venue.payment_account)
+        )
+    )
+    res = await db.execute(stmt)
+    booking = res.scalar_one_or_none()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Reserva não encontrada.")
+
+    # Verificar permissão: titular da reserva ou gestor/admin
+    is_owner = (booking.user_id == user_id)
+    is_admin = (user_role in ("SUPERADMIN", "ADMIN"))
+    is_manager = False
+    if not is_owner and not is_admin and booking.court and booking.court.venue:
+        from app.models.organization import OrganizationMember
+        mem_res = await db.execute(
+            select(OrganizationMember).where(
+                OrganizationMember.user_id == user_id,
+                OrganizationMember.organization_id == booking.court.venue.organization_id,
+                OrganizationMember.role.in_(["MANAGER", "SUPERADMIN"])
+            )
+        )
+        is_manager = mem_res.scalar_one_or_none() is not None
+
+    if not is_owner and not is_admin and not is_manager:
+        raise HTTPException(status_code=403, detail="Você não tem permissão para cancelar esta reserva.")
+
+    if booking.status == "CONFIRMED" or booking.payment_status == "PAID":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Não é possível cancelar uma reserva já confirmada e paga por este endpoint. Entre em contato com a arena para solicitar estorno."
+        )
+
+    if booking.status == "CANCELLED":
+        return {"success": True, "message": "A reserva e cobrança já estão canceladas."}
+
+    # Se possui pagamento pendente com MP ID, cancelar no gateway oficial
+    payment = booking.payment
+    if payment and payment.mp_payment_id:
+        venue_token = None
+        if booking.court and booking.court.venue and booking.court.venue.payment_account:
+            venue_token = decrypt_token(booking.court.venue.payment_account.encrypted_access_token)
+        await MercadoPagoService.cancel_payment_on_gateway(payment.mp_payment_id, access_token=venue_token)
+        payment.status = "CANCELLED"
+
+    booking.status = "CANCELLED"
+    booking.payment_status = "CANCELLED"
+    booking.cancelled_at = datetime.now(timezone.utc)
+    booking.cancellation_reason = "Cancelado pelo usuário no checkout"
+
+    await db.commit()
+
+    return {
+        "success": True,
+        "message": "Cobrança cancelada e horário liberado com sucesso."
+    }
 
 
 @router.post("/{booking_id}/refund")

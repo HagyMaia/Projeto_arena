@@ -1102,6 +1102,12 @@ export const api = {
     return request<PaymentStatusResponse>(`/payments/status/${bookingId}`);
   },
 
+  async cancelPayment(bookingId: string): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/payments/${bookingId}/cancel`, {
+      method: "POST",
+    });
+  },
+
   async refundPayment(bookingId: string): Promise<{ success: boolean; message: string; refunded_amount: number }> {
     return request<{ success: boolean; message: string; refunded_amount: number }>(`/payments/${bookingId}/refund`, {
       method: "POST",

@@ -384,7 +384,9 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         start_time = (now + timedelta(days=random_days)).replace(hour=14, minute=0, second=0, microsecond=0)
         end_time = start_time + timedelta(hours=1)
 
-        # 1. Gerar intenção de pagamento Pix
+        # 1. Gerar intenção de pagamento Pix (com mock do gateway Mercado Pago para ambiente de teste)
+        from unittest.mock import patch
+        
         intent_payload = {
             "court_id": court_id,
             "start_time": start_time.isoformat(),
@@ -393,12 +395,25 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
             "booking_type": "ONLINE_SINGLE",
             "notes": "Reserva automatizada de teste."
         }
-
-        intent_resp = await self.client.post(
-            "/api/v1/payments/create-intent",
-            headers={"Authorization": f"Bearer {self.player_token}"},
-            json=intent_payload
-        )
+        
+        mock_pix = {
+            "id": "mp_test_pix_123",
+            "mp_payment_id": "mp_test_pix_123",
+            "status": "pending",
+            "status_detail": "pending_waiting_transfer",
+            "pix_code": "00020126580014br.gov.bcb.pix0136123e4567-e89b-12d3-a456-426614174000520400005303986540510.005802BR5913ArenaGo Test6008Brasilia62070503***6304E2CA",
+            "pix_qr_code": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "transaction_amount": 100.0,
+            "date_created": datetime.now(timezone.utc).isoformat(),
+            "date_of_expiration": (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
+        }
+        
+        with patch.object(MercadoPagoService, "create_pix_payment", return_value=mock_pix):
+            intent_resp = await self.client.post(
+                "/api/v1/payments/create-intent",
+                headers={"Authorization": f"Bearer {self.player_token}"},
+                json=intent_payload
+            )
         self.assertEqual(intent_resp.status_code, 201, f"Erro no intent: {intent_resp.text}")
         intent_data = intent_resp.json()
         booking_id = intent_data["booking_id"]
@@ -417,16 +432,16 @@ class ArenaAndPaymentFlowIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status_resp.json()["payment_status"], "PENDING")
 
         # 3. Simular disparo do Webhook oficial do Mercado Pago aprovado
-        MercadoPagoService.simulate_payment_approval(booking_id, amount=float(intent_data["amount"]))
+        MercadoPagoService.simulate_payment_approval("mp_test_pix_123", amount=float(intent_data["amount"]))
         webhook_payload = {
             "action": "payment.created",
             "data": {
-                "id": booking_id
+                "id": "mp_test_pix_123"
             }
         }
         # Dispara via webhook
         webhook_resp = await self.client.post(
-            f"/api/v1/payments/webhook?data.id={booking_id}&id={booking_id}",
+            f"/api/v1/payments/webhook?data.id=mp_test_pix_123&id=mp_test_pix_123",
             json=webhook_payload
         )
         self.assertEqual(webhook_resp.status_code, 200)

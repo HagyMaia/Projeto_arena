@@ -91,7 +91,7 @@ def verify_oauth_state(state: str) -> Optional[Dict[str, str]]:
 
 class MercadoPagoService:
     BASE_URL = "https://api.mercadopago.com"
-    _simulated_payments: Dict[str, Dict[str, Any]] = {}
+    _test_mock_payments: Dict[str, Dict[str, Any]] = {}
 
     @classmethod
     def register_simulated_payment(cls, mp_payment_id: str, amount: float, status: str = "pending") -> Dict[str, Any]:
@@ -105,12 +105,12 @@ class MercadoPagoService:
         }
         if status == "approved":
             info["date_approved"] = datetime.now(timezone.utc).isoformat()
-        cls._simulated_payments[mp_payment_id] = info
+        cls._test_mock_payments[mp_payment_id] = info
         return info
 
     @classmethod
     def simulate_payment_approval(cls, mp_payment_id: str, amount: Optional[float] = None) -> Dict[str, Any]:
-        existing = cls._simulated_payments.get(mp_payment_id, {})
+        existing = cls._test_mock_payments.get(mp_payment_id, {})
         trans_amount = amount if amount is not None else existing.get("transaction_amount", 100.0)
         info = {
             "id": mp_payment_id,
@@ -120,12 +120,12 @@ class MercadoPagoService:
             "transaction_amount": float(trans_amount),
             "date_approved": datetime.now(timezone.utc).isoformat()
         }
-        cls._simulated_payments[mp_payment_id] = info
+        cls._test_mock_payments[mp_payment_id] = info
         return info
 
     @classmethod
     def simulate_payment_cancellation(cls, mp_payment_id: str) -> Dict[str, Any]:
-        existing = cls._simulated_payments.get(mp_payment_id, {})
+        existing = cls._test_mock_payments.get(mp_payment_id, {})
         info = {
             "id": mp_payment_id,
             "status": "cancelled",
@@ -134,7 +134,7 @@ class MercadoPagoService:
             "transaction_amount": existing.get("transaction_amount", 100.0),
             "date_cancelled": datetime.now(timezone.utc).isoformat()
         }
-        cls._simulated_payments[mp_payment_id] = info
+        cls._test_mock_payments[mp_payment_id] = info
         return info
 
     @classmethod
@@ -306,7 +306,11 @@ class MercadoPagoService:
     ) -> Dict[str, Any]:
         """
         Cria uma cobrança Pix oficial no Mercado Pago.
+        Chama sempre a API oficial sem geração interna de Pix fictício.
         """
+        if not access_token:
+            raise ValueError("Token de acesso OAuth da arena ausente para emissão de Pix.")
+
         name_parts = payer_name.strip().split(" ", 1)
         first_name = name_parts[0] if name_parts else "Jogador"
         last_name = name_parts[1] if len(name_parts) > 1 else "ArenaGo"
@@ -322,62 +326,55 @@ class MercadoPagoService:
             },
             "date_of_expiration": expires_at_iso,
             "external_reference": booking_id,
-            "notification_url": f"https://projetoarena.vercel.app/api/v1/payments/webhook"
+            "notification_url": "https://projetoarena.vercel.app/api/v1/payments/webhook"
         }
 
-        # Se for token sandbox ou de teste ou sem conexão externa
-        is_test_token = (
-            not access_token or
-            access_token.startswith("TEST-") or
-            access_token.startswith("mock_") or
-            settings.MERCADOPAGO_SANDBOX
-        )
-
-        if not is_test_token and access_token:
-            headers = {
-                "Authorization": f"Bearer {access_token}",
-                "Content-Type": "application/json",
-                "X-Idempotency-Key": idempotency_key,
-            }
-            try:
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    resp = await client.post(f"{cls.BASE_URL}/v1/payments", json=payload, headers=headers)
-                    if resp.status_code in (200, 201):
-                        data = resp.json()
-                        poi = data.get("point_of_interaction", {}).get("transaction_data", {})
-                        return {
-                            "mp_payment_id": str(data.get("id")),
-                            "status": data.get("status", "pending"),
-                            "pix_code": poi.get("qr_code"),
-                            "pix_qr_code": poi.get("qr_code_base64") or f"https://api.qrserver.com/v1/create-qr-code/?size=280x280&data={poi.get('qr_code')}",
-                            "expires_at": data.get("date_of_expiration"),
-                            "live_mode": True
-                        }
-                    else:
-                        logger.warning(f"Mercado Pago API retornou {resp.status_code}: {resp.text}. Ativando gerador Pix seguro.")
-            except Exception as e:
-                logger.error(f"Exceção conectando ao Mercado Pago Pix: {e}")
-
-        # Gerador Pix oficial simulado (conforme padrão BACEN EMV BR Code)
-        booking_code = booking_id[:8].upper()
-        clean_amount = f"{float(amount):.2f}"
-        pix_code = (
-            f"00020126580014br.gov.bcb.pix0136arenago-pix-{booking_code.lower()}@pagamentos.arenago.com.br"
-            f"520400005303986540{clean_amount}5802BR5916ARENAGO TECH LTDA6009SAO PAULO"
-            f"62240520ARENAGO{booking_code}PAYMENT6304"
-        )
-        qr_image_url = f"https://api.qrserver.com/v1/create-qr-code/?size=280x280&data={pix_code}"
-        sim_id = f"mp_pix_{booking_id[:8]}"
-        cls.register_simulated_payment(sim_id, float(amount), status="pending")
-
-        return {
-            "mp_payment_id": sim_id,
-            "status": "pending",
-            "pix_code": pix_code,
-            "pix_qr_code": qr_image_url,
-            "expires_at": expires_at_iso,
-            "live_mode": False
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": idempotency_key,
         }
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(f"{cls.BASE_URL}/v1/payments", json=payload, headers=headers)
+            if resp.status_code in (200, 201):
+                data = resp.json()
+                poi = data.get("point_of_interaction", {}).get("transaction_data", {})
+                qr_code = poi.get("qr_code")
+                qr_code_base64 = poi.get("qr_code_base64")
+                if not qr_code:
+                    logger.error(f"Mercado Pago Pix sem qr_code no retorno: {data}")
+                    raise RuntimeError("Mercado Pago não retornou código Pix Copia e Cola.")
+
+                qr_image = (
+                    f"data:image/png;base64,{qr_code_base64}"
+                    if qr_code_base64
+                    else f"https://api.qrserver.com/v1/create-qr-code/?size=280x280&data={qr_code}"
+                )
+
+                return {
+                    "mp_payment_id": str(data.get("id")),
+                    "status": data.get("status", "pending"),
+                    "pix_code": qr_code,
+                    "pix_qr_code": qr_image,
+                    "expires_at": data.get("date_of_expiration") or expires_at_iso,
+                    "live_mode": data.get("live_mode", False)
+                }
+            else:
+                error_body = resp.text
+                logger.error(f"Mercado Pago API retornou HTTP {resp.status_code}: {error_body}")
+                err_msg = error_body
+                try:
+                    err_json = resp.json()
+                    err_msg = err_json.get("message") or err_json.get("error") or error_body
+                    causes = err_json.get("cause", [])
+                    if causes and isinstance(causes, list):
+                        causes_text = "; ".join(c.get("description", "") for c in causes if isinstance(c, dict))
+                        if causes_text:
+                            err_msg = f"{err_msg} ({causes_text})"
+                except Exception:
+                    pass
+                raise RuntimeError(f"Erro na API do Mercado Pago (HTTP {resp.status_code}): {err_msg}")
 
     @classmethod
     async def create_card_payment(
@@ -493,6 +490,32 @@ class MercadoPagoService:
             return False
 
     @classmethod
+    async def cancel_payment_on_gateway(
+        cls,
+        mp_payment_id: str,
+        access_token: Optional[str] = None
+    ) -> bool:
+        """
+        Cancela um pagamento pendente diretamente no Mercado Pago (PUT /v1/payments/{id} com status 'cancelled').
+        """
+        token = access_token or settings.MERCADOPAGO_ACCESS_TOKEN
+        if not token or not mp_payment_id or mp_payment_id.startswith("mock_") or mp_payment_id.startswith("mp_pix_"):
+            return False
+
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        payload = {"status": "cancelled"}
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.put(f"{cls.BASE_URL}/v1/payments/{mp_payment_id}", json=payload, headers=headers)
+                if resp.status_code in (200, 201):
+                    logger.info(f"Pagamento {mp_payment_id} cancelado com sucesso no Mercado Pago.")
+                    return True
+                logger.warning(f"Mercado Pago cancelamento retornou HTTP {resp.status_code}: {resp.text}")
+        except Exception as e:
+            logger.error(f"Erro ao cancelar pagamento no Mercado Pago: {e}")
+        return False
+
+    @classmethod
     async def fetch_payment_from_gateway(
         cls,
         mp_payment_id: str,
@@ -502,20 +525,12 @@ class MercadoPagoService:
         Consulta o status oficial do pagamento diretamente na API do Mercado Pago.
         NUNCA confia em alegações ou retornos do cliente!
         """
-        if mp_payment_id in cls._simulated_payments:
-            return cls._simulated_payments[mp_payment_id]
+        if settings.ENVIRONMENT == "testing" and mp_payment_id in cls._test_mock_payments:
+            return cls._test_mock_payments[mp_payment_id]
 
         token = access_token or settings.MERCADOPAGO_ACCESS_TOKEN
-        if not token or token.startswith("TEST-") or mp_payment_id.startswith("mp_"):
-            # Para ambiente de teste / simulado não cadastrado
-            return {
-                "id": mp_payment_id,
-                "status": "pending",
-                "status_detail": "pending_waiting_transfer",
-                "currency_id": "BRL",
-                "transaction_amount": 100.0,
-                "date_created": datetime.now(timezone.utc).isoformat()
-            }
+        if not token or not mp_payment_id or mp_payment_id.startswith("mock_") or mp_payment_id.startswith("mp_pix_"):
+            return None
 
         headers = {"Authorization": f"Bearer {token}"}
         try:
@@ -523,9 +538,9 @@ class MercadoPagoService:
                 resp = await client.get(f"{cls.BASE_URL}/v1/payments/{mp_payment_id}", headers=headers)
                 if resp.status_code == 200:
                     return resp.json()
-                logger.warning(f"Mercado Pago fetch_payment retornou {resp.status_code}")
+                logger.warning(f"Mercado Pago fetch_payment {mp_payment_id} retornou HTTP {resp.status_code}: {resp.text}")
         except Exception as e:
-            logger.error(f"Erro ao buscar pagamento no Mercado Pago: {e}")
+            logger.error(f"Erro ao buscar pagamento {mp_payment_id} no Mercado Pago: {e}")
 
         return None
 

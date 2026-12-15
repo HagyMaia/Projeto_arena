@@ -33,11 +33,29 @@ class PaymentSystemTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raw_token, decrypted)
         print("  [OK] Criptografia de Tokens OAuth (Fernet) validada.")
 
-    async def test_02_pix_payment_generation(self):
-        """Valida geração de cobrança Pix oficial em conformidade com padrão BACEN."""
+    @patch("httpx.AsyncClient.post")
+    async def test_02_pix_payment_generation(self, mock_post):
+        """Valida geração de cobrança Pix oficial em conformidade com a API do Mercado Pago."""
         booking_id = "test-b-12345678"
         amount = Decimal("150.00")
         expires_at_iso = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+
+        from unittest.mock import MagicMock
+        mock_resp = MagicMock()
+        mock_resp.status_code = 201
+        mock_resp.json.return_value = {
+            "id": 987654321,
+            "status": "pending",
+            "point_of_interaction": {
+                "transaction_data": {
+                    "qr_code": "00020126580014br.gov.bcb.pix0136123e4567-e89b-12d3-a456-426614174000520400005303986540150.005802BR5913Mercado Pago6009SAO PAULO62070503***63041D3D",
+                    "qr_code_base64": "iVBORw0KGgoAAAANSUhEUgAA..."
+                }
+            },
+            "date_of_expiration": expires_at_iso,
+            "live_mode": False
+        }
+        mock_post.return_value = mock_resp
         
         pix_res = await MercadoPagoService.create_pix_payment(
             access_token="TEST-ACCESS-TOKEN-ARENA",
@@ -51,11 +69,12 @@ class PaymentSystemTestCase(unittest.IsolatedAsyncioTestCase):
         )
         
         self.assertIn("mp_payment_id", pix_res)
+        self.assertEqual(pix_res["mp_payment_id"], "987654321")
         self.assertIn("pix_code", pix_res)
         self.assertIn("pix_qr_code", pix_res)
         self.assertTrue(pix_res["pix_code"].startswith("00020126580014br.gov.bcb.pix"))
         self.assertIn("150.00", pix_res["pix_code"])
-        print("  [OK] Geração Pix com QR Code e Copia e Cola BACEN validada.")
+        print("  [OK] Geração Pix com QR Code e Copia e Cola da API oficial Mercado Pago validada.")
 
     async def test_03_card_payment_simulation(self):
         """Valida processamento de cartão de crédito: aprovação e rejeição."""

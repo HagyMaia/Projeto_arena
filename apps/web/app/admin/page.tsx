@@ -1533,7 +1533,7 @@ export default function SuperAdminPage() {
                       </button>
 
                       <Link
-                        href={`/arenas/${venue.slug}`}
+                        href={`/schedule?venue=${venue.slug}`}
                         target="_blank"
                         className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 font-semibold transition flex items-center gap-1.5"
                         title="Visualizar arena pública no marketplace"

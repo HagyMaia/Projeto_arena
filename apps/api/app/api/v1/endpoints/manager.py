@@ -1393,8 +1393,8 @@ async def get_publication_checklist(
     # 7. Preços definidos (pelo menos uma quadra com tarifa > 0)
     has_pricing = any(c.default_hourly_rate > 0 for c in courts)
 
-    # 8. Regras de cancelamento
-    has_cancellation = bool(venue.cancellation_rules and len(venue.cancellation_rules.strip()) > 5)
+    # 8. Regras de cancelamento (mínimo 3 caracteres para regras válidas)
+    has_cancellation = bool(venue.cancellation_rules and len(venue.cancellation_rules.strip()) >= 3)
 
     # 9. Método de pagamento disponível (Mercado Pago ou Presencial)
     has_payment = True  # Presencial é sempre aceito por padrão
@@ -1406,6 +1406,7 @@ async def get_publication_checklist(
             "description": "Nome comercial e descrição informativa da arena.",
             "completed": has_general_info,
             "action_tab": "general",
+            "required": True,
         },
         {
             "id": "address",
@@ -1413,6 +1414,7 @@ async def get_publication_checklist(
             "description": "Logradouro, número, bairro, cidade e estado preenchidos.",
             "completed": has_address,
             "action_tab": "contact",
+            "required": True,
         },
         {
             "id": "contact",
@@ -1420,6 +1422,7 @@ async def get_publication_checklist(
             "description": "Telefone ou número de WhatsApp para atendimento a clientes.",
             "completed": has_contact,
             "action_tab": "contact",
+            "required": True,
         },
         {
             "id": "visual_identity",
@@ -1427,6 +1430,7 @@ async def get_publication_checklist(
             "description": "Logo ou foto de capa carregada para destaque no marketplace.",
             "completed": has_visual,
             "action_tab": "visual",
+            "required": False,
         },
         {
             "id": "courts",
@@ -1434,6 +1438,7 @@ async def get_publication_checklist(
             "description": "Quadra ativa com modalidade e tipo de piso definidos.",
             "completed": has_court,
             "action_tab": "courts",
+            "required": True,
         },
         {
             "id": "hours",
@@ -1441,6 +1446,7 @@ async def get_publication_checklist(
             "description": "Definição dos dias e horários de abertura e fechamento.",
             "completed": has_hours,
             "action_tab": "hours",
+            "required": True,
         },
         {
             "id": "pricing",
@@ -1448,6 +1454,7 @@ async def get_publication_checklist(
             "description": "Preço da hora cadastrado em pelo menos uma quadra ativa.",
             "completed": has_pricing,
             "action_tab": "pricing",
+            "required": True,
         },
         {
             "id": "cancellation_policy",
@@ -1455,6 +1462,7 @@ async def get_publication_checklist(
             "description": "Regras claras sobre prazos e reembolso em cancelamentos.",
             "completed": has_cancellation,
             "action_tab": "rules",
+            "required": True,
         },
         {
             "id": "payment_method",
@@ -1462,10 +1470,11 @@ async def get_publication_checklist(
             "description": "Recebimento presencial (balcão) habilitado por padrão.",
             "completed": has_payment,
             "action_tab": "payments",
+            "required": True,
         },
     ]
 
-    is_ready = has_general_info and has_address and has_contact and has_court and has_pricing and has_hours
+    is_ready = all(item["completed"] for item in items if item.get("required", True))
 
     return {
         "is_ready": is_ready,
@@ -1486,14 +1495,28 @@ async def toggle_current_publication(
     """
     venue = await get_manager_venue(payload, db, venue_id)
 
+    if not venue.is_active or venue.is_deleted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Não é possível publicar uma arena inativa ou arquivada."
+        )
+
     if not venue.is_published:
         # Validar requisitos essenciais
         checklist = await get_publication_checklist(venue_id=venue.id, payload=payload, db=db)
-        if not checklist.is_ready:
-            missing = [item["title"] for item in checklist.items if not item["completed"] and item["id"] in ("general_info", "address", "contact", "courts", "hours", "pricing")]
+        is_ready = checklist.get("is_ready") if isinstance(checklist, dict) else getattr(checklist, "is_ready", False)
+        checklist_items = checklist.get("items") if isinstance(checklist, dict) else getattr(checklist, "items", [])
+
+        if not is_ready:
+            missing = [
+                item["title"] if isinstance(item, dict) else item.title
+                for item in checklist_items
+                if not (item["completed"] if isinstance(item, dict) else item.completed)
+                and (item.get("required", True) if isinstance(item, dict) else getattr(item, "required", True))
+            ]
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Não é possível publicar a arena. Requisitos pendentes: {', '.join(missing)}."
+                detail=f"Não é possível publicar a arena. Requisitos obrigatórios pendentes: {', '.join(missing)}."
             )
         venue.is_published = True
         msg = "Arena publicada com sucesso no marketplace ArenaGo!"

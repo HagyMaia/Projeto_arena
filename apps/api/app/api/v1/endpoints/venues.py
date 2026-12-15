@@ -52,9 +52,11 @@ async def list_venues(
     filtered_venues = []
     for v in venues:
         matched_courts = []
+        seen_court_ids = set()
         for c in v.courts:
-            if not c.is_active:
+            if not c.is_active or c.id in seen_court_ids:
                 continue
+            seen_court_ids.add(c.id)
             if sport and c.sport_type.upper() != sport.upper():
                 continue
             if surface and c.surface.upper() != surface.upper():
@@ -70,6 +72,7 @@ async def list_venues(
                 v.courts = matched_courts
                 filtered_venues.append(v)
         else:
+            v.courts = matched_courts
             filtered_venues.append(v)
 
     return filtered_venues
@@ -97,8 +100,10 @@ async def get_venue_schedule(
     
     result = await db.execute(query)
     venue = result.scalar_one_or_none()
-    if not venue:
+    if not venue or not venue.is_active or venue.is_deleted:
         raise HTTPException(status_code=404, detail="Arena não encontrada.")
+    if not venue.is_published:
+        raise HTTPException(status_code=404, detail="Esta arena está em modo rascunho e não está publicada no marketplace.")
 
     day_start = datetime.combine(target_date, time(0, 0), tzinfo=timezone.utc)
     day_end = datetime.combine(target_date, time(23, 59, 59), tzinfo=timezone.utc)
@@ -250,8 +255,19 @@ async def get_venue(id_or_slug: str, db: AsyncSession = Depends(get_db)):
     
     result = await db.execute(query)
     venue = result.scalar_one_or_none()
-    if not venue:
+    if not venue or not venue.is_active or venue.is_deleted:
         raise HTTPException(status_code=404, detail="Arena não encontrada.")
+    if not venue.is_published:
+        raise HTTPException(status_code=404, detail="Esta arena está em modo rascunho e não está publicada no marketplace.")
+    
+    # Deduplicar quadras ativas
+    seen_ids = set()
+    unique_courts = []
+    for c in venue.courts:
+        if c.is_active and c.id not in seen_ids:
+            seen_ids.add(c.id)
+            unique_courts.append(c)
+    venue.courts = unique_courts
     return venue
 
 
