@@ -826,13 +826,17 @@ export const api = {
   },
 
   // Manager
-  async getManagerTimeline(dateStr?: string): Promise<ManagerTimelineResponse> {
-    const qs = dateStr ? `?target_date=${dateStr}` : "";
+  async getManagerTimeline(dateStr?: string, venueId?: string): Promise<ManagerTimelineResponse> {
+    const params = new URLSearchParams();
+    if (dateStr) params.set("target_date", dateStr);
+    if (venueId) params.set("venue_id", venueId);
+    const qs = params.toString() ? `?${params.toString()}` : "";
     return request<ManagerTimelineResponse>(`/manager/timeline${qs}`);
   },
 
-  async getManagerStats(): Promise<ManagerStats> {
-    return request<ManagerStats>("/manager/stats");
+  async getManagerStats(venueId?: string): Promise<ManagerStats> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<ManagerStats>(`/manager/stats${qs}`);
   },
 
   // Admin SaaS

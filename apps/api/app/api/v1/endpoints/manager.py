@@ -39,7 +39,7 @@ router = APIRouter(prefix="/manager", tags=["Painel do Gestor da Arena"])
 
 
 async def verify_venue_manager_access(venue_id: str, payload: dict, db: AsyncSession) -> Venue:
-    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id))
+    venue_res = await db.execute(select(Venue).where(Venue.id == venue_id, Venue.is_deleted == False))
     venue = venue_res.scalar_one_or_none()
     if not venue:
         raise HTTPException(status_code=404, detail="Arena não encontrada.")
@@ -60,6 +60,7 @@ async def verify_venue_manager_access(venue_id: str, payload: dict, db: AsyncSes
 @router.get("/timeline")
 async def get_manager_timeline(
     target_date: Optional[date] = Query(None, description="Data da timeline (padrão hoje)"),
+    venue_id: Optional[str] = Query(None, description="Filtrar por arena específica"),
     payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
     db: AsyncSession = Depends(get_db)
 ):
@@ -79,20 +80,32 @@ async def get_manager_timeline(
             select(OrganizationMember.organization_id).where(OrganizationMember.user_id == user_id)
         )
         org_id = org_res.scalar_one_or_none()
+        if not org_id:
+            return {"date": target_date.isoformat(), "timeline": []}
 
-    # Buscar arenas e quadras da organização
-    venue_query = select(Venue).options(
-        selectinload(Venue.courts),
-        selectinload(Venue.operating_hours)
+    # Buscar arenas e quadras da organização (excluindo arenas deletadas)
+    venue_query = (
+        select(Venue)
+        .where(Venue.is_deleted == False)
+        .options(
+            selectinload(Venue.courts),
+            selectinload(Venue.operating_hours)
+        )
+        .order_by(Venue.is_active.desc(), Venue.is_published.desc(), Venue.name.asc())
     )
-    if org_id:
+    if venue_id:
+        if not is_superadmin:
+            venue_query = venue_query.where(Venue.organization_id == org_id, Venue.id == venue_id)
+        else:
+            venue_query = venue_query.where(Venue.id == venue_id)
+    elif org_id:
         venue_query = venue_query.where(Venue.organization_id == org_id)
 
     venues_res = await db.execute(venue_query)
     venues = venues_res.scalars().all()
 
     if not venues:
-        return {"date": target_date.isoformat(), "venues": []}
+        return {"date": target_date.isoformat(), "timeline": []}
 
     day_start = datetime.combine(target_date, time(0, 0), tzinfo=timezone.utc)
     day_end = datetime.combine(target_date, time(23, 59, 59), tzinfo=timezone.utc)
@@ -202,6 +215,7 @@ async def get_manager_timeline(
 
 @router.get("/stats")
 async def get_manager_stats(
+    venue_id: Optional[str] = Query(None, description="Filtrar métricas por arena"),
     payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
     db: AsyncSession = Depends(get_db)
 ):
@@ -212,26 +226,39 @@ async def get_manager_stats(
     user_id = payload.get("sub")
     is_superadmin = payload.get("role") == "SUPERADMIN"
 
-    # Filtrar quadras pertencentes à organização do gestor
-    court_ids = []
-    active_courts_count = 0
+    org_id = None
     if not is_superadmin:
         org_res = await db.execute(
             select(OrganizationMember.organization_id).where(OrganizationMember.user_id == user_id)
         )
         org_id = org_res.scalar_one_or_none()
-        if org_id:
-            c_res = await db.execute(
-                select(Court.id).join(Venue, Court.venue_id == Venue.id).where(Venue.organization_id == org_id)
-            )
-            court_ids = c_res.scalars().all()
-            active_courts_count = len(court_ids)
-    else:
-        c_res = await db.execute(select(Court.id))
-        court_ids = c_res.scalars().all()
-        active_courts_count = len(court_ids)
+        if not org_id:
+            return {
+                "today": today.isoformat(),
+                "total_bookings_today": 0,
+                "revenue_today": 0.0,
+                "occupancy_rate_percentage": 0.0,
+                "active_courts_count": 0
+            }
 
-    if not court_ids and not is_superadmin:
+    court_query = (
+        select(Court.id)
+        .join(Venue, Court.venue_id == Venue.id)
+        .where(Venue.is_deleted == False, Court.is_active == True)
+    )
+    if venue_id:
+        if not is_superadmin:
+            court_query = court_query.where(Venue.organization_id == org_id, Venue.id == venue_id)
+        else:
+            court_query = court_query.where(Venue.id == venue_id)
+    elif org_id:
+        court_query = court_query.where(Venue.organization_id == org_id)
+
+    c_res = await db.execute(court_query)
+    court_ids = c_res.scalars().all()
+    active_courts_count = len(court_ids)
+
+    if not court_ids:
         return {
             "today": today.isoformat(),
             "total_bookings_today": 0,
@@ -242,32 +269,38 @@ async def get_manager_stats(
 
     # Contagem de reservas de hoje
     booking_query = select(func.count(Booking.id)).where(
+        Booking.court_id.in_(court_ids),
         Booking.start_time >= day_start,
         Booking.start_time <= day_end,
         Booking.status.in_(["PENDING", "CONFIRMED"])
     )
-    if court_ids:
-        booking_query = booking_query.where(Booking.court_id.in_(court_ids))
-
     res_count = await db.execute(booking_query)
     total_bookings_today = res_count.scalar() or 0
 
     # Receita confirmada de hoje
     rev_query = select(func.sum(Booking.total_amount)).where(
+        Booking.court_id.in_(court_ids),
         Booking.start_time >= day_start,
         Booking.start_time <= day_end,
         Booking.payment_status == "PAID"
     )
-    if court_ids:
-        rev_query = rev_query.where(Booking.court_id.in_(court_ids))
-
     revenue_res = await db.execute(rev_query)
     today_revenue = revenue_res.scalar() or Decimal("0.00")
 
     # Cálculo dinâmico da capacidade operacional de slots com base no horário de funcionamento real
-    venue_q = select(Venue).options(selectinload(Venue.courts), selectinload(Venue.operating_hours))
-    if org_id:
+    venue_q = (
+        select(Venue)
+        .where(Venue.is_deleted == False)
+        .options(selectinload(Venue.courts), selectinload(Venue.operating_hours))
+    )
+    if venue_id:
+        if not is_superadmin:
+            venue_q = venue_q.where(Venue.organization_id == org_id, Venue.id == venue_id)
+        else:
+            venue_q = venue_q.where(Venue.id == venue_id)
+    elif org_id:
         venue_q = venue_q.where(Venue.organization_id == org_id)
+
     v_res = await db.execute(venue_q)
     venues_for_stats = v_res.scalars().all()
 
@@ -301,10 +334,15 @@ async def list_manager_venues(
     user_id = payload.get("sub")
     is_superadmin = payload.get("role") == "SUPERADMIN"
 
-    query = select(Venue).options(
-        selectinload(Venue.courts),
-        selectinload(Venue.whatsapp_contacts)
-    ).order_by(Venue.name.asc())
+    query = (
+        select(Venue)
+        .where(Venue.is_deleted == False)
+        .options(
+            selectinload(Venue.courts),
+            selectinload(Venue.whatsapp_contacts)
+        )
+        .order_by(Venue.is_active.desc(), Venue.is_published.desc(), Venue.name.asc())
+    )
 
     if not is_superadmin:
         org_res = await db.execute(

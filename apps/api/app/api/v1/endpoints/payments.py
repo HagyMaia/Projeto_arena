@@ -1131,7 +1131,11 @@ async def reconcile_and_refund_late_payment(
 
 async def verify_manager_venue_permission(venue_id: str, payload: dict, db: AsyncSession) -> Venue:
     """Valida que o gestor autenticado pertence à organização proprietária da arena."""
-    v_res = await db.execute(select(Venue).where(Venue.id == venue_id).options(selectinload(Venue.payment_account)))
+    v_res = await db.execute(
+        select(Venue)
+        .where(Venue.id == venue_id, Venue.is_deleted == False)
+        .options(selectinload(Venue.payment_account))
+    )
     venue = v_res.scalar_one_or_none()
     if not venue:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Arena não encontrada.")
@@ -1165,7 +1169,12 @@ async def get_manager_payment_account(
     if venue_id:
         venue = await verify_manager_venue_permission(venue_id, payload, db)
     else:
-        v_query = select(Venue).options(selectinload(Venue.payment_account))
+        v_query = (
+            select(Venue)
+            .where(Venue.is_deleted == False)
+            .options(selectinload(Venue.payment_account))
+            .order_by(Venue.is_active.desc(), Venue.is_published.desc(), Venue.name.asc())
+        )
         if not is_super:
             v_query = (
                 v_query.join(OrganizationMember, OrganizationMember.organization_id == Venue.organization_id)
@@ -1578,7 +1587,7 @@ async def get_manager_financial_overview(
                 "transactions": []
             }
 
-        allowed_v_res = await db.execute(select(Venue.id).where(Venue.organization_id == org_id))
+        allowed_v_res = await db.execute(select(Venue.id).where(Venue.organization_id == org_id, Venue.is_deleted == False))
         allowed_venue_ids = [row[0] for row in allowed_v_res.fetchall()]
 
         if venue_id and venue_id not in allowed_venue_ids:
@@ -1597,6 +1606,11 @@ async def get_manager_financial_overview(
         query = query.where(Payment.venue_id == venue_id)
     elif not is_superadmin:
         query = query.where(Payment.venue_id.in_(allowed_venue_ids))
+    else:
+        active_v_res = await db.execute(select(Venue.id).where(Venue.is_deleted == False))
+        active_venue_ids = [row[0] for row in active_v_res.fetchall()]
+        if active_venue_ids:
+            query = query.where(Payment.venue_id.in_(active_venue_ids))
     if status_filter:
         query = query.where(Payment.status == status_filter)
 

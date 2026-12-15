@@ -212,10 +212,32 @@ export default function ManagerDashboardPage() {
     setLoading(true);
 
     try {
-      const [tData, sData, vData] = await Promise.all([
-        api.getManagerTimeline(currentDate).catch(() => null),
-        api.getManagerStats().catch(() => null),
-        api.getManagerVenues().catch(() => [])
+      const vData = await api.getManagerVenues().catch(() => []);
+      const validVenues = Array.isArray(vData) ? vData : [];
+      setManagerVenues(validVenues);
+
+      let targetVenueId = selectedVenueId;
+      if (typeof window !== "undefined") {
+        const saved = localStorage.getItem("arenago_selected_venue_id");
+        if (saved && validVenues.some((v: any) => v.id === saved)) {
+          targetVenueId = saved;
+        }
+      }
+
+      if (!targetVenueId && validVenues.length > 0) {
+        targetVenueId = validVenues[0].id;
+      }
+
+      if (targetVenueId) {
+        setSelectedVenueId(targetVenueId);
+        if (typeof window !== "undefined") {
+          localStorage.setItem("arenago_selected_venue_id", targetVenueId);
+        }
+      }
+
+      const [tData, sData] = await Promise.all([
+        api.getManagerTimeline(currentDate, targetVenueId || undefined).catch(() => null),
+        api.getManagerStats(targetVenueId || undefined).catch(() => null)
       ]);
 
       if (tData) {
@@ -230,15 +252,9 @@ export default function ManagerDashboardPage() {
         setStats(defaultStats);
       }
 
-      if (vData && vData.length > 0) {
-        setManagerVenues(vData);
-        if (!selectedVenueId) {
-          setSelectedVenueId(vData[0].id);
-          setWhatsappContacts(vData[0].whatsapp_contacts || []);
-        } else {
-          const currentV = vData.find(v => v.id === selectedVenueId) || vData[0];
-          setWhatsappContacts(currentV.whatsapp_contacts || []);
-        }
+      if (targetVenueId) {
+        const currentV = validVenues.find((v: any) => v.id === targetVenueId) || validVenues[0];
+        setWhatsappContacts(currentV?.whatsapp_contacts || []);
       }
     } catch {
       setTimelineData(emptyTimeline);
@@ -269,8 +285,13 @@ export default function ManagerDashboardPage() {
 
   const handleVenueChange = (newVenueId: string) => {
     setSelectedVenueId(newVenueId);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("arenago_selected_venue_id", newVenueId);
+    }
     loadVenueWhatsApp(newVenueId);
     loadFinancialData(newVenueId);
+    api.getManagerTimeline(currentDate, newVenueId).then((t) => t && setTimelineData(t)).catch(() => {});
+    api.getManagerStats(newVenueId).then((s) => s && setStats(s)).catch(() => {});
   };
 
   const loadFinancialData = async (venueId?: string) => {
@@ -553,7 +574,11 @@ export default function ManagerDashboardPage() {
     }
   };
 
-  const courtsList = timelineData?.timeline?.[0]?.courts || [];
+  const currentVenue = managerVenues.find(v => v.id === selectedVenueId) || managerVenues[0];
+  const activeTimeline = timelineData?.timeline?.find(t => t.venue_id === selectedVenueId) || timelineData?.timeline?.[0];
+  const currentVenueName = currentVenue?.name || activeTimeline?.venue_name || "Arena Selecionada";
+
+  const courtsList = activeTimeline?.courts || [];
   const filteredCourts = courtsList.filter(c => selectedCourtFilter === "ALL" || c.court_id === selectedCourtFilter);
   const totalSlotsCount = courtsList.reduce((acc, c) => acc + c.slots.length, 0);
   const bookedSlotsCount = courtsList.reduce((acc, c) => acc + c.slots.filter(s => s.status === "BOOKED").length, 0);
@@ -577,9 +602,25 @@ export default function ManagerDashboardPage() {
                 </span>
                 <span className="text-xs text-slate-400">Quadra Fácil Style</span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white mt-1">
-                <span>{timelineData?.timeline?.[0]?.venue_name || "Beach Arena Itaim"}</span>
-              </h1>
+              <div className="flex flex-wrap items-center gap-3 mt-1">
+                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+                  <span>{currentVenueName}</span>
+                </h1>
+                {managerVenues.length > 1 && (
+                  <select
+                    value={selectedVenueId}
+                    onChange={(e) => handleVenueChange(e.target.value)}
+                    className="text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 text-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer shadow-sm"
+                    title="Alternar arena gerenciada"
+                  >
+                    {managerVenues.map((v) => (
+                      <option key={v.id} value={v.id} className="bg-slate-900 text-white">
+                        {v.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <p className="text-xs text-slate-400 mt-1">
                 Grade operacional diária e gestão integrada de fluxo e canais de contato.
               </p>
