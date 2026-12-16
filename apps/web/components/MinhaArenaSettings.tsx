@@ -27,7 +27,14 @@ import {
   Check,
   AlertTriangle,
   Info,
-  Copy
+  Copy,
+  Star,
+  Eye,
+  ArrowUp,
+  ArrowDown,
+  Sparkles,
+  CheckCheck,
+  ImagePlus
 } from "lucide-react";
 import {
   api,
@@ -37,9 +44,11 @@ import {
   ManagerSubscription,
   ManagerEmployee,
   PublicationChecklist,
-  ManagerPaymentAccount
+  ManagerPaymentAccount,
+  MediaAssetResponse,
+  CourtImageItem
 } from "@/lib/api";
-import { formatCurrency, translateSportType, translateSurface, translateStatus } from "@/lib/utils";
+import { formatCurrency, translateSportType, translateSurface, translateStatus, STANDARD_SPORT_OPTIONS } from "@/lib/utils";
 
 const DAYS_OF_WEEK = [
   "Domingo",
@@ -139,14 +148,15 @@ export default function MinhaArenaSettings() {
   const [editingCourt, setEditingCourt] = useState<CourtDetail | null>(null);
   const [courtFormData, setCourtFormData] = useState({
     name: "",
-    sport_type: "BEACH_TENNIS",
-    surface: "SAND",
+    sport_type: "FOOTBALL",
+    sport_types: ["FOOTBALL"] as string[],
+    surface: "SYNTHETIC_GRASS",
     is_indoor: false,
     dimensions: "",
-    capacity: 4,
+    capacity: 10,
     description: "",
     rules: "",
-    default_hourly_rate: 80,
+    default_hourly_rate: 120,
     discount_percentage: 0,
     promo_badge: "",
     promo_subtext: "",
@@ -162,10 +172,23 @@ export default function MinhaArenaSettings() {
     role: "EMPLOYEE"
   });
 
-  // Upload Refs
+  // Upload Refs & Visual State
   const logoInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const courtPhotoInputRef = useRef<HTMLInputElement>(null);
+
   const [uploadingImage, setUploadingImage] = useState<string | null>(null);
+  const [uploadingGallery, setUploadingGallery] = useState(false);
+  const [galleryImages, setGalleryImages] = useState<MediaAssetResponse[]>([]);
+  const [previewMode, setPreviewMode] = useState<"marketplace" | "header" | "voucher">("marketplace");
+
+  // Court Photos Modal State
+  const [isCourtPhotosModalOpen, setIsCourtPhotosModalOpen] = useState(false);
+  const [selectedCourtForPhotos, setSelectedCourtForPhotos] = useState<CourtDetail | null>(null);
+  const [courtPhotos, setCourtPhotos] = useState<CourtImageItem[]>([]);
+  const [loadingCourtPhotos, setLoadingCourtPhotos] = useState(false);
+  const [uploadingCourtPhotos, setUploadingCourtPhotos] = useState(false);
 
   const showNotification = (type: "success" | "error", text: string) => {
     setFeedback({ type, text });
@@ -206,6 +229,11 @@ export default function MinhaArenaSettings() {
           postal_code: vData.postal_code || "",
           phone: vData.phone || ""
         });
+
+        // Load Gallery
+        api.listVenueGallery(vData.id)
+          .then((gal) => setGalleryImages(gal || []))
+          .catch(() => setGalleryImages([]));
       }
 
       if (chData) setChecklist(chData);
@@ -310,13 +338,17 @@ export default function MinhaArenaSettings() {
   const handleOpenCourtModal = (court?: CourtDetail) => {
     if (court) {
       setEditingCourt(court);
+      const courtSports = (court.sport_types && court.sport_types.length > 0)
+        ? court.sport_types
+        : [court.sport_type || "FOOTBALL"];
       setCourtFormData({
         name: court.name,
-        sport_type: court.sport_type,
-        surface: court.surface,
+        sport_type: courtSports[0],
+        sport_types: courtSports,
+        surface: court.surface || "SYNTHETIC_GRASS",
         is_indoor: court.is_indoor,
         dimensions: court.dimensions || "",
-        capacity: court.capacity || 4,
+        capacity: court.capacity || 10,
         description: court.description || "",
         rules: court.rules || "",
         default_hourly_rate: court.default_hourly_rate,
@@ -329,14 +361,15 @@ export default function MinhaArenaSettings() {
       setEditingCourt(null);
       setCourtFormData({
         name: `Quadra 0${courts.length + 1}`,
-        sport_type: "BEACH_TENNIS",
-        surface: "SAND",
+        sport_type: "FOOTBALL",
+        sport_types: ["FOOTBALL"],
+        surface: "SYNTHETIC_GRASS",
         is_indoor: false,
-        dimensions: "16m x 8m",
-        capacity: 4,
+        dimensions: "40m x 20m",
+        capacity: 14,
         description: "",
-        rules: "Uso obrigatório de traje esportivo.",
-        default_hourly_rate: 90,
+        rules: "Uso obrigatório de chuteira society e traje adequado.",
+        default_hourly_rate: 140,
         discount_percentage: 0,
         promo_badge: "",
         promo_subtext: "",
@@ -348,13 +381,21 @@ export default function MinhaArenaSettings() {
 
   const handleSaveCourt = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!courtFormData.sport_types || courtFormData.sport_types.length === 0) {
+      showNotification("error", "Selecione pelo menos uma modalidade esportiva.");
+      return;
+    }
     setSaving(true);
     try {
+      const payload = {
+        ...courtFormData,
+        sport_type: courtFormData.sport_types[0]
+      };
       if (editingCourt) {
-        await api.updateCurrentCourt(editingCourt.id, courtFormData);
+        await api.updateCurrentCourt(editingCourt.id, payload);
         showNotification("success", `Quadra "${courtFormData.name}" atualizada com sucesso!`);
       } else {
-        await api.createCurrentCourt(courtFormData);
+        await api.createCurrentCourt(payload);
         showNotification("success", `Nova quadra "${courtFormData.name}" adicionada com sucesso!`);
       }
       setIsCourtModalOpen(false);
@@ -412,13 +453,148 @@ export default function MinhaArenaSettings() {
     if (!venue) return;
     setUploadingImage(type);
     try {
-      const res = await api.uploadMediaAsset(file, type, venue.id);
+      await api.uploadMediaAsset(file, type, venue.id);
       showNotification("success", `Upload da imagem realizado com sucesso! Otimizado em WebP.`);
       loadAllData();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha no upload da imagem.");
     } finally {
       setUploadingImage(null);
+    }
+  };
+
+  const handleDeleteLogo = async () => {
+    if (!venue || !venue.logo_url) return;
+    if (!confirm("Deseja realmente remover a logo da arena?")) return;
+    try {
+      await api.updateCurrentManagerVenue({ logo_url: "" });
+      showNotification("success", "Logo removido com sucesso.");
+      loadAllData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Falha ao remover logo.");
+    }
+  };
+
+  const handleDeleteCover = async () => {
+    if (!venue || !venue.cover_image_url) return;
+    if (!confirm("Deseja realmente remover a foto de capa da arena?")) return;
+    try {
+      await api.updateCurrentManagerVenue({ cover_image_url: "" });
+      showNotification("success", "Foto de capa removida com sucesso.");
+      loadAllData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Falha ao remover foto de capa.");
+    }
+  };
+
+  const handleGalleryUpload = async (files: FileList | null) => {
+    if (!venue || !files || files.length === 0) return;
+    setUploadingGallery(true);
+    try {
+      for (let i = 0; i < files.length; i++) {
+        await api.uploadMediaAsset(files[i], "GALLERY", venue.id);
+      }
+      showNotification("success", `${files.length} foto(s) adicionada(s) à galeria com sucesso!`);
+      const updatedGallery = await api.listVenueGallery(venue.id);
+      setGalleryImages(updatedGallery);
+    } catch (err: any) {
+      showNotification("error", err?.message || "Falha ao carregar fotos para a galeria.");
+    } finally {
+      setUploadingGallery(false);
+    }
+  };
+
+  const handleDeleteGalleryItem = async (assetId: string) => {
+    if (!venue) return;
+    if (!confirm("Remover esta foto da galeria?")) return;
+    try {
+      await api.deleteMediaAsset(assetId);
+      showNotification("success", "Foto removida da galeria.");
+      const updatedGallery = await api.listVenueGallery(venue.id);
+      setGalleryImages(updatedGallery);
+    } catch (err: any) {
+      showNotification("error", err?.message || "Falha ao excluir foto da galeria.");
+    }
+  };
+
+  // Court Photos Handlers
+  const handleOpenCourtPhotosModal = async (court: CourtDetail) => {
+    setSelectedCourtForPhotos(court);
+    setIsCourtPhotosModalOpen(true);
+    setLoadingCourtPhotos(true);
+    try {
+      const photos = await api.listCourtImages(court.id);
+      setCourtPhotos(photos || []);
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao carregar fotos da quadra.");
+    } finally {
+      setLoadingCourtPhotos(false);
+    }
+  };
+
+  const handleCourtPhotosUpload = async (files: FileList | null) => {
+    if (!venue || !selectedCourtForPhotos || !files || files.length === 0) return;
+    setUploadingCourtPhotos(true);
+    try {
+      for (let i = 0; i < files.length; i++) {
+        await api.uploadMediaAsset(files[i], "COURT", venue.id, selectedCourtForPhotos.id);
+      }
+      showNotification("success", "Fotos da quadra enviadas e otimizadas em WebP!");
+      const photos = await api.listCourtImages(selectedCourtForPhotos.id);
+      setCourtPhotos(photos || []);
+      loadAllData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro no upload das fotos da quadra.");
+    } finally {
+      setUploadingCourtPhotos(false);
+    }
+  };
+
+  const handleSetPrimaryCourtPhoto = async (imageId: string) => {
+    if (!selectedCourtForPhotos) return;
+    try {
+      await api.setPrimaryCourtImage(selectedCourtForPhotos.id, imageId);
+      showNotification("success", "Imagem definida como principal da quadra.");
+      const photos = await api.listCourtImages(selectedCourtForPhotos.id);
+      setCourtPhotos(photos || []);
+      loadAllData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao definir imagem principal.");
+    }
+  };
+
+  const handleDeleteCourtPhoto = async (imageId: string) => {
+    if (!selectedCourtForPhotos) return;
+    if (!confirm("Excluir esta foto da quadra?")) return;
+    try {
+      await api.deleteCourtImage(selectedCourtForPhotos.id, imageId);
+      showNotification("success", "Foto excluída com sucesso.");
+      const photos = await api.listCourtImages(selectedCourtForPhotos.id);
+      setCourtPhotos(photos || []);
+      loadAllData();
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao excluir foto.");
+    }
+  };
+
+  const handleReorderCourtPhoto = async (imageId: string, direction: "up" | "down") => {
+    if (!selectedCourtForPhotos || courtPhotos.length <= 1) return;
+    const idx = courtPhotos.findIndex((p) => p.id === imageId);
+    if (idx < 0) return;
+    const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= courtPhotos.length) return;
+
+    const newPhotos = [...courtPhotos];
+    const [moved] = newPhotos.splice(idx, 1);
+    newPhotos.splice(targetIdx, 0, moved);
+
+    try {
+      const ids = newPhotos.map((p) => p.id);
+      await api.reorderCourtImages(selectedCourtForPhotos.id, ids);
+      setCourtPhotos(newPhotos);
+      showNotification("success", "Ordem das fotos atualizada.");
+    } catch (err: any) {
+      showNotification("error", err?.message || "Erro ao reordenar fotos.");
     }
   };
 
@@ -896,29 +1072,40 @@ export default function MinhaArenaSettings() {
           <div className="border-b border-slate-800 pb-4">
             <h2 className="text-base font-bold text-white">Identidade Visual & Fotos da Arena</h2>
             <p className="text-xs text-slate-400 mt-1">
-              Imagens salvas permanentemente no banco Neon PostgreSQL em formato otimizado WebP.
+              Personalize a identidade da sua arena. Todas as fotos são salvas no banco Neon PostgreSQL e servidas em formato otimizado WebP com cache de alta performance.
             </p>
           </div>
 
+          {/* Cards de Logo e Capa */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Logo Upload Card */}
             <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 flex flex-col justify-between">
               <div>
-                <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Logo da Arena</h3>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Logo da Empresa / Arena</h3>
+                  {venue?.logo_url && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center gap-1">
+                      <Check className="w-3 h-3" /> Configurado
+                    </span>
+                  )}
+                </div>
                 <p className="text-[11px] text-slate-400 mb-4">
-                  Recomendado: formato quadrado (ex: 500x500px). JPG, PNG ou WebP até 5MB.
+                  Exibido no cabeçalho do painel, marketplace, página pública, checkout e comprovantes. Formato quadrado recomendado (500x500px).
                 </p>
 
-                <div className="w-28 h-28 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center mb-4">
+                <div className="w-28 h-28 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center mb-4 relative group">
                   {venue?.logo_url ? (
-                    <img src={venue.logo_url} alt="Logo" className="w-full h-full object-cover" />
+                    <img src={venue.logo_url} alt="Logo da Arena" className="w-full h-full object-cover" />
                   ) : (
-                    <Building className="w-10 h-10 text-slate-600" />
+                    <div className="flex flex-col items-center text-slate-500">
+                      <Building className="w-10 h-10 mb-1" />
+                      <span className="text-[10px]">Sem logo</span>
+                    </div>
                   )}
                 </div>
               </div>
 
-              <div>
+              <div className="space-y-2">
                 <input
                   type="file"
                   ref={logoInputRef}
@@ -929,36 +1116,59 @@ export default function MinhaArenaSettings() {
                     if (file) handleImageUpload(file, "LOGO");
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={() => logoInputRef.current?.click()}
-                  disabled={uploadingImage === "LOGO"}
-                  className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition flex items-center justify-center gap-2"
-                >
-                  <Upload className="w-4 h-4 text-emerald-400" />
-                  <span>{uploadingImage === "LOGO" ? "Otimizando..." : "Carregar Novo Logo"}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    disabled={uploadingImage === "LOGO"}
+                    className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition flex items-center justify-center gap-2"
+                  >
+                    <Upload className="w-4 h-4 text-emerald-400" />
+                    <span>{uploadingImage === "LOGO" ? "Otimizando..." : venue?.logo_url ? "Substituir Logo" : "Carregar Logo"}</span>
+                  </button>
+                  {venue?.logo_url && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteLogo}
+                      className="px-3 py-2.5 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 font-bold text-xs border border-rose-800/40 transition flex items-center gap-1.5"
+                      title="Excluir logo"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Excluir</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
             {/* Cover Photo Upload Card */}
             <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 flex flex-col justify-between">
               <div>
-                <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">Foto de Capa Principal</h3>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Foto de Capa Principal</h3>
+                  {venue?.cover_image_url && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center gap-1">
+                      <Check className="w-3 h-3" /> Configurada
+                    </span>
+                  )}
+                </div>
                 <p className="text-[11px] text-slate-400 mb-4">
-                  Destaque no cabeçalho público. Recomendado: proporção 16:9 (1920x1080px).
+                  Destaque no marketplace e no topo da página pública da arena. Proporção recomendada 16:9 (1920x1080px).
                 </p>
 
-                <div className="w-full h-28 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center mb-4">
+                <div className="w-full h-28 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center mb-4 relative">
                   {venue?.cover_image_url ? (
-                    <img src={venue.cover_image_url} alt="Capa" className="w-full h-full object-cover" />
+                    <img src={venue.cover_image_url} alt="Capa da Arena" className="w-full h-full object-cover" />
                   ) : (
-                    <ImageIcon className="w-10 h-10 text-slate-600" />
+                    <div className="flex flex-col items-center text-slate-500">
+                      <ImageIcon className="w-10 h-10 mb-1" />
+                      <span className="text-[10px]">Sem foto de capa</span>
+                    </div>
                   )}
                 </div>
               </div>
 
-              <div>
+              <div className="space-y-2">
                 <input
                   type="file"
                   ref={coverInputRef}
@@ -969,17 +1179,277 @@ export default function MinhaArenaSettings() {
                     if (file) handleImageUpload(file, "COVER");
                   }}
                 />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => coverInputRef.current?.click()}
+                    disabled={uploadingImage === "COVER"}
+                    className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition flex items-center justify-center gap-2"
+                  >
+                    <Upload className="w-4 h-4 text-emerald-400" />
+                    <span>{uploadingImage === "COVER" ? "Otimizando..." : venue?.cover_image_url ? "Substituir Capa" : "Carregar Foto de Capa"}</span>
+                  </button>
+                  {venue?.cover_image_url && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteCover}
+                      className="px-3 py-2.5 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 font-bold text-xs border border-rose-800/40 transition flex items-center gap-1.5"
+                      title="Excluir capa"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Excluir</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Galeria de Fotos da Arena */}
+          <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-emerald-400" />
+                  <span>Galeria de Fotos do Complexo</span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                    {galleryImages.length} {galleryImages.length === 1 ? "foto" : "fotos"}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Fotos das áreas comuns, vestiários, bar, churrasqueira e estrutura da arena.
+                </p>
+              </div>
+
+              <div>
+                <input
+                  type="file"
+                  ref={galleryInputRef}
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files) handleGalleryUpload(e.target.files);
+                  }}
+                />
                 <button
                   type="button"
-                  onClick={() => coverInputRef.current?.click()}
-                  disabled={uploadingImage === "COVER"}
-                  className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition flex items-center justify-center gap-2"
+                  onClick={() => galleryInputRef.current?.click()}
+                  disabled={uploadingGallery}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
                 >
-                  <Upload className="w-4 h-4 text-emerald-400" />
-                  <span>{uploadingImage === "COVER" ? "Otimizando..." : "Carregar Foto de Capa"}</span>
+                  <ImagePlus className="w-4 h-4" />
+                  <span>{uploadingGallery ? "Enviando Fotos..." : "Adicionar à Galeria"}</span>
                 </button>
               </div>
             </div>
+
+            {galleryImages.length === 0 ? (
+              <div className="p-8 text-center border border-dashed border-slate-800 rounded-2xl bg-slate-900/50">
+                <ImageIcon className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                <p className="text-xs text-slate-400 font-medium">Nenhuma foto adicionada à galeria até o momento.</p>
+                <p className="text-[11px] text-slate-500 mt-1">Carregue fotos para encantar os jogadores na página do seu complexo esportivo.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                {galleryImages.map((img) => (
+                  <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-800 bg-slate-900 aspect-square">
+                    <img src={img.url} alt="Foto da Galeria" className="w-full h-full object-cover transition duration-200 group-hover:scale-105" />
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteGalleryItem(img.id)}
+                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/70 hover:bg-rose-600 text-white opacity-0 group-hover:opacity-100 transition shadow-md"
+                      title="Excluir da galeria"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Pré-Visualização em Tempo Real */}
+          <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-emerald-400" />
+                  <span>Pré-Visualização ao Vivo da Identidade Visual</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Veja como sua logo e capa aparecem para os clientes e no painel administrativo.
+                </p>
+              </div>
+
+              {/* Preview Mode Switcher */}
+              <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode("marketplace")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    previewMode === "marketplace" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Marketplace
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode("header")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    previewMode === "header" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Header do Painel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode("voucher")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    previewMode === "voucher" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Voucher
+                </button>
+              </div>
+            </div>
+
+            {/* PREVIEW: Marketplace */}
+            {previewMode === "marketplace" && (
+              <div className="max-w-md mx-auto rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 shadow-xl">
+                <div className="relative h-44 bg-slate-800 overflow-hidden">
+                  {venue?.cover_image_url ? (
+                    <img src={venue.cover_image_url} alt="Capa" className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-slate-600">
+                      <ImageIcon className="w-12 h-12" />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-transparent to-black/30" />
+                  {/* Arena Logo Badge */}
+                  <div className="absolute -bottom-4 left-4 w-14 h-14 rounded-xl border-2 border-slate-900 bg-slate-850 shadow-lg overflow-hidden flex items-center justify-center">
+                    {venue?.logo_url ? (
+                      <img src={venue.logo_url} alt="Logo" className="w-full h-full object-cover" />
+                    ) : (
+                      <Building className="w-6 h-6 text-slate-500" />
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-6 p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-base font-black text-white">{venue?.name || "Minha Arena"}</h4>
+                    <span className="flex items-center gap-1 text-xs font-bold text-amber-400 bg-amber-400/10 px-2 py-0.5 rounded-md border border-amber-400/20">
+                      <Star className="w-3.5 h-3.5 fill-amber-400" /> 4.9
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {venue?.city || "Sua Cidade"} • {venue?.neighborhood || "Bairro Central"}
+                  </p>
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
+                      Futebol Society
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
+                      Vôlei de Areia
+                    </span>
+                  </div>
+                  <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs">
+                    <span className="text-slate-400">A partir de <strong className="text-emerald-400 font-black">R$ 90/h</strong></span>
+                    <span className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px]">Ver Horários</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* PREVIEW: Header */}
+            {previewMode === "header" && (
+              <div className="border border-slate-800 rounded-2xl p-4 bg-slate-950 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  {/* Platform Brand */}
+                  <div className="flex items-center gap-2 pr-4 border-r border-slate-800">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center font-black text-white text-sm shadow-md shadow-emerald-600/30">
+                      AG
+                    </div>
+                    <span className="font-black text-sm tracking-tight text-white">
+                      Arena<span className="text-emerald-400">Go</span>
+                    </span>
+                  </div>
+
+                  {/* Managed Arena Logo & Name */}
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg overflow-hidden border border-slate-700 bg-slate-900 flex items-center justify-center">
+                      {venue?.logo_url ? (
+                        <img src={venue.logo_url} alt="Logo" className="w-full h-full object-cover" />
+                      ) : (
+                        <Building className="w-4 h-4 text-slate-500" />
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-white leading-tight">{venue?.name || "Minha Arena"}</p>
+                      <p className="text-[10px] text-emerald-400 font-medium">Painel Gerencial Conectado</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-bold">
+                    Arena Ativa
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* PREVIEW: Voucher */}
+            {previewMode === "voucher" && (
+              <div className="max-w-sm mx-auto border border-slate-800 rounded-3xl p-5 bg-gradient-to-b from-slate-850 to-slate-900 shadow-xl space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-9 h-9 rounded-xl overflow-hidden border border-slate-700 bg-slate-900 flex items-center justify-center">
+                      {venue?.logo_url ? (
+                        <img src={venue.logo_url} alt="Logo" className="w-full h-full object-cover" />
+                      ) : (
+                        <Building className="w-4 h-4 text-slate-500" />
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-xs font-black text-white">{venue?.name || "Minha Arena"}</p>
+                      <p className="text-[10px] text-slate-400">Comprovante de Reserva</p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-black tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full uppercase">
+                    Confirmada
+                  </span>
+                </div>
+
+                <div className="space-y-1.5 text-xs text-slate-300">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Quadra:</span>
+                    <span className="font-bold text-white">Quadra 01 - Society</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Modalidade:</span>
+                    <span className="font-bold text-emerald-400">⚽ Futebol</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Horário:</span>
+                    <span className="font-bold text-white">Hoje • 19:00 - 20:00</span>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-dashed border-slate-700 flex items-center justify-between text-xs">
+                  <div>
+                    <p className="text-[10px] text-slate-400">Código do Voucher</p>
+                    <p className="font-mono font-bold text-emerald-400">#AG-84920</p>
+                  </div>
+                  <div className="w-12 h-12 bg-white rounded-lg p-1 flex items-center justify-center">
+                    <div className="w-full h-full border-2 border-slate-900 border-dashed rounded flex items-center justify-center text-[8px] font-black text-slate-900">
+                      QR
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -991,7 +1461,7 @@ export default function MinhaArenaSettings() {
             <div>
               <h2 className="text-base font-bold text-white">Gestão de Quadras & Espaços</h2>
               <p className="text-xs text-slate-400 mt-1">
-                Limite do plano: {courts.length} de {subscription?.max_courts || 2} quadras ativas.
+                Limite do plano: {courts.length} de {subscription?.max_courts || 2} quadras ativas. Cadastre imagens reais, modalidades e tarifas.
               </p>
             </div>
 
@@ -1005,62 +1475,119 @@ export default function MinhaArenaSettings() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {courts.map((court) => (
-              <div
-                key={court.id}
-                className="bg-slate-850 border border-slate-800 rounded-2xl p-5 hover:border-slate-700 transition flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-sm font-black text-white">{court.name}</span>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        court.is_active ? "bg-emerald-500/20 text-emerald-400" : "bg-slate-800 text-slate-400"
-                      }`}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {courts.map((court) => {
+              const primaryPhoto = court.primary_image_url || (court.court_images && court.court_images[0]?.image_url);
+              const sportsList = court.sport_types && court.sport_types.length > 0 ? court.sport_types : [court.sport_type];
+              const photosCount = (court.court_images && court.court_images.length) || 0;
+
+              return (
+                <div
+                  key={court.id}
+                  className="bg-slate-850 border border-slate-800 rounded-2xl overflow-hidden hover:border-slate-700 transition flex flex-col justify-between group shadow-sm"
+                >
+                  {/* Court Header & Photo */}
+                  <div>
+                    {/* Court Image or Neutral Placeholder */}
+                    <div className="relative h-40 bg-slate-900 overflow-hidden border-b border-slate-800">
+                      {primaryPhoto ? (
+                        <img
+                          src={primaryPhoto}
+                          alt={court.name}
+                          className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-gradient-to-br from-slate-900 to-slate-950 relative">
+                          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-1.5">
+                            <Layers className="w-6 h-6" />
+                          </div>
+                          <span className="text-xs font-semibold text-slate-400">Sem foto cadastrada</span>
+                          <span className="text-[10px] text-slate-500">Adicione fotos para atrair clientes</span>
+                        </div>
+                      )}
+
+                      {/* Photo Badge */}
+                      {primaryPhoto && (
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-emerald-600/90 text-white text-[10px] font-bold shadow-xs">
+                          Foto Principal
+                        </span>
+                      )}
+
+                      {/* Status Badge */}
+                      <span
+                        className={`absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-xs shadow-xs ${
+                          court.is_active ? "bg-emerald-500/80 text-white" : "bg-slate-900/80 text-slate-300"
+                        }`}
+                      >
+                        {court.is_active ? "Ativa" : "Inativa"}
+                      </span>
+                    </div>
+
+                    <div className="p-4 space-y-3">
+                      <div>
+                        <h3 className="text-sm font-black text-white">{court.name}</h3>
+                        {/* Sports Badges */}
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          {sportsList.map((st) => (
+                            <span
+                              key={st}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/25"
+                            >
+                              {st === "FOOTBALL" ? "⚽ Futebol" : st === "SAND_VOLLEYBALL" ? "🏐 Vôlei de Areia" : st === "FOOTVOLLEY" ? "🏖️ Futevôlei" : translateSportType(st)}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1 text-xs text-slate-400 pt-1 border-t border-slate-800">
+                        <p className="flex justify-between">
+                          <span>Superfície:</span>
+                          <span className="text-slate-200 font-semibold">{translateSurface(court.surface)}</span>
+                        </p>
+                        <p className="flex justify-between">
+                          <span>Cobertura:</span>
+                          <span className="text-slate-200 font-semibold">{court.is_indoor ? "Coberta" : "Ao ar livre"}</span>
+                        </p>
+                        <p className="flex justify-between">
+                          <span>Tarifa base:</span>
+                          <span className="text-emerald-400 font-black">{formatCurrency(court.default_hourly_rate)} /h</span>
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Actions Bar */}
+                  <div className="p-4 pt-0 space-y-2">
+                    {/* Court Photos Management Button */}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCourtPhotosModal(court)}
+                      className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 text-xs font-bold border border-slate-700/80 transition flex items-center justify-center gap-2"
                     >
-                      {court.is_active ? "Ativa" : "Inativa"}
-                    </span>
-                  </div>
+                      <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Fotos da Quadra ({photosCount})</span>
+                    </button>
 
-                  <div className="space-y-1.5 text-xs text-slate-400 mb-4">
-                    <p className="flex justify-between">
-                      <span>Modalidade:</span>
-                      <span className="text-slate-200 font-semibold">{translateSportType(court.sport_type)}</span>
-                    </p>
-                    <p className="flex justify-between">
-                      <span>Piso / Superfície:</span>
-                      <span className="text-slate-200 font-semibold">{translateSurface(court.surface)}</span>
-                    </p>
-                    <p className="flex justify-between">
-                      <span>Cobertura:</span>
-                      <span className="text-slate-200 font-semibold">{court.is_indoor ? "Coberta" : "Ao ar livre"}</span>
-                    </p>
-                    <p className="flex justify-between">
-                      <span>Tarifa base:</span>
-                      <span className="text-emerald-400 font-black">{formatCurrency(court.default_hourly_rate)} /h</span>
-                    </p>
+                    <div className="flex items-center gap-2 pt-2 border-t border-slate-800">
+                      <button
+                        onClick={() => handleOpenCourtModal(court)}
+                        className="w-1/2 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition flex items-center justify-center gap-1.5"
+                      >
+                        <Edit2 className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Editar</span>
+                      </button>
+                      <button
+                        onClick={() => handleDeleteCourt(court.id, court.name)}
+                        className="w-1/2 py-2 rounded-xl bg-rose-950/30 hover:bg-rose-900/50 text-rose-300 text-xs font-bold border border-rose-800/40 transition flex items-center justify-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                        <span>Excluir</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-
-                <div className="flex items-center gap-2 pt-3 border-t border-slate-800">
-                  <button
-                    onClick={() => handleOpenCourtModal(court)}
-                    className="w-1/2 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition flex items-center justify-center gap-1.5"
-                  >
-                    <Edit2 className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Editar</span>
-                  </button>
-                  <button
-                    onClick={() => handleDeleteCourt(court.id, court.name)}
-                    className="w-1/2 py-2 rounded-xl bg-rose-950/30 hover:bg-rose-900/50 text-rose-300 text-xs font-bold border border-rose-800/40 transition flex items-center justify-center gap-1.5"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-                    <span>Excluir</span>
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1694,22 +2221,65 @@ export default function MinhaArenaSettings() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Modalidade Esportiva *</label>
-                  <select
-                    value={courtFormData.sport_type}
-                    onChange={(e) => setCourtFormData({ ...courtFormData, sport_type: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
-                  >
-                    {SPORT_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+              {/* Modalidades Exclusivas: Futebol, Vôlei de Areia, Futevôlei */}
+              <div>
+                <label className="block text-slate-300 font-bold mb-1.5">
+                  Modalidades Esportivas Permitidas nesta Quadra *
+                </label>
+                <p className="text-[11px] text-slate-400 mb-2">
+                  Selecione uma ou mais modalidades disponíveis nesta quadra. Os jogadores poderão escolher entre elas no checkout.
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {STANDARD_SPORT_OPTIONS.map((opt) => {
+                    const isSelected = (courtFormData.sport_types || []).includes(opt.value);
+                    return (
+                      <button
+                        type="button"
+                        key={opt.value}
+                        onClick={() => {
+                          const current = courtFormData.sport_types || [];
+                          let updated: string[];
+                          if (current.includes(opt.value)) {
+                            if (current.length === 1) {
+                              showNotification("error", "A quadra precisa de pelo menos uma modalidade ativa.");
+                              return;
+                            }
+                            updated = current.filter((s) => s !== opt.value);
+                          } else {
+                            updated = [...current, opt.value];
+                          }
+                          setCourtFormData({
+                            ...courtFormData,
+                            sport_types: updated,
+                            sport_type: updated[0] || opt.value
+                          });
+                        }}
+                        className={`p-3 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 ${
+                          isSelected
+                            ? "bg-emerald-500/15 border-emerald-500 text-white ring-1 ring-emerald-500/30"
+                            : "bg-slate-850 border-slate-700 text-slate-400 hover:border-slate-600"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xl">{opt.icon}</span>
+                          {isSelected ? (
+                            <span className="w-4 h-4 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center">
+                              <Check className="w-3 h-3 stroke-[3]" />
+                            </span>
+                          ) : (
+                            <span className="w-4 h-4 rounded-full border border-slate-600" />
+                          )}
+                        </div>
+                        <span className={`text-xs font-bold ${isSelected ? "text-emerald-300" : "text-slate-300"}`}>
+                          {opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
 
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Tipo de Superfície *</label>
                   <select
@@ -1724,19 +2294,6 @@ export default function MinhaArenaSettings() {
                     ))}
                   </select>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Dimensões (Opcional)</label>
-                  <input
-                    type="text"
-                    value={courtFormData.dimensions}
-                    onChange={(e) => setCourtFormData({ ...courtFormData, dimensions: e.target.value })}
-                    placeholder="Ex: 16m x 8m"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
-                  />
-                </div>
 
                 <div>
                   <label className="block text-slate-300 font-bold mb-1">Capacidade de Jogadores</label>
@@ -1747,6 +2304,17 @@ export default function MinhaArenaSettings() {
                     className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Dimensões (Opcional)</label>
+                <input
+                  type="text"
+                  value={courtFormData.dimensions}
+                  onChange={(e) => setCourtFormData({ ...courtFormData, dimensions: e.target.value })}
+                  placeholder="Ex: 40m x 20m"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1818,6 +2386,161 @@ export default function MinhaArenaSettings() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MODAL: GESTÃO DE FOTOS DA QUADRA */}
+      {isCourtPhotosModalOpen && selectedCourtForPhotos && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-emerald-400" />
+                  <span>Fotos da Quadra: {selectedCourtForPhotos.name}</span>
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Faça upload de fotos reais, defina a foto principal e ordene a exibição.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCourtPhotosModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Actions: Upload Photos */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-850 border border-slate-800">
+              <div>
+                <p className="text-xs font-bold text-white">Adicionar Novas Imagens</p>
+                <p className="text-[11px] text-slate-400">JPG, PNG ou WebP. As imagens são otimizadas e salvas no banco Neon.</p>
+              </div>
+              <div>
+                <input
+                  type="file"
+                  ref={courtPhotoInputRef}
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files) handleCourtPhotosUpload(e.target.files);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => courtPhotoInputRef.current?.click()}
+                  disabled={uploadingCourtPhotos}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>{uploadingCourtPhotos ? "Otimizando..." : "Carregar Fotos"}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Photos List / Grid */}
+            {loadingCourtPhotos ? (
+              <div className="py-12 text-center text-xs text-slate-400">Carregando fotos da quadra...</div>
+            ) : courtPhotos.length === 0 ? (
+              <div className="p-8 text-center border border-dashed border-slate-800 rounded-2xl bg-slate-850/50">
+                <ImageIcon className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                <p className="text-xs text-slate-400 font-medium">Esta quadra ainda não possui fotos cadastradas.</p>
+                <p className="text-[11px] text-slate-500 mt-1">Carregue fotos reais para destacar a qualidade do piso, iluminação e espaço.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs font-bold text-slate-300">
+                  Fotos Cadastradas ({courtPhotos.length}) — A primeira foto ou a marcada como Principal será o destaque:
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {courtPhotos.map((photo, idx) => (
+                    <div
+                      key={photo.id}
+                      className={`relative p-3 rounded-2xl border transition flex items-center gap-3 ${
+                        photo.is_primary
+                          ? "bg-emerald-950/20 border-emerald-500/50 shadow-xs"
+                          : "bg-slate-850 border-slate-800 hover:border-slate-700"
+                      }`}
+                    >
+                      {/* Image Thumbnail */}
+                      <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-800 bg-slate-900 shrink-0">
+                        <img src={photo.image_url} alt="Foto da Quadra" className="w-full h-full object-cover" />
+                        {photo.is_primary && (
+                          <span className="absolute bottom-1 left-1 right-1 py-0.5 rounded text-[9px] font-black bg-emerald-600 text-white text-center">
+                            Principal
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Photo Controls */}
+                      <div className="flex-1 min-w-0 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-mono text-slate-400">Posição #{idx + 1}</span>
+                          {photo.is_primary ? (
+                            <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1">
+                              <Star className="w-3 h-3 fill-emerald-400" /> Principal
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSetPrimaryCourtPhoto(photo.id)}
+                              className="text-[10px] font-bold text-slate-400 hover:text-emerald-400 transition"
+                            >
+                              Tornar Principal
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Order & Delete Buttons */}
+                        <div className="flex items-center gap-1 pt-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleReorderCourtPhoto(photo.id, "up")}
+                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
+                            title="Mover para cima"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === courtPhotos.length - 1}
+                            onClick={() => handleReorderCourtPhoto(photo.id, "down")}
+                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
+                            title="Mover para baixo"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <div className="flex-1" />
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCourtPhoto(photo.id)}
+                            className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 transition"
+                            title="Excluir foto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setIsCourtPhotosModalOpen(false)}
+                className="px-5 py-2 rounded-xl bg-slate-800 text-white font-bold text-xs hover:bg-slate-750"
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1905,6 +2628,161 @@ export default function MinhaArenaSettings() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MODAL: GESTÃO DE FOTOS DA QUADRA */}
+      {isCourtPhotosModalOpen && selectedCourtForPhotos && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-emerald-400" />
+                  <span>Fotos da Quadra: {selectedCourtForPhotos.name}</span>
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Faça upload de fotos reais, defina a foto principal e ordene a exibição.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCourtPhotosModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Actions: Upload Photos */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-850 border border-slate-800">
+              <div>
+                <p className="text-xs font-bold text-white">Adicionar Novas Imagens</p>
+                <p className="text-[11px] text-slate-400">JPG, PNG ou WebP. As imagens são otimizadas e salvas no banco Neon.</p>
+              </div>
+              <div>
+                <input
+                  type="file"
+                  ref={courtPhotoInputRef}
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files) handleCourtPhotosUpload(e.target.files);
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => courtPhotoInputRef.current?.click()}
+                  disabled={uploadingCourtPhotos}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>{uploadingCourtPhotos ? "Otimizando..." : "Carregar Fotos"}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Photos List / Grid */}
+            {loadingCourtPhotos ? (
+              <div className="py-12 text-center text-xs text-slate-400">Carregando fotos da quadra...</div>
+            ) : courtPhotos.length === 0 ? (
+              <div className="p-8 text-center border border-dashed border-slate-800 rounded-2xl bg-slate-850/50">
+                <ImageIcon className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                <p className="text-xs text-slate-400 font-medium">Esta quadra ainda não possui fotos cadastradas.</p>
+                <p className="text-[11px] text-slate-500 mt-1">Carregue fotos reais para destacar a qualidade do piso, iluminação e espaço.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs font-bold text-slate-300">
+                  Fotos Cadastradas ({courtPhotos.length}) — A primeira foto ou a marcada como Principal será o destaque:
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {courtPhotos.map((photo, idx) => (
+                    <div
+                      key={photo.id}
+                      className={`relative p-3 rounded-2xl border transition flex items-center gap-3 ${
+                        photo.is_primary
+                          ? "bg-emerald-950/20 border-emerald-500/50 shadow-xs"
+                          : "bg-slate-850 border-slate-800 hover:border-slate-700"
+                      }`}
+                    >
+                      {/* Image Thumbnail */}
+                      <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-800 bg-slate-900 shrink-0">
+                        <img src={photo.image_url} alt="Foto da Quadra" className="w-full h-full object-cover" />
+                        {photo.is_primary && (
+                          <span className="absolute bottom-1 left-1 right-1 py-0.5 rounded text-[9px] font-black bg-emerald-600 text-white text-center">
+                            Principal
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Photo Controls */}
+                      <div className="flex-1 min-w-0 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-mono text-slate-400">Posição #{idx + 1}</span>
+                          {photo.is_primary ? (
+                            <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1">
+                              <Star className="w-3 h-3 fill-emerald-400" /> Principal
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSetPrimaryCourtPhoto(photo.id)}
+                              className="text-[10px] font-bold text-slate-400 hover:text-emerald-400 transition"
+                            >
+                              Tornar Principal
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Order & Delete Buttons */}
+                        <div className="flex items-center gap-1 pt-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleReorderCourtPhoto(photo.id, "up")}
+                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
+                            title="Mover para cima"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === courtPhotos.length - 1}
+                            onClick={() => handleReorderCourtPhoto(photo.id, "down")}
+                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
+                            title="Mover para baixo"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <div className="flex-1" />
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCourtPhoto(photo.id)}
+                            className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 transition"
+                            title="Excluir foto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setIsCourtPhotosModalOpen(false)}
+                className="px-5 py-2 rounded-xl bg-slate-800 text-white font-bold text-xs hover:bg-slate-750"
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

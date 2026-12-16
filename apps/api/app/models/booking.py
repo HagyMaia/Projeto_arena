@@ -19,6 +19,7 @@ class Booking(Base):
     status = Column(String(30), default="PENDING", nullable=False, index=True) # PENDING, CONFIRMED, COMPLETED, CANCELLED
     payment_method = Column(String(30), nullable=True) # PIX, CREDIT_CARD, CASH_AT_VENUE
     payment_status = Column(String(30), default="PENDING", nullable=False) # PENDING, PAID, REFUNDED
+    sport_type = Column(String(50), nullable=True) # FOOTBALL, SAND_VOLLEYBALL, FOOTVOLLEY
     notes = Column(Text, nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))

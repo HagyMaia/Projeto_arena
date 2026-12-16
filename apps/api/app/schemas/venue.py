@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict
 class CourtBase(BaseModel):
     name: str
     sport_type: str
+    sport_types: Optional[List[str]] = None
     surface: str
     is_indoor: bool = False
     default_hourly_rate: Decimal
@@ -32,6 +33,8 @@ class CourtResponse(CourtBase):
     venue_id: str
     is_active: bool
     image_url: Optional[str] = None
+    primary_image_url: Optional[str] = None
+    images: List[str] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -51,6 +54,7 @@ class VenueBase(BaseModel):
     longitude: Optional[float] = None
     cover_image_url: Optional[str] = None
     logo_url: Optional[str] = None
+    timezone: Optional[str] = "America/Sao_Paulo"
     amenities: Optional[str] = None
     cancellation_rules: Optional[str] = None
 
@@ -114,6 +118,7 @@ class VenueUpdatePayload(BaseModel):
     longitude: Optional[float] = None
     cover_image_url: Optional[str] = None
     logo_url: Optional[str] = None
+    timezone: Optional[str] = None
     amenities: Optional[str] = None
     cancellation_rules: Optional[str] = None
 
@@ -144,10 +149,12 @@ class CourtSchedule(BaseModel):
     court_id: str
     court_name: str
     sport_type: str
+    sport_types: Optional[List[str]] = None
     surface: str
     is_indoor: bool
     default_hourly_rate: Decimal
     image_url: Optional[str] = None
+    images: List[str] = []
     address: str
     promo_badge: Optional[str] = None
     promo_subtext: Optional[str] = None
@@ -198,10 +205,21 @@ class WhatsAppContactResponse(WhatsAppContactBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CourtImageItem(BaseModel):
+    id: str
+    court_id: str
+    image_url: str
+    sort_order: int = 0
+    is_primary: bool = False
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class CourtManagerCreate(BaseModel):
     name: str
-    sport_type: str = "BEACH_TENNIS"
-    surface: str = "SAND"
+    sport_type: str = "FOOTBALL"
+    sport_types: Optional[List[str]] = ["FOOTBALL"]
+    surface: str = "SYNTHETIC_GRASS"
     is_indoor: bool = False
     description: Optional[str] = None
     dimensions: Optional[str] = None
@@ -217,6 +235,7 @@ class CourtManagerCreate(BaseModel):
 class CourtManagerUpdate(BaseModel):
     name: Optional[str] = None
     sport_type: Optional[str] = None
+    sport_types: Optional[List[str]] = None
     surface: Optional[str] = None
     is_indoor: Optional[bool] = None
     description: Optional[str] = None
@@ -246,7 +265,10 @@ class CourtDetailResponse(BaseModel):
     promo_badge: Optional[str] = None
     promo_subtext: Optional[str] = None
     is_active: bool
+    sport_types: List[str] = []
+    primary_image_url: Optional[str] = None
     images: List[str] = []
+    court_images: List[CourtImageItem] = []
 
     model_config = ConfigDict(from_attributes=True)
 

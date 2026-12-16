@@ -26,7 +26,8 @@ import {
   HelpCircle,
   Mail,
   AlertCircle,
-  XCircle
+  XCircle,
+  Building2
 } from "lucide-react";
 import { api, getStoredUser, clearStoredToken } from "@/lib/api";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -40,15 +41,20 @@ interface CheckoutIntent {
   venue: {
     id: string;
     name: string;
-    slug: string;
+    slug?: string;
     address: string;
-    city: string;
-    state: string;
+    city?: string;
+    state?: string;
+    logo_url?: string;
+    cover_image_url?: string;
   };
   court: {
     id: string;
     name: string;
-    sportType: string;
+    sportType?: string;
+    sport_types?: string[];
+    sport_type?: string;
+    image_url?: string;
     address?: string;
   };
   date: string;
@@ -75,11 +81,36 @@ function CheckoutContent() {
   // Intent recuperado da sessão
   const [intent, setIntent] = useState<CheckoutIntent | null>(null);
   const [intentLoaded, setIntentLoaded] = useState(false);
+  const activeIntent = intent;
 
   // Coluna 1: Detalhes do Agendamento
   const [notes, setNotes] = useState("");
   const [isRecurring, setIsRecurring] = useState(false);
-  const [selectedSport, setSelectedSport] = useState("Futebol");
+  const [selectedSportKey, setSelectedSportKey] = useState<string>("FOOTBALL");
+
+  // Modalidades disponíveis exclusivamente na quadra
+  const availableSports = useMemo(() => {
+    const raw = (activeIntent?.court?.sport_types && activeIntent.court.sport_types.length > 0)
+      ? activeIntent.court.sport_types
+      : (activeIntent?.court?.sport_type ? [activeIntent.court.sport_type] : (activeIntent?.court?.sportType ? [activeIntent.court.sportType] : ["FOOTBALL"]));
+    
+    return raw.map(st => {
+      const up = (st || "").toUpperCase();
+      if (up.includes("VOLEI") || up.includes("VOLLEY")) {
+        return { key: "SAND_VOLLEYBALL", label: "Vôlei de Areia", icon: "🏐" };
+      }
+      if (up.includes("FUTEV") || up.includes("FOOTVOLLEY")) {
+        return { key: "FOOTVOLLEY", label: "Futevôlei", icon: "⚡" };
+      }
+      return { key: "FOOTBALL", label: "Futebol", icon: "⚽" };
+    });
+  }, [activeIntent?.court?.sport_types, activeIntent?.court?.sport_type, activeIntent?.court?.sportType]);
+
+  useEffect(() => {
+    if (availableSports.length > 0) {
+      setSelectedSportKey(availableSports[0].key);
+    }
+  }, [availableSports]);
 
   // Coluna 2: Forma de Pagamento
   const [paymentMethod, setPaymentMethod] = useState<"PIX" | "CREDIT_CARD" | null>("PIX");
@@ -168,16 +199,18 @@ function CheckoutContent() {
         try {
           const parsed: CheckoutIntent = JSON.parse(stored);
           setIntent(parsed);
-          if (parsed.court?.sportType) {
-            setSelectedSport(parsed.court.sportType.replace(/_/g, " "));
+          if (parsed.court?.sport_types && parsed.court.sport_types.length > 0) {
+            setSelectedSportKey(parsed.court.sport_types[0]);
+          } else if (parsed.court?.sport_type) {
+            setSelectedSportKey(parsed.court.sport_type);
+          } else if (parsed.court?.sportType) {
+            setSelectedSportKey(parsed.court.sportType.replace(/_/g, " "));
           }
         } catch {}
       }
       setIntentLoaded(true);
     }
   }, [router]);
-
-  const activeIntent = intent;
 
   // Checagem em tempo real de conflitos de disponibilidade para evitar reservas duplicadas
   const checkSlotsAvailability = async () => {
@@ -308,7 +341,9 @@ function CheckoutContent() {
     const start = activeIntent.startISO || `${activeIntent.date}T${activeIntent.slots[0]?.startTime || "18:00"}:00`;
     const end = activeIntent.endISO || `${activeIntent.date}T${activeIntent.slots[activeIntent.slots.length - 1]?.endTime || "20:00"}:00`;
     const bookingType = isRecurring ? "RECURRING_MONTHLY" : "ONLINE_SINGLE";
-    const notesFormatted = notes ? `${notes} [Esporte: ${selectedSport}]` : `[Esporte: ${selectedSport}]`;
+    const selectedSportObj = availableSports.find(s => s.key === selectedSportKey) || availableSports[0];
+    const selectedSportLabel = selectedSportObj?.label || "Futebol";
+    const notesFormatted = notes ? `${notes} [Esporte: ${selectedSportLabel}]` : `[Esporte: ${selectedSportLabel}]`;
 
     try {
       // Revalidação em tempo real de disponibilidade antes de gerar cobrança
@@ -324,6 +359,7 @@ function CheckoutContent() {
         start_time: start,
         end_time: end,
         booking_type: bookingType,
+        sport_type: selectedSportKey,
         payment_method: "PIX",
         notes: notesFormatted,
         payer_cpf: payerCpf ? payerCpf.replace(/\D/g, "") : undefined,
@@ -363,7 +399,9 @@ function CheckoutContent() {
     const start = activeIntent.startISO || `${activeIntent.date}T${activeIntent.slots[0]?.startTime || "18:00"}:00`;
     const end = activeIntent.endISO || `${activeIntent.date}T${activeIntent.slots[activeIntent.slots.length - 1]?.endTime || "20:00"}:00`;
     const bookingType = isRecurring ? "RECURRING_MONTHLY" : "ONLINE_SINGLE";
-    const notesFormatted = notes ? `${notes} [Esporte: ${selectedSport}]` : `[Esporte: ${selectedSport}]`;
+    const selectedSportObj = availableSports.find(s => s.key === selectedSportKey) || availableSports[0];
+    const selectedSportLabel = selectedSportObj?.label || "Futebol";
+    const notesFormatted = notes ? `${notes} [Esporte: ${selectedSportLabel}]` : `[Esporte: ${selectedSportLabel}]`;
 
     try {
       // Revalidação preventiva de disponibilidade
@@ -381,6 +419,7 @@ function CheckoutContent() {
         start_time: start,
         end_time: end,
         booking_type: bookingType,
+        sport_type: selectedSportKey,
         payment_method: "CREDIT_CARD",
         notes: notesFormatted,
         card_token: "tok_test_" + (cardNumber.replace(/\s+/g, "") || "4242"),
@@ -737,30 +776,48 @@ function CheckoutContent() {
                 </div>
               </div>
 
-              {/* Seção Esporte */}
+              {/* Seção Esporte: Modalidades habilitadas na quadra */}
               <div>
                 <div className="flex items-center gap-2 mb-3">
                   <div className="w-7 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
                     <Activity className="w-4 h-4" />
                   </div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Esporte
-                  </h2>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Modalidade da Partida
+                    </h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Disponíveis para esta quadra
+                    </p>
+                  </div>
                 </div>
 
-                <div className="flex items-center justify-between p-3 rounded-xl border border-emerald-300 dark:border-emerald-800/80 bg-emerald-50/40 dark:bg-emerald-950/30">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center text-xs font-bold">
-                      ⚽
-                    </div>
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                      {selectedSport}
-                    </span>
-                  </div>
-
-                  <div className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
-                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {availableSports.map((sport) => {
+                    const isSelected = selectedSportKey === sport.key;
+                    return (
+                      <button
+                        key={sport.key}
+                        type="button"
+                        onClick={() => setSelectedSportKey(sport.key)}
+                        className={`flex items-center justify-between p-3 rounded-xl border text-left transition cursor-pointer ${
+                          isSelected
+                            ? "border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-100 ring-1 ring-emerald-500"
+                            : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 text-slate-700 dark:text-slate-300"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-base">{sport.icon}</span>
+                          <span className="text-xs font-bold">{sport.label}</span>
+                        </div>
+                        {isSelected && (
+                          <div className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -944,7 +1001,7 @@ function CheckoutContent() {
             ======================================================== */}
             <div className="lg:col-span-4">
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl p-4 sm:p-5 relative overflow-hidden">
-                <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-[#ff7043]" />
+                <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-500" />
                 
                 <h2 className="text-sm font-black text-slate-900 dark:text-white mb-3 pb-2 border-b border-slate-100 dark:border-slate-800">
                   Resumo do Horário Avulso
@@ -964,16 +1021,37 @@ function CheckoutContent() {
                     <span className="font-bold text-slate-800 dark:text-slate-200 text-right">{activeIntent.dateFormatted}</span>
                   </div>
 
-                  {/* Local */}
-                  <div className="py-1 border-b border-slate-100 dark:border-slate-800">
-                    <span className="text-slate-500 dark:text-slate-400 block mb-1">Local</span>
-                    <span className="font-extrabold text-slate-900 dark:text-white block">{activeIntent.venue.name}</span>
-                    <span className="font-medium text-slate-700 dark:text-slate-300 block text-[11px] mt-0.5 line-clamp-2">
-                      {activeIntent.court.name}
-                    </span>
-                    <span className="text-[10px] text-slate-400 block mt-0.5">
-                      {activeIntent.court.address || activeIntent.venue.address}
-                    </span>
+                  {/* Local & Quadra com Imagem Real e Logo da Arena */}
+                  <div className="py-2 border-b border-slate-100 dark:border-slate-800 flex gap-3 items-center">
+                    {activeIntent.court.image_url ? (
+                      <img
+                        src={activeIntent.court.image_url}
+                        alt={activeIntent.court.name}
+                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 text-emerald-500 border border-slate-200 dark:border-slate-700">
+                        <Building2 className="w-6 h-6 opacity-70" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        {activeIntent.venue.logo_url && (
+                          <img
+                            src={activeIntent.venue.logo_url}
+                            alt={activeIntent.venue.name}
+                            className="w-4 h-4 rounded-full object-cover shrink-0"
+                          />
+                        )}
+                        <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate">{activeIntent.venue.name}</span>
+                      </div>
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400 block text-xs mt-0.5 truncate">
+                        {activeIntent.court.name}
+                      </span>
+                      <span className="text-[10px] text-slate-400 block truncate mt-0.5">
+                        {activeIntent.court.address || activeIntent.venue.address}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -1049,7 +1127,7 @@ function CheckoutContent() {
                   </div>
 
                   {totalDiscounts > 0 && (
-                    <div className="flex justify-between font-bold text-[#ff7043] dark:text-[#ff7043]">
+                    <div className="flex justify-between font-bold text-emerald-600 dark:text-emerald-400">
                       <span>Desconto</span>
                       <span>- R$ {totalDiscounts.toFixed(2).replace(".", ",")}</span>
                     </div>
@@ -1476,7 +1554,7 @@ function CheckoutContent() {
       {confirmedBooking && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 animate-in zoom-in-95">
           <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 sm:p-8 text-slate-800 dark:text-slate-100 shadow-2xl relative border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="absolute top-0 inset-x-0 h-2 bg-gradient-to-r from-emerald-500 via-teal-500 to-[#ff7043]" />
+            <div className="absolute top-0 inset-x-0 h-2 bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-500" />
             
             <div className="text-center mb-6">
               <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-3">
@@ -1498,11 +1576,22 @@ function CheckoutContent() {
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 dark:text-slate-400">Local:</span>
-                <span className="font-bold text-slate-800 dark:text-slate-200">{activeIntent.venue.name}</span>
+                <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
+                  {activeIntent.venue.logo_url && (
+                    <img src={activeIntent.venue.logo_url} alt="" className="w-4 h-4 rounded-full object-cover shrink-0" />
+                  )}
+                  <span>{activeIntent.venue.name}</span>
+                </div>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 dark:text-slate-400">Quadra:</span>
                 <span className="font-medium text-slate-800 dark:text-slate-200 text-right line-clamp-1">{activeIntent.court.name}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500 dark:text-slate-400">Modalidade:</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                  {availableSports.find(s => s.key === selectedSportKey)?.label || "Futebol"}
+                </span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 dark:text-slate-400">Data e Horário:</span>

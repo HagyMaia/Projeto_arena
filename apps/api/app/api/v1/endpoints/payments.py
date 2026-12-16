@@ -54,6 +54,7 @@ class PaymentIntentCreate(BaseModel):
     start_time: datetime
     end_time: datetime
     booking_type: Optional[str] = "ONLINE_SINGLE"
+    sport_type: Optional[str] = None
     payment_method: str = "PIX"  # PIX ou CREDIT_CARD
     notes: Optional[str] = None
     payer_cpf: Optional[str] = None
@@ -225,6 +226,7 @@ async def create_payment_intent(
             start_time=data.start_time,
             end_time=data.end_time,
             booking_type=data.booking_type or "ONLINE_SINGLE",
+            sport_type=data.sport_type,
             payment_method=data.payment_method,
             notes=data.notes
         )

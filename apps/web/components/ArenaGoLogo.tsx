@@ -83,11 +83,10 @@ export function ArenaGoMark({ size = 40, className = "" }: { size?: number; clas
           <stop offset="100%" stopColor="#10B981" />
         </linearGradient>
 
-        {/* Gradiente Esportivo Coral Vibrante (para o acelerador 'Go') */}
+        {/* Gradiente Esportivo Esmeralda / Menta */}
         <linearGradient id="arenago-sport-grad" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stopColor="#10B981" />
-          <stop offset="50%" stopColor="#0D9488" />
-          <stop offset="100%" stopColor="#FF7043" />
+          <stop offset="100%" stopColor="#34D399" />
         </linearGradient>
 
         {/* Gradiente de fundo do escudo */}
@@ -145,12 +144,12 @@ export function ArenaGoMark({ size = 40, className = "" }: { size?: number; clas
       {/* Símbolo dinâmico 'Go': seta / acelerador esportivo em direção ao futuro e ao gol */}
       <path
         d="M26 22L33 22L30 25"
-        stroke="#FF7043"
+        stroke="#10B981"
         strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="33" cy="22" r="1.5" fill="#FF7043" />
+      <circle cx="33" cy="22" r="1.5" fill="#10B981" />
     </svg>
   );
 }

@@ -8,10 +8,20 @@ export interface User {
   role: "SUPERADMIN" | "MANAGER" | "EMPLOYEE" | "PLAYER";
 }
 
+export interface CourtImageItem {
+  id: string;
+  court_id: string;
+  image_url: string;
+  is_primary: boolean;
+  display_order: number;
+  created_at?: string;
+}
+
 export interface CourtImage {
   id: string;
   image_url: string;
   is_cover: boolean;
+  is_primary?: boolean;
 }
 
 export interface Court {
@@ -19,6 +29,7 @@ export interface Court {
   venue_id: string;
   name: string;
   sport_type: string;
+  sport_types?: string[];
   surface: string;
   is_indoor: boolean;
   default_hourly_rate: number;
@@ -26,6 +37,9 @@ export interface Court {
   promo_badge?: string | null;
   promo_subtext?: string | null;
   images?: CourtImage[];
+  primary_image_url?: string | null;
+  court_images?: CourtImageItem[];
+  image_url?: string;
 }
 
 export interface Venue {
@@ -42,6 +56,8 @@ export interface Venue {
   latitude?: number;
   longitude?: number;
   cover_image_url?: string;
+  logo_url?: string;
+  timezone?: string;
   rating_average?: number;
   rating_count?: number;
   courts: Court[];
@@ -384,6 +400,7 @@ export interface ManagerVenue {
   slug: string;
   description?: string;
   phone?: string;
+  logo_url?: string;
   cover_image_url?: string;
   address_street: string;
   address_number: string;
@@ -471,6 +488,7 @@ export interface CourtDetail {
   venue_id: string;
   name: string;
   sport_type: string;
+  sport_types?: string[];
   surface: string;
   is_indoor: boolean;
   description?: string;
@@ -483,6 +501,9 @@ export interface CourtDetail {
   promo_subtext?: string;
   is_active: boolean;
   images: string[];
+  primary_image_url?: string | null;
+  court_images?: CourtImageItem[];
+  image_url?: string;
 }
 
 export interface ManagerSubscription {
@@ -1125,6 +1146,7 @@ export const api = {
     court_id: string;
     start_time: string;
     end_time: string;
+    sport_type?: string;
     booking_type?: string;
     payment_method: "PIX" | "CREDIT_CARD";
     notes?: string;
@@ -1320,7 +1342,111 @@ export const api = {
       method: "DELETE",
     });
   },
+
+  async listCourtImages(courtId: string): Promise<CourtImageItem[]> {
+    return request<CourtImageItem[]>(`/media/courts/${courtId}/images`);
+  },
+
+  async setPrimaryCourtImage(courtId: string, imageId: string): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/media/courts/${courtId}/images/${imageId}/primary`, {
+      method: "PUT",
+    });
+  },
+
+  async reorderCourtImages(courtId: string, imageIds: string[]): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/media/courts/${courtId}/images/reorder`, {
+      method: "PUT",
+      body: JSON.stringify({ image_ids: imageIds }),
+    });
+  },
+
+  async deleteCourtImage(courtId: string, imageId: string): Promise<{ success: boolean; message: string }> {
+    return request<{ success: boolean; message: string }>(`/media/courts/${courtId}/images/${imageId}`, {
+      method: "DELETE",
+    });
+  },
+
+  async listVenueGallery(venueId: string): Promise<MediaAssetResponse[]> {
+    return request<MediaAssetResponse[]>(`/media/venues/${venueId}/gallery`);
+  },
+
+  async getManagerAnalytics(params?: {
+    venue_id?: string;
+    period?: string;
+    start_date?: string;
+    end_date?: string;
+    court_id?: string;
+    sport_type?: string;
+    payment_method?: string;
+    compare_previous?: boolean;
+  }): Promise<ManagerAnalyticsResponse> {
+    const query = new URLSearchParams();
+    if (params?.venue_id) query.append("venue_id", params.venue_id);
+    if (params?.period) query.append("period", params.period);
+    if (params?.start_date) query.append("start_date", params.start_date);
+    if (params?.end_date) query.append("end_date", params.end_date);
+    if (params?.court_id) query.append("court_id", params.court_id);
+    if (params?.sport_type) query.append("sport_type", params.sport_type);
+    if (params?.payment_method) query.append("payment_method", params.payment_method);
+    if (params?.compare_previous !== undefined) query.append("compare_previous", String(params.compare_previous));
+
+    const qs = query.toString() ? `?${query.toString()}` : "";
+    return request<ManagerAnalyticsResponse>(`/manager/analytics${qs}`);
+  },
 };
+
+export interface ManagerAnalyticsKPICard {
+  value: number;
+  previous_value: number;
+  growth_percentage: number;
+  formatted_value: string;
+}
+
+export interface ManagerAnalyticsKPIs {
+  gross_revenue: ManagerAnalyticsKPICard;
+  net_revenue: ManagerAnalyticsKPICard;
+  mercadopago_fees: ManagerAnalyticsKPICard;
+  arenago_commissions: ManagerAnalyticsKPICard;
+  refunds_total: ManagerAnalyticsKPICard;
+  confirmed_bookings: ManagerAnalyticsKPICard;
+  pending_bookings: ManagerAnalyticsKPICard;
+  cancelled_bookings: ManagerAnalyticsKPICard;
+  occupancy_rate: ManagerAnalyticsKPICard;
+  average_ticket: ManagerAnalyticsKPICard;
+  new_customers: ManagerAnalyticsKPICard;
+  recurring_customers: ManagerAnalyticsKPICard;
+}
+
+export interface ManagerAnalyticsCharts {
+  revenue_evolution: { date: string; label: string; gross: number; net: number; refunds: number }[];
+  bookings_by_period: { date: string; label: string; confirmed: number; cancelled: number; pending: number }[];
+  revenue_by_court: { court_id: string; court_name: string; revenue: number; percentage: number }[];
+  most_booked_sports: { sport: string; label: string; bookings_count: number; percentage: number }[];
+  payment_methods: { method: string; label: string; total_amount: number; count: number; percentage: number }[];
+  demand_heatmap: { day_of_week: number; day_name: string; hour: number; hour_label: string; bookings_count: number; intensity: number }[];
+  period_comparison: { current_gross: number; previous_gross: number; current_bookings: number; previous_bookings: number; growth_rate: number };
+  cancellations_refunds: { cancelled_count: number; refunded_count: number; refunded_amount: number; cancellation_rate: number };
+  court_ranking: { court_id: string; court_name: string; bookings_count: number; revenue: number; hours_used: number }[];
+}
+
+export interface ManagerAnalyticsResponse {
+  period: string;
+  start_date: string;
+  end_date: string;
+  comparison_start_date: string;
+  comparison_end_date: string;
+  venue_id: string;
+  venue_name: string;
+  environment: "LIVE" | "SANDBOX" | string;
+  timezone: string;
+  kpis: ManagerAnalyticsKPIs;
+  charts: ManagerAnalyticsCharts;
+  filters_applied: {
+    court_id?: string | null;
+    sport_type?: string | null;
+    payment_method?: string | null;
+  };
+}
 
 export interface PaymentIntentResponse {
   booking_id: string;

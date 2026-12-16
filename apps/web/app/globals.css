@@ -6,7 +6,6 @@
   --foreground-rgb: 15, 23, 42;
   --background-start-rgb: 248, 250, 252;
   --background-end-rgb: 255, 255, 255;
-  --coral-primary: #ff7043;
   --emerald-primary: #10b981;
 }
 
@@ -101,11 +100,11 @@ html.dark .text-muted-arenago {
 
 /* =========================================================================
    ARENAGO SPORTS SIGNATURE GRADIENT UTILITIES (Light & Dark Modes)
-   Fusão cromática harmônica: Esmeralda / Menta -> Teal -> Coral Vibrante
+   Identidade cromática institucional: Verde Esmeralda Sólido / Variações Verdes
    ========================================================================= */
 
 .text-sports-gradient {
-  background-image: linear-gradient(135deg, #059669 0%, #0d9488 45%, #ff7043 100%);
+  background-image: linear-gradient(135deg, #059669 0%, #10b981 50%, #34d399 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -113,31 +112,31 @@ html.dark .text-muted-arenago {
 }
 
 html.dark .text-sports-gradient {
-  background-image: linear-gradient(135deg, #34d399 0%, #2dd4bf 45%, #ff7043 100%);
+  background-image: linear-gradient(135deg, #34d399 0%, #10b981 50%, #6ee7b7 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
 .bg-sports-gradient {
-  background-image: linear-gradient(135deg, #059669 0%, #0d9488 50%, #ff7043 100%);
+  background-image: linear-gradient(135deg, #059669 0%, #10b981 100%);
 }
 
 html.dark .bg-sports-gradient {
-  background-image: linear-gradient(135deg, #10b981 0%, #14b8a6 50%, #ff7043 100%);
+  background-image: linear-gradient(135deg, #10b981 0%, #059669 100%);
 }
 
 .btn-coral-gradient {
-  background: linear-gradient(135deg, #ff7043 0%, #f97316 100%);
+  background: linear-gradient(135deg, #059669 0%, #10b981 100%);
   color: #ffffff;
   font-weight: 700;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 0 4px 14px 0 rgba(255, 112, 67, 0.35);
+  box-shadow: 0 4px 14px 0 rgba(16, 185, 129, 0.35);
 }
 
 .btn-coral-gradient:hover {
-  background: linear-gradient(135deg, #f4511e 0%, #ea580c 100%);
-  box-shadow: 0 6px 20px 0 rgba(255, 112, 67, 0.45);
+  background: linear-gradient(135deg, #047857 0%, #059669 100%);
+  box-shadow: 0 6px 20px 0 rgba(16, 185, 129, 0.45);
   transform: translateY(-1px);
 }
 
@@ -160,15 +159,15 @@ html.dark .bg-sports-gradient {
 }
 
 .badge-sports-coral {
-  background-color: rgba(255, 112, 67, 0.12);
-  border: 1px solid rgba(255, 112, 67, 0.3);
-  color: #ea580c;
+  background-color: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: #047857;
 }
 
 html.dark .badge-sports-coral {
-  background-color: rgba(255, 112, 67, 0.16);
-  border: 1px solid rgba(255, 112, 67, 0.35);
-  color: #ff8a65;
+  background-color: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
 }
 
 .badge-sports-emerald {
@@ -203,5 +202,5 @@ html.dark ::-webkit-scrollbar-thumb {
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #ff7043;
+  background: #10b981;
 }

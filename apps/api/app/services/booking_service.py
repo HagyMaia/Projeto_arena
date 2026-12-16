@@ -252,6 +252,7 @@ async def create_booking_with_lock(
             status=booking_status,
             payment_method=data.payment_method or ("CASH_AT_VENUE" if is_counter else "PIX"),
             payment_status=payment_status,
+            sport_type=getattr(data, "sport_type", None) or court.sport_type,
             notes=data.notes,
             expires_at=expires_at
         )

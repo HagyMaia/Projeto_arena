@@ -198,11 +198,12 @@ async def get_venue_schedule(
                 )
             )
 
-        court_img = None
-        if court.images and len(court.images) > 0:
-            court_img = court.images[0].image_url
-        if not court_img:
-            court_img = venue.cover_image_url or court_images.get(court.sport_type, "https://images.unsplash.com/photo-1595435934249-5df7ed86e1c0?auto=format&fit=crop&w=600&q=80")
+        sorted_court_imgs = sorted(
+            court.images or [],
+            key=lambda x: (not bool(getattr(x, "is_primary", False)), getattr(x, "sort_order", 0))
+        )
+        all_court_img_urls = [img.image_url for img in sorted_court_imgs]
+        court_img = sorted_court_imgs[0].image_url if sorted_court_imgs else venue.cover_image_url
 
         badge_text = court.promo_badge
         if not badge_text and has_custom_discount:
@@ -210,15 +211,25 @@ async def get_venue_schedule(
 
         sub_text = court.promo_subtext if (court.promo_badge or has_custom_discount) else None
 
+        c_sport_types = (
+            [s.strip() for s in court.sport_types.split(",") if s.strip()]
+            if getattr(court, "sport_types", None)
+            else [court.sport_type]
+        )
+        if not c_sport_types:
+            c_sport_types = [court.sport_type]
+
         courts_schedule.append(
             CourtSchedule(
                 court_id=court.id,
                 court_name=court.name,
                 sport_type=court.sport_type,
+                sport_types=c_sport_types,
                 surface=court.surface,
                 is_indoor=court.is_indoor,
                 default_hourly_rate=court.default_hourly_rate,
                 image_url=court_img,
+                images=all_court_img_urls,
                 address=address_str,
                 promo_badge=badge_text,
                 promo_subtext=sub_text,

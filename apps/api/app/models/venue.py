@@ -29,6 +29,7 @@ class Venue(Base):
     cover_image_url = Column(Text, nullable=True)
     logo_url = Column(Text, nullable=True)
     amenities = Column(Text, nullable=True)
+    timezone = Column(String(50), default="America/Sao_Paulo", nullable=False)
     cancellation_rules = Column(Text, nullable=True)
     rating_average = Column(Float, default=5.0)
     rating_count = Column(Integer, default=0)
@@ -69,6 +70,7 @@ class Court(Base):
     venue_id = Column(String(36), ForeignKey("venues.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(255), nullable=False)
     sport_type = Column(String(50), nullable=False, index=True) # FOOTBALL, FUTSAL, BEACH_TENNIS, TENNIS, etc.
+    sport_types = Column(Text, nullable=True, default="FOOTBALL")
     surface = Column(String(50), nullable=False) # SYNTHETIC_GRASS, PARQUET_WOOD, VINYL, SAND, etc.
     is_indoor = Column(Boolean, default=False, nullable=False)
     description = Column(Text, nullable=True)
@@ -95,6 +97,7 @@ class CourtImage(Base):
     court_id = Column(String(36), ForeignKey("courts.id", ondelete="CASCADE"), nullable=False)
     image_url = Column(Text, nullable=False)
     sort_order = Column(Integer, default=0)
+    is_primary = Column(Boolean, default=False, nullable=False)
 
     court = relationship("Court", back_populates="images")
 

@@ -112,9 +112,9 @@ function PlayerPortalContent() {
 
         {/* Banner de Boas-vindas / Estatísticas */}
         <div className="bg-white dark:bg-[#0F172A] rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 p-6 mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors relative overflow-hidden">
-          <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-500 to-[#ff7043]" />
+          <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-400" />
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500/20 via-teal-500/20 to-[#ff7043]/20 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center text-2xl font-black shrink-0">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500/20 via-teal-500/20 to-emerald-500/20 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center text-2xl font-black shrink-0">
               {currentUser ? currentUser.name.charAt(0).toUpperCase() : <UserIcon className="w-7 h-7" />}
             </div>
             <div>
@@ -156,7 +156,7 @@ function PlayerPortalContent() {
         {/* Caso o Jogador NÃO esteja autenticado */}
         {!currentUser ? (
           <div className="bg-white dark:bg-[#0F172A] rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 p-8 text-center max-w-md mx-auto transition-colors relative overflow-hidden">
-            <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-500 to-[#ff7043]" />
+            <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-400" />
             <div className="w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-3">
               <LogIn className="w-6 h-6" />
             </div>

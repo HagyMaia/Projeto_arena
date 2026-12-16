@@ -9,6 +9,7 @@ class BookingCreate(BaseModel):
     start_time: datetime
     end_time: datetime
     payment_method: str = "PIX" # PIX, CREDIT_CARD, CASH_AT_VENUE, DEBIT_CARD
+    sport_type: Optional[str] = None
     notes: Optional[str] = None
     booking_type: Optional[str] = "ONLINE_SINGLE"
     is_paid: Optional[bool] = False

@@ -1,7 +1,8 @@
 import io
 import uuid
-from typing import Optional
+from typing import Optional, List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from pydantic import BaseModel
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -157,10 +158,15 @@ async def upload_media_asset(
     elif asset_type == "COVER":
         venue.cover_image_url = asset_public_url
     elif asset_type == "COURT" and court_id:
+        existing_imgs_res = await db.execute(
+            select(CourtImage).where(CourtImage.court_id == court_id)
+        )
+        existing_count = len(existing_imgs_res.scalars().all())
         court_img = CourtImage(
             court_id=court_id,
             image_url=asset_public_url,
-            sort_order=0,
+            sort_order=existing_count,
+            is_primary=(existing_count == 0),
         )
         db.add(court_img)
 
@@ -271,3 +277,134 @@ async def delete_media_asset(
     await db.commit()
 
     return {"success": True, "message": "Imagem removida com sucesso."}
+
+
+@router.get("/courts/{court_id}/images")
+async def list_court_images(
+    court_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(CourtImage)
+        .where(CourtImage.court_id == court_id)
+        .order_by(CourtImage.is_primary.desc(), CourtImage.sort_order.asc())
+    )
+    res = await db.execute(stmt)
+    images = res.scalars().all()
+    return [
+        {
+            "id": img.id,
+            "court_id": img.court_id,
+            "image_url": img.image_url,
+            "sort_order": img.sort_order,
+            "is_primary": bool(img.is_primary),
+        }
+        for img in images
+    ]
+
+
+class ReorderImagesPayload(BaseModel):
+    image_ids: List[str]
+
+
+@router.put("/courts/{court_id}/images/reorder")
+async def reorder_court_images(
+    court_id: str,
+    payload_data: ReorderImagesPayload,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db),
+):
+    court_res = await db.execute(select(Court).where(Court.id == court_id))
+    court = court_res.scalar_one_or_none()
+    if not court:
+        raise HTTPException(status_code=404, detail="Quadra não encontrada.")
+    await verify_venue_access(court.venue_id, payload, db)
+
+    for idx, img_id in enumerate(payload_data.image_ids):
+        res = await db.execute(select(CourtImage).where(CourtImage.id == img_id, CourtImage.court_id == court_id))
+        img = res.scalar_one_or_none()
+        if img:
+            img.sort_order = idx
+
+    await db.commit()
+    return {"success": True, "message": "Ordem das fotos atualizada com sucesso."}
+
+
+@router.put("/courts/{court_id}/images/{image_id}/primary")
+async def set_primary_court_image(
+    court_id: str,
+    image_id: str,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db),
+):
+    court_res = await db.execute(select(Court).where(Court.id == court_id))
+    court = court_res.scalar_one_or_none()
+    if not court:
+        raise HTTPException(status_code=404, detail="Quadra não encontrada.")
+    await verify_venue_access(court.venue_id, payload, db)
+
+    all_imgs = await db.execute(select(CourtImage).where(CourtImage.court_id == court_id))
+    target_found = False
+    for img in all_imgs.scalars().all():
+        if img.id == image_id:
+            img.is_primary = True
+            img.sort_order = 0
+            target_found = True
+        else:
+            img.is_primary = False
+            if img.sort_order == 0:
+                img.sort_order = 1
+
+    if not target_found:
+        raise HTTPException(status_code=404, detail="Imagem não encontrada na quadra.")
+
+    await db.commit()
+    return {"success": True, "message": "Imagem principal definida com sucesso."}
+
+
+@router.delete("/courts/{court_id}/images/{image_id}")
+async def delete_court_image(
+    court_id: str,
+    image_id: str,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db),
+):
+    court_res = await db.execute(select(Court).where(Court.id == court_id))
+    court = court_res.scalar_one_or_none()
+    if not court:
+        raise HTTPException(status_code=404, detail="Quadra não encontrada.")
+    await verify_venue_access(court.venue_id, payload, db)
+
+    img_res = await db.execute(select(CourtImage).where(CourtImage.id == image_id, CourtImage.court_id == court_id))
+    img = img_res.scalar_one_or_none()
+    if not img:
+        raise HTTPException(status_code=404, detail="Imagem não encontrada.")
+
+    image_url = img.image_url
+    was_primary = img.is_primary
+
+    # Excluir CourtImage
+    await db.delete(img)
+
+    # Se havia um MediaAsset correspondente, excluir
+    if "/api/v1/media/" in image_url:
+        asset_id = image_url.split("/api/v1/media/")[-1]
+        asset_res = await db.execute(select(MediaAsset).where(MediaAsset.id == asset_id))
+        asset = asset_res.scalar_one_or_none()
+        if asset:
+            await db.delete(asset)
+
+    # Se a imagem excluída era a primária, promover a próxima imagem da quadra
+    if was_primary:
+        next_res = await db.execute(
+            select(CourtImage)
+            .where(CourtImage.court_id == court_id)
+            .order_by(CourtImage.sort_order.asc())
+        )
+        next_img = next_res.scalars().first()
+        if next_img:
+            next_img.is_primary = True
+            next_img.sort_order = 0
+
+    await db.commit()
+    return {"success": True, "message": "Foto da quadra excluída com sucesso."}

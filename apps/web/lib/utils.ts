@@ -15,6 +15,14 @@ export function formatCurrency(amount: number | string | null | undefined): stri
   }).format(num);
 }
 
+export const STANDARD_SPORT_OPTIONS = [
+  { value: "FOOTBALL", label: "Futebol", icon: "⚽" },
+  { value: "SAND_VOLLEYBALL", label: "Vôlei de Areia", icon: "🏐" },
+  { value: "FOOTVOLLEY", label: "Futevôlei", icon: "🏖️" },
+] as const;
+
+export type StandardSportType = (typeof STANDARD_SPORT_OPTIONS)[number]["value"];
+
 /**
  * Tradução padronizada e amigável para modalidades esportivas (Enum -> Label).
  */
@@ -22,21 +30,23 @@ export function translateSportType(sport?: string | null): string {
   if (!sport) return "Multiesporte";
   const normalized = sport.trim().toUpperCase().replace(/\s+/g, "_");
   const map: Record<string, string> = {
+    FOOTBALL: "Futebol",
+    FOOTBALL_SOCIETY: "Futebol Society",
+    SOCIETY: "Futebol Society",
+    FUTSAL: "Futsal",
+    SAND_VOLLEYBALL: "Vôlei de Areia",
+    BEACH_VOLLEY: "Vôlei de Areia",
+    VOLLEYBALL: "Vôlei de Areia",
+    VOLEI: "Vôlei",
+    VOLEI_DE_AREIA: "Vôlei de Areia",
+    FOOTVOLLEY: "Futevôlei",
+    FUTEVOLEI: "Futevôlei",
+    FUTEBOLEI: "Futevôlei",
     BEACH_TENNIS: "Beach Tennis",
     PADEL: "Padel",
-    FUTEVOLEI: "Futevôlei",
-    FOOTVOLLEY: "Futevôlei",
-    FUTEBOLEI: "Futevôlei",
-    SOCIETY: "Futebol Society",
-    FOOTBALL: "Futebol Society",
-    FOOTBALL_SOCIETY: "Futebol Society",
-    FUTSAL: "Futsal",
     TENNIS: "Tênis",
     TENIS: "Tênis",
     PICKLEBALL: "Pickleball",
-    VOLEI: "Vôlei",
-    VOLLEYBALL: "Vôlei de Praia",
-    BEACH_VOLLEY: "Vôlei de Praia",
     BASQUETE: "Basquete",
     BASKETBALL: "Basquete",
     HANDBALL: "Handebol",

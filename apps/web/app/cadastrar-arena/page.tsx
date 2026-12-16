@@ -293,7 +293,7 @@ export default function CadastrarArenaPage() {
             {/* Header do Formulário */}
             <div className="pb-8 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-3 mb-2">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-600 to-[#ff7043] flex items-center justify-center text-white shadow-md">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-500 flex items-center justify-center text-white shadow-md">
                   <Building2 className="w-6 h-6" />
                 </div>
                 <div>
@@ -653,7 +653,7 @@ export default function CadastrarArenaPage() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-4 px-6 rounded-2xl btn-coral-gradient text-white font-extrabold text-sm sm:text-base shadow-lg shadow-[#ff7043]/20 flex items-center justify-center gap-2 transition hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                  className="w-full py-4 px-6 rounded-2xl btn-coral-gradient text-white font-extrabold text-sm sm:text-base shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 transition hover:opacity-95 disabled:opacity-50 cursor-pointer"
                 >
                   {loading ? (
                     <span>Registrando solicitação...</span>

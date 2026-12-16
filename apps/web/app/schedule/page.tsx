@@ -105,6 +105,15 @@ function ScheduleContent() {
   const [bookingMode, setBookingMode] = useState<"SINGLE" | "RECURRING">("SINGLE");
 
   const [googleLoggingIn, setGoogleLoggingIn] = useState(false);
+  const [venueGallery, setVenueGallery] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (selectedVenue?.id) {
+      api.listVenueGallery(selectedVenue.id)
+        .then(res => setVenueGallery(Array.isArray(res) ? res.map(item => item.url).filter(Boolean) : []))
+        .catch(() => setVenueGallery([]));
+    }
+  }, [selectedVenue?.id]);
 
   // Calendário Horizontal Responsivo: próximos 14 dias
   const datesList = useMemo(() => {
@@ -340,16 +349,25 @@ function ScheduleContent() {
   const handleProceedToCheckout = () => {
     if (selectedSlots.length === 0 || !selectedVenue) return;
 
+    const courtObj = selectedVenue.courts?.find(c => c.id === selectedSlots[0].courtId);
     const checkoutData = {
       venue: {
         id: selectedVenue.id,
         name: selectedVenue.name,
+        slug: selectedVenue.slug,
         address: selectedVenue.address,
         city: selectedVenue.city,
+        state: selectedVenue.state,
+        logo_url: selectedVenue.logo_url,
+        cover_image_url: selectedVenue.cover_image_url,
       },
       court: {
         id: selectedSlots[0].courtId,
         name: selectedSlots[0].courtName,
+        sport_types: courtObj?.sport_types && courtObj.sport_types.length > 0 ? courtObj.sport_types : [courtObj?.sport_type || "FOOTBALL"],
+        sport_type: courtObj?.sport_type || "FOOTBALL",
+        image_url: courtObj?.primary_image_url || (courtObj?.images && courtObj.images.length > 0 ? courtObj.images[0].image_url : courtObj?.image_url),
+        surface: courtObj?.surface,
       },
       date: selectedDate.dateStr,
       dateFormatted: selectedDate.fullDateFormatted,
@@ -428,7 +446,7 @@ function ScheduleContent() {
       
       {/* =========================================================================
           1. CARD DE IDENTIFICAÇÃO DA ARENA (Referência Estrutural Agendei Quadras)
-          Preserva rigorosamente a identidade visual esmeralda/coral do ArenaGo.
+          Preserva rigorosamente a identidade visual esmeralda do ArenaGo.
          ========================================================================= */}
       <section className="relative bg-[#0F172A] text-white border-b border-slate-800 overflow-hidden">
         {/* Imagem de Fundo / Banner da Arena com Overlay Gradiente Suave */}
@@ -440,55 +458,65 @@ function ScheduleContent() {
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             
             {/* Informações Principais da Arena */}
-            <div className="space-y-3 max-w-3xl">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/30 text-emerald-300 font-bold text-[11px] uppercase tracking-wide flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  Complexo Verificado
-                </span>
-                
-                <div className="flex items-center gap-1 bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 rounded-full text-amber-400 text-xs font-bold">
-                  <Star className="w-3.5 h-3.5 fill-current" />
-                  <span>{selectedVenue.rating_average || "4.9"} ({selectedVenue.rating_count || "128"} avaliações)</span>
+            <div className="flex items-start gap-4 max-w-3xl">
+              {selectedVenue.logo_url && (
+                <div className="shrink-0 relative">
+                  <img
+                    src={selectedVenue.logo_url}
+                    alt={selectedVenue.name}
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover bg-white/10 p-1 border-2 border-emerald-500/40 shadow-xl"
+                  />
+                </div>
+              )}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/30 text-emerald-300 font-bold text-[11px] uppercase tracking-wide flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Complexo Verificado
+                  </span>
+                  
+                  <div className="flex items-center gap-1 bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 rounded-full text-amber-400 text-xs font-bold">
+                    <Star className="w-3.5 h-3.5 fill-current" />
+                    <span>{selectedVenue.rating_average || "4.9"} ({selectedVenue.rating_count || "128"} avaliações)</span>
+                  </div>
+
+                  <span className="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold">
+                    {selectedVenue.courts?.length || 0} {selectedVenue.courts?.length === 1 ? "Quadra" : "Quadras"}
+                  </span>
                 </div>
 
-                <span className="px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold">
-                  {selectedVenue.courts?.length || 0} {selectedVenue.courts?.length === 1 ? "Quadra" : "Quadras"}
-                </span>
-              </div>
+                <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
+                  <span>{selectedVenue.name}</span>
+                </h1>
 
-              <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-                <span className="text-sports-gradient">{selectedVenue.name}</span>
-              </h1>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed line-clamp-2">
+                  {selectedVenue.description || "Complexo esportivo completo com quadras oficiais, iluminação profissional, vestiários climatizados, bar e estacionamento gratuito."}
+                </p>
 
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed line-clamp-2">
-                {selectedVenue.description || "Complexo esportivo completo com quadras oficiais, iluminação profissional, vestiários climatizados, bar e estacionamento gratuito."}
-              </p>
+                {/* Endereço & Ações Rápidas */}
+                <div className="flex flex-wrap items-center gap-y-2 gap-x-4 text-xs text-slate-300 pt-1">
+                  <div className="flex items-center gap-1.5 text-slate-300">
+                    <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>{fullAddress}</span>
+                  </div>
 
-              {/* Endereço & Ações Rápidas */}
-              <div className="flex flex-wrap items-center gap-y-2 gap-x-4 text-xs text-slate-300 pt-1">
-                <div className="flex items-center gap-1.5 text-slate-300">
-                  <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>{fullAddress}</span>
+                  <a
+                    href={googleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-bold hover:underline"
+                  >
+                    <span>Abrir no Google Maps</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+
+                  <span className="text-slate-600 hidden sm:inline">•</span>
+
+                  <div className="flex items-center gap-1 text-slate-300">
+                    <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Aberto hoje das 06:00 às 23:00</span>
+                  </div>
                 </div>
-
-                <a
-                  href={googleMapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-bold hover:underline"
-                >
-                  <span>Abrir no Google Maps</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-
-                <span className="text-slate-600 hidden sm:inline">•</span>
-
-                <div className="flex items-center gap-1 text-slate-300">
-                  <Clock className="w-4 h-4 text-[#ff7043] shrink-0" />
-                  <span>Aberto hoje das 06:00 às 23:00</span>
-                </div>
-              </div>
 
               {/* Botões de Contato Rápido & Troca de Arena */}
               <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -527,12 +555,13 @@ function ScheduleContent() {
                 )}
               </div>
             </div>
+            </div>
 
             {/* Banner de Cupons & Promoções da Arena */}
             <div className="bg-slate-900/90 border border-slate-700/80 rounded-2xl p-4 sm:p-5 lg:max-w-sm w-full space-y-3 shadow-xl">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-[#ff7043]" />
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
                   Promoções & Vantagens
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 text-[10px] font-bold border border-emerald-800/60">
@@ -616,7 +645,7 @@ function ScheduleContent() {
                     : "text-slate-400 hover:text-white hover:bg-slate-800/60"
                 }`}
               >
-                <Sparkles className="w-4 h-4 text-[#ff7043]" />
+                <Sparkles className="w-4 h-4 text-emerald-400" />
                 <span>Eventos & Torneios</span>
               </button>
             </div>
@@ -666,7 +695,7 @@ function ScheduleContent() {
                         }}
                         className={`shrink-0 flex flex-col items-center justify-center min-w-[70px] sm:min-w-[80px] py-2 px-2.5 rounded-2xl border transition-all cursor-pointer ${
                           isSelected
-                            ? "bg-gradient-to-br from-emerald-600 via-teal-600 to-[#ff7043] border-transparent text-white shadow-md shadow-emerald-600/30 scale-102 font-bold"
+                            ? "bg-gradient-to-br from-emerald-600 to-teal-600 border-transparent text-white shadow-md shadow-emerald-600/30 scale-102 font-bold"
                             : "bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
                         }`}
                       >
@@ -762,7 +791,7 @@ function ScheduleContent() {
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                     }`}
                   >
-                    <Sun className="w-3 h-3 text-[#ff7043]" />
+                    <Sun className="w-3 h-3 text-amber-400" />
                     Tarde
                   </button>
                   <button
@@ -795,7 +824,7 @@ function ScheduleContent() {
                     onClick={() => setBookingMode("RECURRING")}
                     className={`flex items-center gap-1 px-3 py-1 rounded-xl text-xs font-bold transition cursor-pointer ${
                       bookingMode === "RECURRING"
-                        ? "bg-gradient-to-r from-emerald-600 to-[#ff7043] text-white"
+                        ? "bg-emerald-600 text-white"
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
                     }`}
                   >
@@ -823,7 +852,7 @@ function ScheduleContent() {
                 Ocupado / Reservado
               </div>
               <div className="ml-auto hidden sm:flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-medium">
-                <Info className="w-3.5 h-3.5 text-[#ff7043]" />
+                <Info className="w-3.5 h-3.5 text-emerald-500" />
                 <span>Selecione <strong>múltiplos horários</strong> para jogar mais tempo na mesma partida.</span>
               </div>
             </div>
@@ -832,7 +861,8 @@ function ScheduleContent() {
             <div className="space-y-8">
               {courtsToDisplay.map((court) => {
                 const slots = getSlotsForCourt(court);
-                const courtCover = getCourtImage(court.sport_type, court.name);
+                const courtCover = court.primary_image_url || (court.images && court.images.length > 0 ? court.images[0].image_url : court.image_url);
+                const courtSports = (court.sport_types && court.sport_types.length > 0) ? court.sport_types : [court.sport_type];
 
                 return (
                   <div key={court.id} className="bg-white dark:bg-slate-900/80 rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs backdrop-blur-sm transition-all hover:border-slate-300 dark:hover:border-slate-700">
@@ -840,16 +870,29 @@ function ScheduleContent() {
                     {/* Header do Card da Quadra: Foto e Ficha Técnica */}
                     <div className="flex flex-col md:flex-row items-stretch border-b border-slate-100 dark:border-slate-800/80">
                       {/* Foto da Quadra */}
-                      <div className="md:w-64 h-36 md:h-auto relative bg-slate-800 shrink-0 overflow-hidden">
-                        <img 
-                          src={courtCover} 
-                          alt={court.name}
-                          className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
-                        />
+                      <div className="md:w-64 h-36 md:h-auto relative bg-slate-800 shrink-0 overflow-hidden flex items-center justify-center">
+                        {courtCover ? (
+                          <img 
+                            src={courtCover} 
+                            alt={court.name}
+                            className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center p-4 text-slate-400">
+                            <Layers className="w-8 h-8 mb-1.5 opacity-40 text-emerald-400" />
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Quadra sem foto
+                            </span>
+                          </div>
+                        )}
                         <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-black/80 md:from-transparent to-transparent pointer-events-none" />
-                        <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white font-extrabold text-[10px] uppercase">
-                          {translateSportType(court.sport_type)}
-                        </span>
+                        <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
+                          {courtSports.map((st, idx) => (
+                            <span key={idx} className="px-2 py-0.5 rounded-md bg-black/75 backdrop-blur-sm text-white font-extrabold text-[10px] uppercase">
+                              {translateSportType(st)}
+                            </span>
+                          ))}
+                        </div>
                       </div>
 
                       {/* Informações Técnicas da Quadra */}
@@ -916,7 +959,7 @@ function ScheduleContent() {
                                   s.isBooked
                                     ? "bg-slate-100 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 opacity-60 cursor-not-allowed"
                                     : isSelected
-                                    ? "bg-gradient-to-br from-emerald-600 via-teal-600 to-[#ff7043] border-transparent text-white shadow-lg shadow-emerald-600/25 ring-2 ring-emerald-500 ring-offset-2 dark:ring-offset-slate-900"
+                                    ? "bg-gradient-to-br from-emerald-600 to-teal-600 border-transparent text-white shadow-lg shadow-emerald-600/25 ring-2 ring-emerald-500 ring-offset-2 dark:ring-offset-slate-900"
                                     : "bg-white dark:bg-slate-800/60 hover:bg-emerald-50/40 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-700/80 hover:border-emerald-300 dark:hover:border-emerald-500/40 text-slate-800 dark:text-slate-200"
                                 }`}
                               >
@@ -937,7 +980,7 @@ function ScheduleContent() {
                                   {s.badge && !s.isBooked && !isSelected && (
                                     <span className={`text-[8px] font-extrabold uppercase px-1.5 py-0.5 rounded block mb-1 truncate ${
                                       s.badge.includes("NOBRE")
-                                        ? "bg-[#ff7043]/15 text-[#ff7043] border border-[#ff7043]/30"
+                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
                                         : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
                                     }`}>
                                       {s.badge}
@@ -1003,6 +1046,23 @@ function ScheduleContent() {
             </div>
           </section>
 
+          {/* Galeria de Fotos do Complexo */}
+          {venueGallery.length > 0 && (
+            <section className="bg-white dark:bg-slate-900/80 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-xs">
+              <h2 className="text-xl font-black text-slate-900 dark:text-white mb-4 flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-emerald-600" />
+                <span>Galeria de Fotos do Complexo</span>
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                {venueGallery.map((imgUrl, idx) => (
+                  <div key={idx} className="aspect-4/3 rounded-2xl overflow-hidden bg-slate-800 border border-slate-200 dark:border-slate-800 shadow-xs group">
+                    <img src={imgUrl} alt={`Foto da Arena ${idx + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Estrutura & Comodidades */}
           <section className="bg-white dark:bg-slate-900/80 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-xs">
             <h2 className="text-xl font-black text-slate-900 dark:text-white mb-6 flex items-center gap-2">
@@ -1034,7 +1094,7 @@ function ScheduleContent() {
             {/* Horários Oficiais */}
             <section className="bg-white dark:bg-slate-900/80 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-xs">
               <h2 className="text-lg font-black text-slate-900 dark:text-white mb-4 flex items-center gap-2">
-                <Clock className="w-5 h-5 text-[#ff7043]" />
+                <Clock className="w-5 h-5 text-emerald-500" />
                 <span>Horários de Funcionamento</span>
               </h2>
 
@@ -1120,7 +1180,7 @@ function ScheduleContent() {
       {activeTab === "EVENTS" && (
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
           <div className="bg-white dark:bg-slate-900/80 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 shadow-xs text-center max-w-2xl mx-auto space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-[#ff7043]/10 text-[#ff7043] mx-auto flex items-center justify-center">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 text-emerald-500 mx-auto flex items-center justify-center">
               <Sparkles className="w-7 h-7" />
             </div>
             <h2 className="text-2xl font-black text-slate-900 dark:text-white">Locação para Eventos, Torneios e Aniversários</h2>

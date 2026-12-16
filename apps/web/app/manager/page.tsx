@@ -35,7 +35,8 @@ import {
   CheckCircle2,
   RotateCcw,
   AlertTriangle,
-  Copy
+  Copy,
+  TrendingUp
 } from "lucide-react";
 import { 
   api, 
@@ -52,6 +53,7 @@ import {
 import { formatWhatsAppUrl, formatCurrency, translateSportType, translateSurface, translateStatus } from "@/lib/utils";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import MinhaArenaSettings from "@/components/MinhaArenaSettings";
+import ManagerAnalyticsDashboard from "@/components/ManagerAnalyticsDashboard";
 
 const SECTORS_LIST = [
   "Reservas",
@@ -84,7 +86,7 @@ export default function ManagerDashboardPage() {
   const router = useRouter();
   const [userRole, setUserRole] = useState<string | null>(null);
   const [userName, setUserName] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"timeline" | "whatsapp" | "financial" | "settings">("timeline");
+  const [activeTab, setActiveTab] = useState<"timeline" | "analytics" | "whatsapp" | "financial" | "settings">("timeline");
 
   // Financial & Mercado Pago State
   const [financialOverview, setFinancialOverview] = useState<ManagerFinancialOverview | null>(null);
@@ -138,6 +140,8 @@ export default function ManagerDashboardPage() {
 
     if (tabParam === "financial") {
       setActiveTab("financial");
+    } else if (tabParam === "analytics" || tabParam === "dashboard") {
+      setActiveTab("analytics");
     } else if (tabParam === "settings" || tabParam === "minha-arena") {
       setActiveTab("settings");
     }
@@ -595,35 +599,51 @@ export default function ManagerDashboardPage() {
 
         <div className="max-w-7xl mx-auto relative z-10">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-bold uppercase tracking-wider border border-emerald-500/30">
-                  Painel do Gestor
-                </span>
-                <span className="text-xs text-slate-400">Quadra Fácil Style</span>
+            <div className="flex items-center gap-4">
+              {currentVenue?.logo_url ? (
+                <div className="relative shrink-0">
+                  <img
+                    src={currentVenue.logo_url}
+                    alt={currentVenueName}
+                    className="w-14 h-14 rounded-2xl object-cover bg-white/10 p-1 border-2 border-emerald-500/40 shadow-lg shadow-emerald-500/10"
+                  />
+                  <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-slate-900" title="Identidade Visual Ativa" />
+                </div>
+              ) : (
+                <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border-2 border-dashed border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                  <Building className="w-7 h-7" />
+                </div>
+              )}
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-bold uppercase tracking-wider border border-emerald-500/30">
+                    ArenaGo • Painel do Gestor
+                  </span>
+                  <span className="text-xs text-slate-400">Quadra Fácil Style</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 mt-1">
+                  <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+                    <span>{currentVenueName}</span>
+                  </h1>
+                  {managerVenues.length > 1 && (
+                    <select
+                      value={selectedVenueId}
+                      onChange={(e) => handleVenueChange(e.target.value)}
+                      className="text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 text-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer shadow-sm"
+                      title="Alternar arena gerenciada"
+                    >
+                      {managerVenues.map((v) => (
+                        <option key={v.id} value={v.id} className="bg-slate-900 text-white">
+                          {v.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Grade operacional diária, métricas analíticas e gestão integrada de canais e recebimentos.
+                </p>
               </div>
-              <div className="flex flex-wrap items-center gap-3 mt-1">
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-                  <span>{currentVenueName}</span>
-                </h1>
-                {managerVenues.length > 1 && (
-                  <select
-                    value={selectedVenueId}
-                    onChange={(e) => handleVenueChange(e.target.value)}
-                    className="text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 text-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer shadow-sm"
-                    title="Alternar arena gerenciada"
-                  >
-                    {managerVenues.map((v) => (
-                      <option key={v.id} value={v.id} className="bg-slate-900 text-white">
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <p className="text-xs text-slate-400 mt-1">
-                Grade operacional diária e gestão integrada de fluxo e canais de contato.
-              </p>
             </div>
 
             {/* Top Right: Actions & Theme Toggle & Date Controls */}
@@ -691,11 +711,11 @@ export default function ManagerDashboardPage() {
             </div>
           </div>
 
-          {/* Navigation Tabs (Grade Operacional vs WhatsApp) */}
-          <div className="flex items-center gap-2 border-b border-slate-800 mb-6">
+          {/* Navigation Tabs */}
+          <div className="flex items-center gap-2 border-b border-slate-800 mb-6 overflow-x-auto">
             <button
               onClick={() => setActiveTab("timeline")}
-              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition ${
+              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition whitespace-nowrap ${
                 activeTab === "timeline"
                   ? "border-emerald-500 text-emerald-400"
                   : "border-transparent text-slate-400 hover:text-slate-200"
@@ -705,19 +725,19 @@ export default function ManagerDashboardPage() {
               Grade Operacional (Timeline)
             </button>
             <button
-              onClick={() => setActiveTab("whatsapp")}
-              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition ${
-                activeTab === "whatsapp"
+              onClick={() => setActiveTab("analytics")}
+              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition whitespace-nowrap ${
+                activeTab === "analytics"
                   ? "border-emerald-500 text-emerald-400"
                   : "border-transparent text-slate-400 hover:text-slate-200"
               }`}
             >
-              <MessageCircle className="w-4 h-4" />
-              WhatsApp Setorizado ({whatsappContacts.length})
+              <TrendingUp className="w-4 h-4" />
+              Dashboard & Indicadores
             </button>
             <button
               onClick={() => setActiveTab("financial")}
-              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition ${
+              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition whitespace-nowrap ${
                 activeTab === "financial"
                   ? "border-emerald-500 text-emerald-400"
                   : "border-transparent text-slate-400 hover:text-slate-200"
@@ -731,8 +751,19 @@ export default function ManagerDashboardPage() {
               />
             </button>
             <button
+              onClick={() => setActiveTab("whatsapp")}
+              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition whitespace-nowrap ${
+                activeTab === "whatsapp"
+                  ? "border-emerald-500 text-emerald-400"
+                  : "border-transparent text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <MessageCircle className="w-4 h-4" />
+              WhatsApp Setorizado ({whatsappContacts.length})
+            </button>
+            <button
               onClick={() => setActiveTab("settings")}
-              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition ${
+              className={`flex items-center gap-2 pb-3 px-3 text-sm font-bold border-b-2 transition whitespace-nowrap ${
                 activeTab === "settings"
                   ? "border-emerald-500 text-emerald-400"
                   : "border-transparent text-slate-400 hover:text-slate-200"
@@ -1697,6 +1728,11 @@ export default function ManagerDashboardPage() {
             )}
           </div>
         </section>
+      )}
+
+      {/* ABA ANALYTICS: DASHBOARD & INDICADORES GERENCIAIS */}
+      {activeTab === "analytics" && (
+        <ManagerAnalyticsDashboard venueId={selectedVenueId || currentVenue?.id || ""} />
       )}
 
       {/* ABA MINHA ARENA & CONFIGURAÇÕES (10 Abas Organizadas V5) */}

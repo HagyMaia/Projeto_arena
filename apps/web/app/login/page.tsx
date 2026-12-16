@@ -235,7 +235,7 @@ function LoginContent() {
         <div className="hidden md:flex bg-gradient-to-br from-[#0F172A] via-[#132238] to-[#047857] p-6 sm:p-8 flex-col justify-between relative overflow-hidden text-white min-h-[500px]">
           {/* Subtle sport icon pattern in background */}
           <div className="absolute inset-0 opacity-15 bg-[radial-gradient(circle_at_20%_20%,white_2px,transparent_3px)] [background-size:24px_24px] pointer-events-none" />
-          <div className="absolute top-0 right-0 -mr-16 -mt-16 w-64 h-64 bg-[#ff7043]/20 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute top-0 right-0 -mr-16 -mt-16 w-64 h-64 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none" />
           <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-64 h-64 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
 
           {/* Slogan comercial V4 */}
@@ -272,7 +272,7 @@ function LoginContent() {
               </div>
 
               {/* Badge 3 */}
-              <div className="bg-white dark:bg-slate-900 text-[#ff7043] font-black text-[11px] sm:text-xs uppercase px-3 py-1.5 rounded-md shadow inline-block border border-slate-100 dark:border-slate-800">
+              <div className="bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 font-black text-[11px] sm:text-xs uppercase px-3 py-1.5 rounded-md shadow inline-block border border-slate-100 dark:border-slate-800">
                 conectando
                 <span className="block text-slate-900 dark:text-white font-black">PESSOAS</span>
               </div>
@@ -314,7 +314,7 @@ function LoginContent() {
               </div>
 
               {/* Badge 4 */}
-              <div className="bg-white dark:bg-slate-900 text-[#ff7043] font-black text-[11px] sm:text-xs uppercase px-3 py-1.5 rounded-md shadow inline-block border border-slate-100 dark:border-slate-800">
+              <div className="bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 font-black text-[11px] sm:text-xs uppercase px-3 py-1.5 rounded-md shadow inline-block border border-slate-100 dark:border-slate-800">
                 através do
                 <span className="block text-slate-900 dark:text-white font-black">ESPORTE!</span>
               </div>
@@ -609,7 +609,7 @@ function LoginContent() {
                 <button
                   type="button"
                   onClick={() => { setForgotEmail(email); setForgotModal(true); }}
-                  className="text-coral-500 hover:underline font-semibold cursor-pointer"
+                  className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold cursor-pointer"
                 >
                   Esqueceu a senha?
                 </button>
@@ -619,7 +619,7 @@ function LoginContent() {
                 <button
                   type="button"
                   onClick={() => setStep("REGISTER")}
-                  className="text-xs text-slate-600 dark:text-slate-400 hover:text-coral-500 dark:hover:text-coral-400 font-bold cursor-pointer"
+                  className="text-xs text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 font-bold cursor-pointer"
                 >
                   Não tem conta? Cadastre-se
                 </button>

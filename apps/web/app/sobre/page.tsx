@@ -74,12 +74,12 @@ function TacticalPitchIcon({ className = "w-10 h-10" }: { className?: string }) 
 
 function MatchDrawIcon({ className = "w-10 h-10" }: { className?: string }) {
   return (
-    <div className={`${className} rounded-2xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center p-2 shadow-inner shrink-0 group-hover:scale-105 transition-transform`}>
+    <div className={`${className} rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center p-2 shadow-inner shrink-0 group-hover:scale-105 transition-transform`}>
       <div className="flex items-center gap-1">
         <div className="w-4 h-4 rounded-full bg-amber-400 flex items-center justify-center text-[9px] font-black text-slate-950 border border-amber-200 shadow-xs">
           A
         </div>
-        <span className="text-[10px] font-black text-[#ff7043] tracking-tighter bg-orange-950/90 px-1 py-0.5 rounded border border-orange-500/40">
+        <span className="text-[10px] font-black text-emerald-400 tracking-tighter bg-emerald-950/90 px-1 py-0.5 rounded border border-emerald-500/40">
           VS
         </span>
         <div className="w-4 h-4 rounded-full bg-blue-500 flex items-center justify-center text-[9px] font-black text-white border border-blue-300 shadow-xs">
@@ -204,7 +204,7 @@ export default function MarketplaceHomePage() {
       <section className="relative bg-gradient-to-br from-[#0F172A] via-[#122238] to-[#0A101D] text-white pt-10 pb-16 px-4 sm:px-6 lg:px-8 overflow-hidden border-b border-slate-800">
         
         {/* Glow de fundo esportivo */}
-        <div className="absolute top-0 right-1/4 w-96 h-96 bg-[#ff7043]/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-0 right-1/4 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute bottom-0 left-10 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="max-w-7xl mx-auto relative z-10">
@@ -213,13 +213,13 @@ export default function MarketplaceHomePage() {
             {/* Lado Esquerdo: Textos & Busca */}
             <div className="lg:col-span-7 text-center lg:text-left">
               <div className="inline-flex items-center gap-2 rounded-full bg-white/10 backdrop-blur-md px-3.5 py-1 text-xs font-semibold text-emerald-300 border border-white/10 mb-4 shadow-sm">
-                <Sparkles className="w-3.5 h-3.5 text-[#ff7043]" />
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
                 <span>O Melhor Portal para Agendamento de Quadras Esportivas</span>
               </div>
 
               <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white leading-tight mb-4">
                 Conheça as quadras<br />
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-[#ff7043]">
+                <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-teal-300">
                   disponíveis na sua cidade!
                 </span>
               </h1>
@@ -309,7 +309,7 @@ export default function MarketplaceHomePage() {
                   {/* Botão de Ação */}
                   <a
                     href="#arenas"
-                    className="h-12 px-6 rounded-2xl bg-[#ff7043] hover:bg-[#f4511e] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-orange-600/30 transition hover:scale-102 shrink-0 cursor-pointer"
+                    className="h-12 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition hover:scale-102 shrink-0 cursor-pointer"
                   >
                     <span>Buscar</span>
                     <ArrowRight className="w-4 h-4" />
@@ -343,7 +343,7 @@ export default function MarketplaceHomePage() {
                   <div className="text-[11px] text-slate-400">Grade em Tempo Real</div>
                 </div>
                 <div>
-                  <div className="text-xl sm:text-2xl font-black text-[#ff7043]">Pix & Card</div>
+                  <div className="text-xl sm:text-2xl font-black text-emerald-500">Pix & Card</div>
                   <div className="text-[11px] text-slate-400">Confirmação Imediata</div>
                 </div>
                 <div>
@@ -378,7 +378,7 @@ export default function MarketplaceHomePage() {
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-3">
                       <div>
-                        <span className="px-2 py-0.5 rounded-md bg-[#ff7043] text-white text-[10px] font-black uppercase">
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black uppercase">
                           Beach Tennis & Society
                         </span>
                         <h4 className="text-white font-extrabold text-sm mt-0.5">Beach Arena Itaim</h4>
@@ -417,7 +417,7 @@ export default function MarketplaceHomePage() {
 
                 {/* Badge Flutuante Esportivo */}
                 <div className="absolute -bottom-4 -left-4 bg-white dark:bg-slate-900 rounded-2xl p-3 shadow-xl border border-slate-200 dark:border-slate-800 flex items-center gap-3 z-20 animate-bounce duration-1000">
-                  <div className="w-10 h-10 rounded-xl bg-orange-100 dark:bg-orange-950/60 text-[#ff7043] flex items-center justify-center font-black">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center font-black">
                     ⚽
                   </div>
                   <div>
@@ -442,7 +442,7 @@ export default function MarketplaceHomePage() {
         <div className="max-w-6xl mx-auto text-center">
           
           <div className="mb-12">
-            <span className="text-xs font-black uppercase tracking-widest text-[#ff7043] block mb-1">
+            <span className="text-xs font-black uppercase tracking-widest text-emerald-500 block mb-1">
               PASSO A PASSO
             </span>
             <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-slate-900 dark:text-white">
@@ -457,7 +457,7 @@ export default function MarketplaceHomePage() {
             
             {/* Passo 1 */}
             <div className="p-8 rounded-3xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 shadow-sm hover:shadow-xl hover:-translate-y-1 transition duration-300 flex flex-col items-center text-center group">
-              <div className="w-16 h-16 rounded-2xl bg-[#ff7043]/15 text-[#ff7043] flex items-center justify-center text-3xl font-black mb-6 group-hover:scale-110 transition-transform">
+              <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center text-3xl font-black mb-6 group-hover:scale-110 transition-transform">
                 1
               </div>
               <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-900 shadow-md flex items-center justify-center text-emerald-500 mb-4 border border-slate-200 dark:border-slate-700">
@@ -476,7 +476,7 @@ export default function MarketplaceHomePage() {
               <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center text-3xl font-black mb-6 group-hover:scale-110 transition-transform">
                 2
               </div>
-              <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-900 shadow-md flex items-center justify-center text-[#ff7043] mb-4 border border-slate-200 dark:border-slate-700">
+              <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-900 shadow-md flex items-center justify-center text-emerald-500 mb-4 border border-slate-200 dark:border-slate-700">
                 <Calendar className="w-7 h-7" />
               </div>
               <h3 className="text-xl font-black text-slate-900 dark:text-white mb-2">
@@ -518,7 +518,7 @@ export default function MarketplaceHomePage() {
               <LayoutDashboard className="w-7 h-7" />
             </div>
             <div>
-              <span className="text-[10px] uppercase font-black tracking-widest text-[#ff7043]">ÁREA DO GESTOR DE ARENA</span>
+              <span className="text-[10px] uppercase font-black tracking-widest text-emerald-400">ÁREA DO GESTOR DE ARENA</span>
               <h3 className="text-xl sm:text-2xl font-black text-white mt-0.5">
                 Possui uma Quadra Esportiva? Temos a Solução Ideal para Você!
               </h3>
@@ -530,7 +530,7 @@ export default function MarketplaceHomePage() {
 
           <Link
             href="/login?portal=admin&redirect=/manager"
-            className="px-6 py-3.5 rounded-2xl bg-white hover:bg-slate-100 text-[#ff7043] font-black text-xs sm:text-sm shadow-xl transition-all shrink-0 hover:scale-105 active:scale-95"
+            className="px-6 py-3.5 rounded-2xl bg-white hover:bg-slate-100 text-emerald-600 font-black text-xs sm:text-sm shadow-xl transition-all shrink-0 hover:scale-105 active:scale-95"
           >
             Conheça o Gestor ArenaGo
           </Link>
@@ -561,7 +561,7 @@ export default function MarketplaceHomePage() {
             <span className="text-xs font-black uppercase tracking-widest text-slate-400 block mb-2">
               NOVIDADES
             </span>
-            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight text-[#ff7043]">
+            <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight text-emerald-500">
               O QUE TEM DE NOVO NO ARENAGO
             </h2>
           </div>
@@ -575,7 +575,7 @@ export default function MarketplaceHomePage() {
               <div className="flex items-start gap-5 group">
                 <PixDiamondIcon className="w-14 h-14" />
                 <div className="flex-1">
-                  <h3 className="text-xl sm:text-2xl font-bold text-[#ff7043] group-hover:text-orange-400 transition-colors">
+                  <h3 className="text-xl sm:text-2xl font-bold text-emerald-500 group-hover:text-emerald-400 transition-colors">
                     Pagamento Online
                   </h3>
                   <p className="text-sm font-semibold text-white mt-1">
@@ -594,7 +594,7 @@ export default function MarketplaceHomePage() {
               <div className="flex items-start gap-5 group">
                 <TacticalPitchIcon className="w-14 h-14" />
                 <div className="flex-1">
-                  <h3 className="text-xl sm:text-2xl font-bold text-[#ff7043] group-hover:text-orange-400 transition-colors">
+                  <h3 className="text-xl sm:text-2xl font-bold text-emerald-500 group-hover:text-emerald-400 transition-colors">
                     Organização de Partida
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-300 mt-1 font-medium">
@@ -613,7 +613,7 @@ export default function MarketplaceHomePage() {
               <div className="flex items-start gap-5 group">
                 <MatchDrawIcon className="w-14 h-14" />
                 <div className="flex-1">
-                  <h3 className="text-xl sm:text-2xl font-bold text-[#ff7043] group-hover:text-orange-400 transition-colors">
+                  <h3 className="text-xl sm:text-2xl font-bold text-emerald-500 group-hover:text-emerald-400 transition-colors">
                     Sorteio dos Times
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-300 mt-1 font-medium">
@@ -632,7 +632,7 @@ export default function MarketplaceHomePage() {
               <div className="relative w-full max-w-[320px] sm:max-w-[360px]">
                 
                 {/* Glow circular de destaque coral atrás do telefone */}
-                <div className="absolute inset-0 bg-[#ff7043]/20 rounded-full blur-3xl transform scale-110 pointer-events-none" />
+                <div className="absolute inset-0 bg-emerald-500/20 rounded-full blur-3xl transform scale-110 pointer-events-none" />
 
                 {/* Corpo do Celular estilo 3D */}
                 <div className="relative rounded-[40px] p-3.5 bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-4 border-slate-600/70 shadow-2xl overflow-visible">
@@ -644,7 +644,7 @@ export default function MarketplaceHomePage() {
                   </div>
 
                   {/* Tela interna com a interface do ArenaGo */}
-                  <div className="rounded-[30px] overflow-hidden bg-gradient-to-b from-[#ff7043] via-[#ff5722] to-slate-900 p-4 min-h-[460px] flex flex-col justify-between relative shadow-inner">
+                  <div className="rounded-[30px] overflow-hidden bg-gradient-to-b from-emerald-600 via-teal-700 to-slate-900 p-4 min-h-[460px] flex flex-col justify-between relative shadow-inner">
                     
                     {/* Topo da Tela do App */}
                     <div className="flex items-center justify-between text-white text-xs font-bold pb-2 border-b border-white/20">
@@ -679,8 +679,8 @@ export default function MarketplaceHomePage() {
                         🏐
                       </div>
 
-                      {/* Botão Flutuante 3D Coral com Sinal '+' (Exatamente como no print!) */}
-                      <div className="absolute -bottom-2 -right-2 w-16 h-16 rounded-3xl bg-[#ff7043] text-white flex items-center justify-center text-3xl font-black shadow-2xl shadow-orange-600/80 border-4 border-white z-30 transform hover:scale-110 active:scale-95 transition cursor-pointer">
+                      {/* Botão Flutuante 3D com Sinal '+' */}
+                      <div className="absolute -bottom-2 -right-2 w-16 h-16 rounded-3xl bg-emerald-600 text-white flex items-center justify-center text-3xl font-black shadow-2xl shadow-emerald-600/80 border-4 border-white z-30 transform hover:scale-110 active:scale-95 transition cursor-pointer">
                         <Plus className="w-9 h-9 stroke-[3]" />
                       </div>
                     </div>
@@ -709,17 +709,17 @@ export default function MarketplaceHomePage() {
 
 
       {/* =========================================================================
-          5. FAIXA BAIXE O APP GRÁTIS! (Cor Laranja / Coral Vibrante)
+          5. FAIXA BAIXE O APP GRÁTIS!
           Fiel ao layout do aplicativo de referência com badges das lojas
          ========================================================================= */}
-      <section className="bg-gradient-to-r from-[#ff7043] via-[#ff5722] to-[#ff7043] text-white py-10 px-4 sm:px-6 lg:px-8 shadow-xl">
+      <section className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-600 text-white py-10 px-4 sm:px-6 lg:px-8 shadow-xl">
         <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-left">
           
           <div>
             <h3 className="text-2xl sm:text-3xl font-black tracking-tight uppercase text-white">
               BAIXE O APP GRÁTIS!
             </h3>
-            <p className="text-xs sm:text-sm text-orange-100 mt-1 max-w-md">
+            <p className="text-xs sm:text-sm text-emerald-100 mt-1 max-w-md">
               Disponível para Android, iOS ou acesse direto pelo navegador sem instalar nada com tecnologia PWA.
             </p>
           </div>
@@ -757,7 +757,7 @@ export default function MarketplaceHomePage() {
             {/* Acessar Web App Direto */}
             <a
               href="#arenas"
-              className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white text-[#ff7043] text-xs font-black shadow-md hover:bg-orange-50 transition hover:scale-105"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white text-emerald-600 text-xs font-black shadow-md hover:bg-emerald-50 transition hover:scale-105"
             >
               <Smartphone className="w-4 h-4" />
               <span>Usar no Navegador</span>
@@ -806,7 +806,7 @@ export default function MarketplaceHomePage() {
           </div>
         ) : filteredVenues.length === 0 ? (
           <div className="bg-white dark:bg-[#0F172A] rounded-3xl p-12 text-center border border-dashed border-slate-300 dark:border-slate-800 max-w-lg mx-auto">
-            <div className="w-12 h-12 rounded-full bg-orange-100 dark:bg-orange-950/50 text-[#ff7043] flex items-center justify-center mx-auto mb-3">
+            <div className="w-12 h-12 rounded-full bg-emerald-100 dark:bg-emerald-950/50 text-emerald-600 flex items-center justify-center mx-auto mb-3">
               <Search className="w-6 h-6" />
             </div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -877,7 +877,7 @@ export default function MarketplaceHomePage() {
                   <div className="p-6 flex-1 flex flex-col justify-between">
                     <div>
                       <div className="flex items-center gap-1 text-[11px] text-slate-400 mb-1">
-                        <MapPin className="w-3.5 h-3.5 text-[#ff7043] shrink-0" />
+                        <MapPin className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                         <span className="truncate">{venue.city}, {venue.state}</span>
                       </div>
 
@@ -940,7 +940,7 @@ export default function MarketplaceHomePage() {
         <div className="max-w-4xl mx-auto text-center">
           
           <div className="mb-8">
-            <span className="text-xs font-black uppercase tracking-widest text-[#ff7043] block mb-1">
+            <span className="text-xs font-black uppercase tracking-widest text-emerald-500 block mb-1">
               DEPOIMENTOS
             </span>
             <h2 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight">

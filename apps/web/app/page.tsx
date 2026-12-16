@@ -241,14 +241,12 @@ export default function PlayerMarketplacePage() {
     return ["Todas as Cidades", ...Array.from(set)];
   }, [venues]);
 
-  // Lista de esportes para filtro rápido
+  // Lista de esportes oficiais padrão: Futebol, Vôlei de Areia e Futevôlei
   const sportsList = [
     { id: "TODOS", label: "Todas as modalidades" },
-    { id: "FOOTBALL", label: "Futebol Society" },
-    { id: "BEACH_TENNIS", label: "Beach Tennis" },
-    { id: "FUTEVOLEI", label: "Futevôlei" },
-    { id: "FUTSAL", label: "Futsal" },
-    { id: "VOLLEY", label: "Vôlei de Areia" },
+    { id: "FOOTBALL", label: "Futebol" },
+    { id: "SAND_VOLLEYBALL", label: "Vôlei de Areia" },
+    { id: "FOOTVOLLEY", label: "Futevôlei" },
   ];
 
   // Filtragem de Arenas
@@ -279,13 +277,14 @@ export default function PlayerMarketplacePage() {
       // Filtro de modalidade
       if (selectedSport !== "TODOS") {
         const hasSport = v.courts?.some(c => {
-          const st = c.sport_type.toUpperCase();
-          if (selectedSport === "FOOTBALL") return st.includes("FUTEBOL") || st.includes("SOCIETY") || st.includes("FOOTBALL");
-          if (selectedSport === "BEACH_TENNIS") return st.includes("BEACH") || st.includes("TENNIS");
-          if (selectedSport === "FUTEVOLEI") return st.includes("FUTEV") || st.includes("AREIA");
-          if (selectedSport === "FUTSAL") return st.includes("FUTSAL");
-          if (selectedSport === "VOLLEY") return st.includes("VÔLEI") || st.includes("VOLEI");
-          return true;
+          const types: string[] = (c.sport_types && c.sport_types.length > 0) ? c.sport_types : [c.sport_type];
+          return types.some(st => {
+            const up = (st || "").toUpperCase();
+            if (selectedSport === "FOOTBALL") return up.includes("FUTEBOL") || up.includes("SOCIETY") || up.includes("FOOTBALL") || up.includes("FUTSAL");
+            if (selectedSport === "SAND_VOLLEYBALL") return up.includes("VOLEI") || up.includes("VOLLEY");
+            if (selectedSport === "FOOTVOLLEY") return up.includes("FUTEV") || up.includes("FOOTVOLLEY");
+            return false;
+          });
         });
         if (!hasSport) return false;
       }
@@ -677,6 +676,13 @@ export default function PlayerMarketplacePage() {
                         {/* Dados da Arena */}
                         <div className="flex-1 min-w-0 pr-2">
                           <div className="flex items-center gap-2">
+                            {venue.logo_url && (
+                              <img
+                                src={venue.logo_url}
+                                alt={venue.name}
+                                className="w-5 h-5 rounded-md object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                              />
+                            )}
                             <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white uppercase tracking-tight group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                               {venue.name}
                             </h2>
@@ -706,7 +712,12 @@ export default function PlayerMarketplacePage() {
                           {/* Badges de Quadras / Esportes disponíveis padronizados e sem duplicação */}
                           <div className="flex items-center gap-1.5 mt-2 overflow-hidden flex-wrap">
                             {Array.from(
-                              new Set(venue.courts?.map(c => translateSportType(c.sport_type)) || [])
+                              new Set(
+                                venue.courts?.flatMap(c => {
+                                  const types = (c.sport_types && c.sport_types.length > 0) ? c.sport_types : [c.sport_type];
+                                  return types.map(st => translateSportType(st));
+                                }) || []
+                              )
                             ).slice(0, 4).map((sportLabel, idx) => (
                               <span
                                 key={idx}

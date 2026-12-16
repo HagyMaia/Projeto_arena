@@ -59,6 +59,10 @@ async def lifespan(app: FastAPI):
                 await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS setup_fee NUMERIC(10, 2) DEFAULT 0.00;"))
                 await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS trial_end_date TIMESTAMP WITH TIME ZONE;"))
                 await conn.execute(text("ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS due_day INTEGER DEFAULT 10;"))
+                await conn.execute(text("ALTER TABLE courts ADD COLUMN IF NOT EXISTS sport_types TEXT DEFAULT 'FOOTBALL';"))
+                await conn.execute(text("ALTER TABLE court_images ADD COLUMN IF NOT EXISTS is_primary BOOLEAN DEFAULT FALSE;"))
+                await conn.execute(text("ALTER TABLE venues ADD COLUMN IF NOT EXISTS timezone VARCHAR(50) DEFAULT 'America/Sao_Paulo';"))
+                await conn.execute(text("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS sport_type VARCHAR(50);"))
             except Exception as e:
                 logger.warning(f"Aviso de migração de colunas: {e}")
         logger.info("Tabelas verificadas e criadas.")
