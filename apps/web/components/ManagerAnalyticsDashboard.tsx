@@ -128,6 +128,12 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
 
   const kpis = data?.kpis;
   const charts = data?.charts;
+  const safeKpi = (kpi?: { value?: number; previous_value?: number; growth_percentage?: number; formatted_value?: string }, fallbackFormatted = "R$ 0,00") => ({
+    value: kpi?.value ?? 0,
+    previous_value: kpi?.previous_value ?? 0,
+    growth_percentage: kpi?.growth_percentage ?? 0,
+    formatted_value: kpi?.formatted_value ?? fallbackFormatted,
+  });
 
   return (
     <div className="space-y-6 print:m-0 print:p-0">
@@ -346,9 +352,9 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
             {/* KPI 1: Faturamento Bruto */}
             <KPICard
               title="Faturamento Bruto"
-              value={kpis.gross_revenue.formatted_value}
-              previousValue={formatCurrency(kpis.gross_revenue.previous_value)}
-              growth={kpis.gross_revenue.growth_percentage}
+              value={safeKpi(kpis.gross_revenue).formatted_value}
+              previousValue={formatCurrency(safeKpi(kpis.gross_revenue).previous_value)}
+              growth={safeKpi(kpis.gross_revenue).growth_percentage}
               icon={<DollarSign className="w-4 h-4 text-emerald-500" />}
               description="Pagamentos confirmados"
             />
@@ -356,9 +362,9 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
             {/* KPI 2: Faturamento Líquido */}
             <KPICard
               title="Faturamento Líquido"
-              value={kpis.net_revenue.formatted_value}
-              previousValue={formatCurrency(kpis.net_revenue.previous_value)}
-              growth={kpis.net_revenue.growth_percentage}
+              value={safeKpi(kpis.net_revenue).formatted_value}
+              previousValue={formatCurrency(safeKpi(kpis.net_revenue).previous_value)}
+              growth={safeKpi(kpis.net_revenue).growth_percentage}
               icon={<TrendingUp className="w-4 h-4 text-emerald-500" />}
               description="Livre de taxas e comissões"
             />
@@ -366,9 +372,9 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
             {/* KPI 3: Taxas Mercado Pago */}
             <KPICard
               title="Taxas Mercado Pago"
-              value={kpis.mercadopago_fees.formatted_value}
-              previousValue={formatCurrency(kpis.mercadopago_fees.previous_value)}
-              growth={kpis.mercadopago_fees.growth_percentage}
+              value={safeKpi(kpis.mercadopago_fees).formatted_value}
+              previousValue={formatCurrency(safeKpi(kpis.mercadopago_fees).previous_value)}
+              growth={safeKpi(kpis.mercadopago_fees).growth_percentage}
               icon={<CreditCard className="w-4 h-4 text-slate-400" />}
               description="Tarifas reais do gateway"
               invertGrowthColor
@@ -377,9 +383,9 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
             {/* KPI 4: Comissões ArenaGo */}
             <KPICard
               title="Comissões ArenaGo"
-              value={kpis.arenago_commissions.formatted_value}
-              previousValue={formatCurrency(kpis.arenago_commissions.previous_value)}
-              growth={kpis.arenago_commissions.growth_percentage}
+              value={safeKpi(kpis.arenago_commissions).formatted_value}
+              previousValue={formatCurrency(safeKpi(kpis.arenago_commissions).previous_value)}
+              growth={safeKpi(kpis.arenago_commissions).growth_percentage}
               icon={<Percent className="w-4 h-4 text-slate-400" />}
               description="Taxa de intermediação"
               invertGrowthColor
@@ -388,9 +394,9 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
             {/* KPI 5: Total de Reembolsos */}
             <KPICard
               title="Total de Reembolsos"
-              value={kpis.refunds_total.formatted_value}
-              previousValue={formatCurrency(kpis.refunds_total.previous_value)}
-              growth={kpis.refunds_total.growth_percentage}
+              value={safeKpi(kpis.refunds_total).formatted_value}
+              previousValue={formatCurrency(safeKpi(kpis.refunds_total).previous_value)}
+              growth={safeKpi(kpis.refunds_total).growth_percentage}
               icon={<RotateCcw className="w-4 h-4 text-rose-400" />}
               description="Estornos deduzidos reais"
               invertGrowthColor
@@ -399,19 +405,19 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
             {/* KPI 6: Reservas Confirmadas */}
             <KPICard
               title="Reservas Confirmadas"
-              value={`${kpis.confirmed_bookings.value}`}
-              previousValue={`${kpis.confirmed_bookings.previous_value}`}
-              growth={kpis.confirmed_bookings.growth_percentage}
+              value={`${safeKpi(kpis.confirmed_bookings, "0").value}`}
+              previousValue={`${safeKpi(kpis.confirmed_bookings, "0").previous_value}`}
+              growth={safeKpi(kpis.confirmed_bookings, "0").growth_percentage}
               icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />}
-              description={`${kpis.pending_bookings.value} pendentes / ${kpis.cancelled_bookings.value} canceladas`}
+              description={`${safeKpi(kpis.pending_bookings, "0").value} pendentes / ${safeKpi(kpis.cancelled_bookings, "0").value} canceladas`}
             />
 
             {/* KPI 7: Taxa de Ocupação */}
             <KPICard
               title="Taxa de Ocupação"
-              value={kpis.occupancy_rate.formatted_value}
-              previousValue={`${kpis.occupancy_rate.previous_value}%`}
-              growth={kpis.occupancy_rate.growth_percentage}
+              value={safeKpi(kpis.occupancy_rate, "0%").formatted_value}
+              previousValue={`${safeKpi(kpis.occupancy_rate, "0%").previous_value}%`}
+              growth={safeKpi(kpis.occupancy_rate, "0%").growth_percentage}
               icon={<Flame className="w-4 h-4 text-emerald-500" />}
               description="Horários reservados da grade"
             />
@@ -419,9 +425,9 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
             {/* KPI 8: Ticket Médio */}
             <KPICard
               title="Ticket Médio"
-              value={kpis.average_ticket.formatted_value}
-              previousValue={formatCurrency(kpis.average_ticket.previous_value)}
-              growth={kpis.average_ticket.growth_percentage}
+              value={safeKpi(kpis.average_ticket).formatted_value}
+              previousValue={formatCurrency(safeKpi(kpis.average_ticket).previous_value)}
+              growth={safeKpi(kpis.average_ticket).growth_percentage}
               icon={<Award className="w-4 h-4 text-emerald-500" />}
               description="Valor médio por reserva"
             />
@@ -437,15 +443,15 @@ export default function ManagerAnalyticsDashboard({ venueId }: ManagerAnalyticsD
                 </div>
                 <div className="flex items-baseline gap-2">
                   <span className="text-2xl font-black text-slate-900 dark:text-white">
-                    {kpis.new_customers.value + kpis.recurring_customers.value}
+                    {safeKpi(kpis.new_customers, "0").value + safeKpi(kpis.recurring_customers, "0").value}
                   </span>
                   <span className="text-xs text-slate-500">jogadores</span>
                 </div>
               </div>
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                <span className="text-emerald-500 font-bold">{kpis.new_customers.value} novos</span>
+                <span className="text-emerald-500 font-bold">{safeKpi(kpis.new_customers, "0").value} novos</span>
                 <span className="text-slate-400">•</span>
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">{kpis.recurring_customers.value} recorrentes</span>
+                <span className="text-slate-600 dark:text-slate-300 font-semibold">{safeKpi(kpis.recurring_customers, "0").value} recorrentes</span>
               </div>
             </div>
           </div>

@@ -1,3 +1,4 @@
+import os
 from typing import AsyncGenerator
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -57,13 +58,13 @@ effective_url = (
 db_url, connect_args = parse_database_url(effective_url)
 
 # Engine assíncrona compatível com PostgreSQL (asyncpg) e SQLite (aiosqlite)
-# Em ambiente de testes, usa NullPool para evitar reaproveitamento de conexões entre event loops distintos.
+# Em ambiente de testes ou serverless (Vercel), usa NullPool para evitar reaproveitamento de conexões entre event loops distintos.
 engine_kwargs = {
     "echo": settings.ENVIRONMENT == "development",
     "future": True,
     "connect_args": connect_args,
 }
-if settings.ENVIRONMENT == "testing":
+if settings.ENVIRONMENT == "testing" or os.getenv("VERCEL"):
     engine_kwargs["poolclass"] = NullPool
 else:
     engine_kwargs["pool_pre_ping"] = True

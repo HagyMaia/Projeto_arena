@@ -8,6 +8,7 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user_payload, get_password_hash, require_roles
 from app.models.booking import Booking, CourtBlock
@@ -1866,19 +1867,52 @@ async def get_manager_analytics(
     bookings_res = await db.execute(bookings_stmt)
     period_bookings = bookings_res.scalars().all()
 
-    # 3. Métricas do período anterior (para taxa de crescimento)
+    # 3. Métricas do período anterior (para taxa de crescimento e comparativo)
     prev_payments_stmt = (
         select(Payment)
+        .options(selectinload(Payment.booking).selectinload(Booking.court))
         .where(
             Payment.venue_id == venue.id,
             Payment.created_at >= prev_start_utc,
             Payment.created_at <= prev_end_utc,
-            Payment.status == "PAID",
         )
     )
     prev_payments_res = await db.execute(prev_payments_stmt)
-    prev_payments = prev_payments_res.scalars().all()
-    prev_gross_revenue = sum(float(p.amount) for p in prev_payments)
+    prev_all_payments = prev_payments_res.scalars().all()
+    prev_live_payments = []
+    prev_sb_payments = []
+    for p in prev_all_payments:
+        is_sim = bool(
+            ("arenago-pix-" in (p.pix_code or "")) or
+            (p.mp_payment_id and any(k in str(p.mp_payment_id) for k in ("mock_", "mp_pix_", "mp_test_", "mp_card_")))
+        )
+        if is_sim or getattr(p, "live_mode", True) is False:
+            prev_sb_payments.append(p)
+        else:
+            prev_live_payments.append(p)
+    prev_effective_payments = prev_live_payments if len(prev_live_payments) > 0 else prev_sb_payments
+
+    prev_gross_revenue = Decimal("0.00")
+    prev_net_revenue = Decimal("0.00")
+    prev_gateway_fees = Decimal("0.00")
+    prev_platform_fees = Decimal("0.00")
+    prev_refunds_total = Decimal("0.00")
+    prev_paid_tx = 0
+    for p in prev_effective_payments:
+        if court_id and (not p.booking or p.booking.court_id != court_id):
+            continue
+        if sport_type and (not p.booking or (p.booking.sport_type != sport_type and (not p.booking.court or p.booking.court.sport_type != sport_type))):
+            continue
+        if payment_method and p.payment_method != payment_method:
+            continue
+        if p.status == "PAID":
+            prev_gross_revenue += p.amount
+            prev_net_revenue += (p.net_venue_amount or p.amount)
+            prev_gateway_fees += (p.gateway_fee or Decimal("0.00"))
+            prev_platform_fees += (p.platform_fee or Decimal("0.00"))
+            prev_paid_tx += 1
+        elif p.status == "REFUNDED":
+            prev_refunds_total += (p.refunded_amount if p.refunded_amount and p.refunded_amount > Decimal("0.00") else p.amount)
 
     prev_bookings_stmt = (
         select(Booking)
@@ -1887,13 +1921,21 @@ async def get_manager_analytics(
             Court.venue_id == venue.id,
             Booking.start_time >= prev_start_utc,
             Booking.start_time <= prev_end_utc,
-            Booking.status == "CONFIRMED",
         )
     )
     if court_id:
         prev_bookings_stmt = prev_bookings_stmt.where(Booking.court_id == court_id)
+    if sport_type:
+        prev_bookings_stmt = prev_bookings_stmt.where(or_(Booking.sport_type == sport_type, Court.sport_type == sport_type))
+    if payment_method:
+        prev_bookings_stmt = prev_bookings_stmt.where(Booking.payment_method == payment_method)
     prev_bookings_res = await db.execute(prev_bookings_stmt)
-    prev_confirmed_count = len(prev_bookings_res.scalars().all())
+    prev_period_bookings = prev_bookings_res.scalars().all()
+    prev_confirmed_bookings = [b for b in prev_period_bookings if b.status == "CONFIRMED"]
+    prev_pending_bookings = [b for b in prev_period_bookings if b.status == "PENDING"]
+    prev_cancelled_bookings = [b for b in prev_period_bookings if b.status == "CANCELLED"]
+    prev_confirmed_count = len(prev_confirmed_bookings)
+    prev_avg_ticket = round(float(prev_gross_revenue) / prev_paid_tx, 2) if prev_paid_tx > 0 else 0.0
 
     # --- CÁLCULO DE KPIS ---
     gross_revenue = Decimal("0.00")
@@ -1927,10 +1969,16 @@ async def get_manager_analytics(
 
     # Taxa de ocupação: horas reservadas confirmadas / horas operacionais totais
     total_booked_seconds = sum(
-        max(0, (b.end_time - b.start_time).total_seconds())
+        max(0, (_as_utc(b.end_time) - _as_utc(b.start_time)).total_seconds())
         for b in confirmed_bookings
     )
     total_booked_hours = round(total_booked_seconds / 3600.0, 1)
+
+    prev_booked_seconds = sum(
+        max(0, (_as_utc(b.end_time) - _as_utc(b.start_time)).total_seconds())
+        for b in prev_confirmed_bookings
+    )
+    prev_booked_hours = round(prev_booked_seconds / 3600.0, 1)
 
     # Calcular total de horas operacionais disponíveis no intervalo
     target_court_count = 1 if court_id else active_courts_count
@@ -1954,6 +2002,7 @@ async def get_manager_analytics(
         cur_d += timedelta(days=1)
 
     occupancy_rate = min(100.0, round((total_booked_hours / max(1.0, total_operational_hours)) * 100.0, 1))
+    prev_occupancy_rate = min(100.0, round((prev_booked_hours / max(1.0, total_operational_hours)) * 100.0, 1))
 
     # Ticket médio
     average_ticket = round(float(gross_revenue) / count_paid_tx, 2) if count_paid_tx > 0 else 0.0
@@ -1979,102 +2028,175 @@ async def get_manager_analytics(
             else:
                 new_customers_count += 1
 
-    # Cálculos de crescimento vs período anterior
-    gross_growth = round(((float(gross_revenue) - prev_gross_revenue) / prev_gross_revenue) * 100.0, 1) if prev_gross_revenue > 0 else (100.0 if float(gross_revenue) > 0 else 0.0)
-    bookings_growth = round(((len(confirmed_bookings) - prev_confirmed_count) / prev_confirmed_count) * 100.0, 1) if prev_confirmed_count > 0 else (100.0 if len(confirmed_bookings) > 0 else 0.0)
+    def _calc_growth(curr: float, prev: float) -> float:
+        if prev > 0:
+            return round(((curr - prev) / prev) * 100.0, 1)
+        return 100.0 if curr > 0 else 0.0
+
+    def _fmt_brl(val: float) -> str:
+        formatted = f"{val:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return f"R$ {formatted}"
+
+    def _kpi_money(curr: Decimal | float, prev: Decimal | float) -> dict:
+        c_val = round(float(curr), 2)
+        p_val = round(float(prev), 2)
+        return {
+            "value": c_val,
+            "previous_value": p_val,
+            "growth_percentage": _calc_growth(c_val, p_val),
+            "formatted_value": _fmt_brl(c_val),
+        }
+
+    def _kpi_num(curr: float | int, prev: float | int, suffix: str = "") -> dict:
+        return {
+            "value": curr,
+            "previous_value": prev,
+            "growth_percentage": _calc_growth(float(curr), float(prev)),
+            "formatted_value": f"{curr}{suffix}",
+        }
+
+    gross_growth = _calc_growth(float(gross_revenue), float(prev_gross_revenue))
 
     # --- CÁLCULO DOS GRÁFICOS ---
     # 1. Evolução do faturamento e 2. Reservas por período (agrupados por dia)
     daily_revenue_map = {}
     daily_bookings_map = {}
-    daily_cancellations_map = {}
 
     cur_d = p_start_local.date()
     while cur_d <= end_d:
-        d_str = cur_d.strftime("%d/%m")
-        daily_revenue_map[d_str] = {"date": d_str, "gross": 0.0, "net": 0.0}
-        daily_bookings_map[d_str] = {"date": d_str, "confirmed": 0, "pending": 0, "cancelled": 0}
-        daily_cancellations_map[d_str] = {"date": d_str, "cancelled_count": 0, "refunded_amount": 0.0}
+        iso_str = cur_d.isoformat()
+        d_label = cur_d.strftime("%d/%m")
+        daily_revenue_map[iso_str] = {"date": iso_str, "label": d_label, "gross": 0.0, "net": 0.0, "refunds": 0.0}
+        daily_bookings_map[iso_str] = {"date": iso_str, "label": d_label, "confirmed": 0, "cancelled": 0, "pending": 0}
         cur_d += timedelta(days=1)
 
+    refunded_tx_count = 0
     for p in effective_payments:
+        if court_id and (not p.booking or p.booking.court_id != court_id):
+            continue
+        if sport_type and (not p.booking or (p.booking.sport_type != sport_type and (not p.booking.court or p.booking.court.sport_type != sport_type))):
+            continue
+        if payment_method and p.payment_method != payment_method:
+            continue
         if p.created_at and p.status == "PAID":
-            p_date_str = p.created_at.astimezone(tz).strftime("%d/%m")
-            if p_date_str in daily_revenue_map:
-                daily_revenue_map[p_date_str]["gross"] += float(p.amount)
-                daily_revenue_map[p_date_str]["net"] += float(p.net_venue_amount or p.amount)
+            p_iso = _as_utc(p.created_at).astimezone(tz).date().isoformat()
+            if p_iso in daily_revenue_map:
+                daily_revenue_map[p_iso]["gross"] += float(p.amount)
+                daily_revenue_map[p_iso]["net"] += float(p.net_venue_amount or p.amount)
         elif p.created_at and p.status == "REFUNDED":
-            p_date_str = p.created_at.astimezone(tz).strftime("%d/%m")
-            if p_date_str in daily_cancellations_map:
-                ref_amt = float(p.refunded_amount) if (p.refunded_amount and p.refunded_amount > Decimal("0.00")) else float(p.amount)
-                daily_cancellations_map[p_date_str]["refunded_amount"] += ref_amt
+            refunded_tx_count += 1
+            p_iso = _as_utc(p.created_at).astimezone(tz).date().isoformat()
+            ref_amt = float(p.refunded_amount) if (p.refunded_amount and p.refunded_amount > Decimal("0.00")) else float(p.amount)
+            if p_iso in daily_revenue_map:
+                daily_revenue_map[p_iso]["refunds"] += ref_amt
 
     for b in period_bookings:
         if b.start_time:
-            b_date_str = b.start_time.astimezone(tz).strftime("%d/%m")
-            if b_date_str in daily_bookings_map:
+            b_iso = _as_utc(b.start_time).astimezone(tz).date().isoformat()
+            if b_iso in daily_bookings_map:
                 if b.status == "CONFIRMED":
-                    daily_bookings_map[b_date_str]["confirmed"] += 1
+                    daily_bookings_map[b_iso]["confirmed"] += 1
                 elif b.status == "PENDING":
-                    daily_bookings_map[b_date_str]["pending"] += 1
+                    daily_bookings_map[b_iso]["pending"] += 1
                 elif b.status == "CANCELLED":
-                    daily_bookings_map[b_date_str]["cancelled"] += 1
-            if b.status == "CANCELLED" and b_date_str in daily_cancellations_map:
-                daily_cancellations_map[b_date_str]["cancelled_count"] += 1
+                    daily_bookings_map[b_iso]["cancelled"] += 1
 
     revenue_evolution = list(daily_revenue_map.values())
     bookings_by_period = list(daily_bookings_map.values())
-    cancellations_and_refunds = list(daily_cancellations_map.values())
 
-    # 3. Receita por quadra & 8. Ranking de quadras
-    court_stats_map = {c.id: {"court_id": c.id, "court_name": c.name, "revenue": 0.0, "bookings": 0, "total_hours": 0.0} for c in active_courts}
+    # 3. Receita por quadra & Ranking de quadras
+    court_stats_map = {
+        c.id: {"court_id": c.id, "court_name": c.name, "revenue": 0.0, "bookings_count": 0, "hours_used": 0.0}
+        for c in active_courts
+    }
     for b in confirmed_bookings:
         cid = b.court_id
         if cid not in court_stats_map and b.court:
-            court_stats_map[cid] = {"court_id": cid, "court_name": b.court.name, "revenue": 0.0, "bookings": 0, "total_hours": 0.0}
+            court_stats_map[cid] = {"court_id": cid, "court_name": b.court.name, "revenue": 0.0, "bookings_count": 0, "hours_used": 0.0}
         if cid in court_stats_map:
-            court_stats_map[cid]["bookings"] += 1
-            dur = max(0.0, (b.end_time - b.start_time).total_seconds() / 3600.0)
-            court_stats_map[cid]["total_hours"] += dur
+            court_stats_map[cid]["bookings_count"] += 1
+            dur = max(0.0, (_as_utc(b.end_time) - _as_utc(b.start_time)).total_seconds() / 3600.0)
+            court_stats_map[cid]["hours_used"] = round(court_stats_map[cid]["hours_used"] + dur, 1)
             court_stats_map[cid]["revenue"] += float(b.total_amount)
 
-    court_ranking = sorted(list(court_stats_map.values()), key=lambda x: (x["revenue"], x["total_hours"]), reverse=True)
-    revenue_by_court = [{"court_id": cs["court_id"], "court_name": cs["court_name"], "revenue": round(cs["revenue"], 2), "bookings": cs["bookings"]} for cs in court_ranking]
+    court_ranking = sorted(list(court_stats_map.values()), key=lambda x: (x["revenue"], x["hours_used"]), reverse=True)
+    total_court_rev = sum(cs["revenue"] for cs in court_ranking)
+    revenue_by_court = [
+        {
+            "court_id": cs["court_id"],
+            "court_name": cs["court_name"],
+            "revenue": round(cs["revenue"], 2),
+            "percentage": round((cs["revenue"] / total_court_rev) * 100.0, 1) if total_court_rev > 0 else 0.0,
+        }
+        for cs in court_ranking
+    ]
 
     # 4. Modalidades mais reservadas
     sports_map = {}
     for b in confirmed_bookings:
         sport_key = b.sport_type or (b.court.sport_type if b.court else "FOOTBALL")
         if sport_key not in sports_map:
-            sports_map[sport_key] = {"sport": sport_key, "sport_name": SPORT_TRANSLATIONS.get(sport_key, sport_key), "count": 0, "revenue": 0.0}
-        sports_map[sport_key]["count"] += 1
-        sports_map[sport_key]["revenue"] += float(b.total_amount)
-    sports_distribution = sorted(list(sports_map.values()), key=lambda x: x["count"], reverse=True)
+            sports_map[sport_key] = {
+                "sport": sport_key,
+                "label": SPORT_TRANSLATIONS.get(sport_key, sport_key),
+                "bookings_count": 0,
+            }
+        sports_map[sport_key]["bookings_count"] += 1
+    total_sport_bookings = sum(s["bookings_count"] for s in sports_map.values())
+    most_booked_sports = sorted(
+        [
+            {
+                **s,
+                "percentage": round((s["bookings_count"] / total_sport_bookings) * 100.0, 1) if total_sport_bookings > 0 else 0.0,
+            }
+            for s in sports_map.values()
+        ],
+        key=lambda x: x["bookings_count"],
+        reverse=True,
+    )
 
     # 5. Distribuição por forma de pagamento
-    pay_methods_map = {"PIX": {"method": "PIX", "count": 0, "amount": 0.0}, "CREDIT_CARD": {"method": "Cartão de Crédito", "count": 0, "amount": 0.0}, "CASH_AT_VENUE": {"method": "Dinheiro / Balcão", "count": 0, "amount": 0.0}}
+    pay_methods_map = {
+        "PIX": {"method": "PIX", "label": "PIX", "total_amount": 0.0, "count": 0},
+        "CREDIT_CARD": {"method": "CREDIT_CARD", "label": "Cartão de Crédito", "total_amount": 0.0, "count": 0},
+        "CASH_AT_VENUE": {"method": "CASH_AT_VENUE", "label": "Dinheiro / Balcão", "total_amount": 0.0, "count": 0},
+    }
     for p in effective_payments:
         if p.status == "PAID":
             m_key = p.payment_method or "PIX"
             if m_key not in pay_methods_map:
-                pay_methods_map[m_key] = {"method": m_key, "count": 0, "amount": 0.0}
+                pay_methods_map[m_key] = {"method": m_key, "label": m_key, "total_amount": 0.0, "count": 0}
             pay_methods_map[m_key]["count"] += 1
-            pay_methods_map[m_key]["amount"] += float(p.amount)
-    payment_methods_distribution = list(pay_methods_map.values())
+            pay_methods_map[m_key]["total_amount"] += float(p.amount)
+    total_pm_amount = sum(pm["total_amount"] for pm in pay_methods_map.values())
+    payment_methods = [
+        {
+            **pm,
+            "total_amount": round(pm["total_amount"], 2),
+            "percentage": round((pm["total_amount"] / total_pm_amount) * 100.0, 1) if total_pm_amount > 0 else 0.0,
+        }
+        for pm in pay_methods_map.values()
+    ]
 
     # 6. Mapa de calor (dias da semana x horários)
-    # 7 dias (0=Dom .. 6=Sáb) x horários (07h .. 23h)
+    day_names = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
     heatmap_matrix = []
     for dow in range(7):
         for h in range(7, 24):
-            heatmap_matrix.append({"day": dow, "hour": h, "count": 0, "occupancy_pct": 0.0})
+            heatmap_matrix.append({
+                "day_of_week": dow,
+                "day_name": day_names[dow],
+                "hour": h,
+                "hour_label": f"{h:02d}:00",
+                "bookings_count": 0,
+                "intensity": 0.0,
+            })
 
-    heatmap_index = {(c["day"], c["hour"]): idx for idx, c in enumerate(heatmap_matrix)}
+    heatmap_index = {(c["day_of_week"], c["hour"]): idx for idx, c in enumerate(heatmap_matrix)}
     for b in confirmed_bookings:
         if b.start_time and b.end_time:
-            b_local_start = b.start_time.astimezone(tz)
-            b_local_end = b.end_time.astimezone(tz)
-            # Dow: 0=Domingo, 6=Sábado
+            b_local_start = _as_utc(b.start_time).astimezone(tz)
+            b_local_end = _as_utc(b.end_time).astimezone(tz)
             py_w = b_local_start.weekday()
             dow = 0 if py_w == 6 else (py_w + 1)
             start_h = b_local_start.hour
@@ -2082,52 +2204,66 @@ async def get_manager_analytics(
             for h in range(start_h, min(24, end_h)):
                 key = (dow, h)
                 if key in heatmap_index:
-                    heatmap_matrix[heatmap_index[key]]["count"] += 1
+                    heatmap_matrix[heatmap_index[key]]["bookings_count"] += 1
 
-    max_heat_count = max([c["count"] for c in heatmap_matrix] or [1]) or 1
+    max_heat_count = max([c["bookings_count"] for c in heatmap_matrix] or [1]) or 1
     for cell in heatmap_matrix:
-        cell["occupancy_pct"] = round((cell["count"] / max_heat_count) * 100.0, 1)
+        cell["intensity"] = round(cell["bookings_count"] / max_heat_count, 2) if cell["bookings_count"] > 0 else 0.0
+
+    total_bookings_count = len(period_bookings)
+    cancellation_rate = round((len(cancelled_bookings) / total_bookings_count) * 100.0, 1) if total_bookings_count > 0 else 0.0
 
     return {
-        "period": {
-            "type": period,
-            "start_date": p_start_local.date().isoformat(),
-            "end_date": p_end_local.date().isoformat(),
-            "timezone": tz.key if hasattr(tz, "key") else "America/Sao_Paulo",
+        "period": period,
+        "start_date": p_start_local.date().isoformat(),
+        "end_date": p_end_local.date().isoformat(),
+        "comparison_start_date": prev_start_local.date().isoformat(),
+        "comparison_end_date": prev_end_local.date().isoformat(),
+        "venue_id": venue.id,
+        "venue_name": venue.name,
+        "environment": "SANDBOX" if settings.MERCADOPAGO_SANDBOX else "LIVE",
+        "timezone": tz.key if hasattr(tz, "key") else "America/Sao_Paulo",
+        "filters_applied": {
+            "court_id": court_id,
+            "sport_type": sport_type,
+            "payment_method": payment_method,
         },
         "kpis": {
-            "gross_revenue": round(float(gross_revenue), 2),
-            "net_revenue": round(float(net_revenue), 2),
-            "gateway_fees": round(float(gateway_fees), 2),
-            "platform_fees": round(float(platform_fees), 2),
-            "refunds_total": round(float(refunds_total), 2),
-            "confirmed_bookings": len(confirmed_bookings),
-            "pending_bookings": len(pending_bookings),
-            "cancelled_bookings": len(cancelled_bookings),
-            "total_bookings": len(period_bookings),
-            "occupancy_rate": occupancy_rate,
-            "average_ticket": average_ticket,
-            "new_customers": new_customers_count,
-            "recurring_customers": recurring_customers_count,
-            "growth": {
-                "gross_revenue": gross_growth,
-                "bookings": bookings_growth,
-            }
+            "gross_revenue": _kpi_money(gross_revenue, prev_gross_revenue),
+            "net_revenue": _kpi_money(net_revenue, prev_net_revenue),
+            "mercadopago_fees": _kpi_money(gateway_fees, prev_gateway_fees),
+            "arenago_commissions": _kpi_money(platform_fees, prev_platform_fees),
+            "refunds_total": _kpi_money(refunds_total, prev_refunds_total),
+            "confirmed_bookings": _kpi_num(len(confirmed_bookings), prev_confirmed_count),
+            "pending_bookings": _kpi_num(len(pending_bookings), len(prev_pending_bookings)),
+            "cancelled_bookings": _kpi_num(len(cancelled_bookings), len(prev_cancelled_bookings)),
+            "occupancy_rate": _kpi_num(occupancy_rate, prev_occupancy_rate, "%"),
+            "average_ticket": _kpi_money(average_ticket, prev_avg_ticket),
+            "new_customers": _kpi_num(new_customers_count, 0),
+            "recurring_customers": _kpi_num(recurring_customers_count, 0),
         },
         "charts": {
             "revenue_evolution": revenue_evolution,
             "bookings_by_period": bookings_by_period,
             "revenue_by_court": revenue_by_court,
-            "sports_distribution": sports_distribution,
-            "payment_methods_distribution": payment_methods_distribution,
-            "occupancy_heatmap": heatmap_matrix,
-            "cancellations_and_refunds": cancellations_and_refunds,
+            "most_booked_sports": most_booked_sports,
+            "payment_methods": payment_methods,
+            "demand_heatmap": heatmap_matrix,
+            "period_comparison": {
+                "current_gross": round(float(gross_revenue), 2),
+                "previous_gross": round(float(prev_gross_revenue), 2),
+                "current_bookings": len(confirmed_bookings),
+                "previous_bookings": prev_confirmed_count,
+                "growth_rate": gross_growth,
+            },
+            "cancellations_refunds": {
+                "cancelled_count": len(cancelled_bookings),
+                "refunded_count": refunded_tx_count,
+                "refunded_amount": round(float(refunds_total), 2),
+                "cancellation_rate": cancellation_rate,
+            },
             "court_ranking": court_ranking,
         },
-        "previous_period_summary": {
-            "gross_revenue": round(prev_gross_revenue, 2),
-            "confirmed_bookings": prev_confirmed_count,
-        }
     }
 
 

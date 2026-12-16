@@ -173,3 +173,48 @@ async def test_manager_can_replace_cover_image_and_new_court_modalities():
             headers=headers,
             json={"cover_image_url": original_cover or ""},
         )
+
+        # 4. Endpoint de analytics do gestor e listagem de quadras devem responder 200 com contrato completo
+        courts_resp = await client.get(
+            f"/api/v1/manager/venues/current/courts?venue_id={venue.id}",
+            headers=headers,
+        )
+        assert courts_resp.status_code == 200, courts_resp.text
+        assert isinstance(courts_resp.json(), list)
+
+        analytics_resp = await client.get(
+            f"/api/v1/manager/analytics?venue_id={venue.id}&period=month",
+            headers=headers,
+        )
+        assert analytics_resp.status_code == 200, analytics_resp.text
+        an_data = analytics_resp.json()
+        assert an_data["venue_id"] == venue.id
+        for key in (
+            "gross_revenue",
+            "net_revenue",
+            "mercadopago_fees",
+            "arenago_commissions",
+            "refunds_total",
+            "confirmed_bookings",
+            "pending_bookings",
+            "cancelled_bookings",
+            "occupancy_rate",
+            "average_ticket",
+            "new_customers",
+            "recurring_customers",
+        ):
+            assert isinstance(an_data["kpis"][key], dict), f"KPI {key} deve ser objeto estruturado"
+            assert "formatted_value" in an_data["kpis"][key]
+            assert "value" in an_data["kpis"][key]
+        for chart_key in (
+            "revenue_evolution",
+            "bookings_by_period",
+            "revenue_by_court",
+            "most_booked_sports",
+            "payment_methods",
+            "demand_heatmap",
+            "period_comparison",
+            "cancellations_refunds",
+            "court_ranking",
+        ):
+            assert chart_key in an_data["charts"]
