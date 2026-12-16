@@ -61,8 +61,9 @@ import {
   VenueAuditImpact,
   getStoredUser
 } from "@/lib/api";
-import { formatWhatsAppUrl, formatCurrency, translateSportType, translateSurface, translateStatus } from "@/lib/utils";
+import { formatWhatsAppUrl, formatCurrency, translateSportType, translateSurface, translateStatus, STANDARD_SPORT_OPTIONS } from "@/lib/utils";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { SafeImage } from "@/components/SafeImage";
 
 // High quality sports facility images for easy 1-click preview
 const PRESET_VENUE_IMAGES = [
@@ -1318,9 +1319,12 @@ export default function SuperAdminPage() {
                 >
                   {/* Venue Cover Image & Quick Badge */}
                   <div className="relative h-48 w-full bg-slate-950 overflow-hidden group">
-                    <img
-                      src={venue.cover_image_url || PRESET_VENUE_IMAGES[0].url}
+                    <SafeImage
+                      src={venue.cover_image_url}
                       alt={venue.name}
+                      variant="venue"
+                      fallbackTitle={venue.name}
+                      fallbackSubtitle="ArenaGo Admin"
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
@@ -2307,7 +2311,7 @@ export default function SuperAdminPage() {
 
                         {c.custom_message && (
                           <div className="mt-3 p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-300 italic line-clamp-2">
-                            "{c.custom_message}"
+                            &ldquo;{c.custom_message}&rdquo;
                           </div>
                         )}
                       </div>
@@ -2788,12 +2792,11 @@ export default function SuperAdminPage() {
                         }}
                         className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
                       >
-                        <option value="FOOTBALL">Futebol Society</option>
-                        <option value="BEACH_TENNIS">Beach Tennis</option>
-                        <option value="PADEL">Padel</option>
-                        <option value="TENNIS">Tênis</option>
-                        <option value="FUTSAL">Futsal</option>
-                        <option value="VOLLEYBALL">Vôlei de Praia</option>
+                        {STANDARD_SPORT_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
@@ -3160,10 +3163,13 @@ export default function SuperAdminPage() {
 
                   {/* Preview da foto */}
                   {venueForm.cover_image_url && (
-                    <div className="mt-3 relative h-36 rounded-xl overflow-hidden border border-slate-700">
-                      <img
+                    <div className="mt-3 relative h-36 rounded-xl overflow-hidden border border-slate-700 bg-slate-900">
+                      <SafeImage
                         src={venueForm.cover_image_url}
                         alt="Preview Capa"
+                        variant="venue"
+                        fallbackTitle={venueForm.name || "Capa indisponível"}
+                        fallbackSubtitle="URL indisponível (404)"
                         className="w-full h-full object-cover"
                       />
                       <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded text-[10px] bg-black/70 text-white backdrop-blur">

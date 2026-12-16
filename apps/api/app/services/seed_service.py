@@ -151,13 +151,14 @@ async def seed_initial_data(db: AsyncSession):
     db.add_all([admin_user, manager_user, player_user])
     await db.flush()
 
-    # 2. Planos SaaS
-    plan_starter = Plan(tier="STARTER", name="Starter", monthly_price=Decimal("99.00"), max_courts=2, commission_percentage=Decimal("7.0"))
-    plan_pro = Plan(tier="PRO", name="Professional", monthly_price=Decimal("199.00"), max_courts=5, commission_percentage=Decimal("5.0"))
-    plan_business = Plan(tier="BUSINESS", name="Business", monthly_price=Decimal("349.00"), max_courts=12, commission_percentage=Decimal("4.0"))
-    plan_enterprise = Plan(tier="ENTERPRISE", name="Enterprise", monthly_price=Decimal("699.00"), max_courts=50, commission_percentage=Decimal("2.5"))
-    db.add_all([plan_starter, plan_pro, plan_business, plan_enterprise])
-    await db.flush()
+    # 2. Planos SaaS (reutiliza planos V4 já criados por ensure_flexible_commercial_plans)
+    existing_plans_res = await db.execute(select(Plan))
+    existing_plans = {p.tier: p for p in existing_plans_res.scalars().all()}
+    plan_pro = existing_plans.get("PRO")
+    if not plan_pro:
+        plan_pro = Plan(tier="PRO", name="Professional", monthly_price=Decimal("199.00"), max_courts=5, commission_percentage=Decimal("5.0"))
+        db.add(plan_pro)
+        await db.flush()
 
     # 3. Organização e Assinatura (Beach Arena Sports)
     org_beach = Organization(

@@ -49,6 +49,8 @@ import {
   CourtImageItem
 } from "@/lib/api";
 import { formatCurrency, translateSportType, translateSurface, translateStatus, STANDARD_SPORT_OPTIONS } from "@/lib/utils";
+import { SafeImage } from "@/components/SafeImage";
+import { ArenaGoMark } from "@/components/ArenaGoLogo";
 
 const DAYS_OF_WEEK = [
   "Domingo",
@@ -58,17 +60,6 @@ const DAYS_OF_WEEK = [
   "Quinta-feira",
   "Sexta-feira",
   "Sábado"
-];
-
-const SPORT_OPTIONS = [
-  { value: "BEACH_TENNIS", label: "Beach Tennis" },
-  { value: "FOOTBALL", label: "Futebol Society" },
-  { value: "FUTSAL", label: "Futsal" },
-  { value: "TENNIS", label: "Tênis" },
-  { value: "VOLLEYBALL", label: "Vôlei de Praia" },
-  { value: "PADEL", label: "Padel" },
-  { value: "BASKETBALL", label: "Basquete" },
-  { value: "PICKLEBALL", label: "Pickleball" }
 ];
 
 const SURFACE_OPTIONS = [
@@ -104,10 +95,16 @@ type SettingsTab =
   | "employees"
   | "plan";
 
-export default function MinhaArenaSettings() {
+export interface MinhaArenaSettingsProps {
+  venueId?: string;
+  onVenueUpdated?: () => void;
+}
+
+export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaArenaSettingsProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [coverBroken, setCoverBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Arena & Checklist State
@@ -198,14 +195,15 @@ export default function MinhaArenaSettings() {
   const loadAllData = async () => {
     setLoading(true);
     try {
+      const targetVenueId = venueId || undefined;
       const [vData, chData, ohData, cData, sData, eData, pData] = await Promise.all([
-        api.getCurrentManagerVenue().catch(() => null),
-        api.getPublicationChecklist().catch(() => null),
-        api.getCurrentOperatingHours().catch(() => []),
-        api.getCurrentCourts().catch(() => []),
-        api.getCurrentSubscription().catch(() => null),
-        api.getCurrentEmployees().catch(() => []),
-        api.getManagerPaymentAccount().catch(() => null)
+        api.getCurrentManagerVenue(targetVenueId).catch(() => null),
+        api.getPublicationChecklist(targetVenueId).catch(() => null),
+        api.getCurrentOperatingHours(targetVenueId).catch(() => []),
+        api.getCurrentCourts(targetVenueId).catch(() => []),
+        api.getCurrentSubscription(targetVenueId).catch(() => null),
+        api.getCurrentEmployees(targetVenueId).catch(() => []),
+        api.getManagerPaymentAccount(targetVenueId).catch(() => null)
       ]);
 
       if (vData) {
@@ -251,7 +249,8 @@ export default function MinhaArenaSettings() {
 
   useEffect(() => {
     loadAllData();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [venueId]);
 
   // Save General Info
   const handleSaveGeneral = async (e: React.FormEvent) => {
@@ -263,9 +262,10 @@ export default function MinhaArenaSettings() {
         description: generalForm.description,
         amenities: generalForm.amenities.join(", "),
         cancellation_rules: generalForm.cancellation_rules
-      });
+      }, venueId || venue?.id);
       showNotification("success", "Dados gerais da arena atualizados com sucesso!");
-      loadAllData();
+      await loadAllData();
+      onVenueUpdated?.();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha ao salvar dados gerais.");
     } finally {
@@ -280,9 +280,10 @@ export default function MinhaArenaSettings() {
     try {
       await api.updateCurrentManagerVenue({
         ...contactForm
-      });
+      }, venueId || venue?.id);
       showNotification("success", "Endereço e dados de contato atualizados com sucesso!");
-      loadAllData();
+      await loadAllData();
+      onVenueUpdated?.();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha ao salvar endereço e contato.");
     } finally {
@@ -297,9 +298,9 @@ export default function MinhaArenaSettings() {
     try {
       await api.updateCurrentManagerVenue({
         cancellation_rules: generalForm.cancellation_rules
-      });
+      }, venueId || venue?.id);
       showNotification("success", "Regras e política de cancelamento salvas com sucesso!");
-      loadAllData();
+      await loadAllData();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha ao salvar regras.");
     } finally {
@@ -311,9 +312,9 @@ export default function MinhaArenaSettings() {
   const handleSaveHours = async () => {
     setSaving(true);
     try {
-      await api.updateCurrentOperatingHours(operatingHours);
+      await api.updateCurrentOperatingHours(operatingHours, venueId || venue?.id);
       showNotification("success", "Horários de funcionamento semanais atualizados!");
-      loadAllData();
+      await loadAllData();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha ao salvar horários.");
     } finally {
@@ -392,14 +393,15 @@ export default function MinhaArenaSettings() {
         sport_type: courtFormData.sport_types[0]
       };
       if (editingCourt) {
-        await api.updateCurrentCourt(editingCourt.id, payload);
+        await api.updateCurrentCourt(editingCourt.id, payload, venueId || venue?.id);
         showNotification("success", `Quadra "${courtFormData.name}" atualizada com sucesso!`);
       } else {
-        await api.createCurrentCourt(payload);
+        await api.createCurrentCourt(payload, venueId || venue?.id);
         showNotification("success", `Nova quadra "${courtFormData.name}" adicionada com sucesso!`);
       }
       setIsCourtModalOpen(false);
-      loadAllData();
+      await loadAllData();
+      onVenueUpdated?.();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha ao salvar quadra.");
     } finally {
@@ -412,9 +414,10 @@ export default function MinhaArenaSettings() {
       return;
     }
     try {
-      const res = await api.deleteCurrentCourt(courtId);
+      const res = await api.deleteCurrentCourt(courtId, venueId || venue?.id);
       showNotification("success", res.message);
-      loadAllData();
+      await loadAllData();
+      onVenueUpdated?.();
     } catch (err: any) {
       showNotification("error", err?.message || "Erro ao remover quadra.");
     }
@@ -425,11 +428,11 @@ export default function MinhaArenaSettings() {
     e.preventDefault();
     setSaving(true);
     try {
-      await api.addCurrentEmployee(employeeFormData);
+      await api.addCurrentEmployee(employeeFormData, venueId || venue?.id);
       showNotification("success", `Colaborador "${employeeFormData.full_name}" adicionado com sucesso!`);
       setIsEmployeeModalOpen(false);
       setEmployeeFormData({ email: "", full_name: "", phone: "", role: "EMPLOYEE" });
-      loadAllData();
+      await loadAllData();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha ao adicionar colaborador.");
     } finally {
@@ -440,9 +443,9 @@ export default function MinhaArenaSettings() {
   const handleRemoveEmployee = async (userId: string, name: string) => {
     if (!confirm(`Remover acesso do colaborador "${name}"?`)) return;
     try {
-      const res = await api.removeCurrentEmployee(userId);
+      const res = await api.removeCurrentEmployee(userId, venueId || venue?.id);
       showNotification("success", res.message);
-      loadAllData();
+      await loadAllData();
     } catch (err: any) {
       showNotification("error", err?.message || "Erro ao remover colaborador.");
     }
@@ -453,9 +456,21 @@ export default function MinhaArenaSettings() {
     if (!venue) return;
     setUploadingImage(type);
     try {
-      await api.uploadMediaAsset(file, type, venue.id);
+      const uploaded = await api.uploadMediaAsset(file, type, venue.id);
+      if (uploaded?.url) {
+        if (type === "COVER") setCoverBroken(false);
+        setVenue((prev) =>
+          prev
+            ? {
+                ...prev,
+                [type === "LOGO" ? "logo_url" : "cover_image_url"]: uploaded.url,
+              }
+            : prev
+        );
+      }
       showNotification("success", `Upload da imagem realizado com sucesso! Otimizado em WebP.`);
-      loadAllData();
+      await loadAllData();
+      onVenueUpdated?.();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha no upload da imagem.");
     } finally {
@@ -467,9 +482,10 @@ export default function MinhaArenaSettings() {
     if (!venue || !venue.logo_url) return;
     if (!confirm("Deseja realmente remover a logo da arena?")) return;
     try {
-      await api.updateCurrentManagerVenue({ logo_url: "" });
+      await api.updateCurrentManagerVenue({ logo_url: "" }, venue.id);
       showNotification("success", "Logo removido com sucesso.");
-      loadAllData();
+      await loadAllData();
+      onVenueUpdated?.();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha ao remover logo.");
     }
@@ -479,9 +495,11 @@ export default function MinhaArenaSettings() {
     if (!venue || !venue.cover_image_url) return;
     if (!confirm("Deseja realmente remover a foto de capa da arena?")) return;
     try {
-      await api.updateCurrentManagerVenue({ cover_image_url: "" });
+      await api.updateCurrentManagerVenue({ cover_image_url: "" }, venue.id);
+      setCoverBroken(false);
       showNotification("success", "Foto de capa removida com sucesso.");
-      loadAllData();
+      await loadAllData();
+      onVenueUpdated?.();
     } catch (err: any) {
       showNotification("error", err?.message || "Falha ao remover foto de capa.");
     }
@@ -602,9 +620,10 @@ export default function MinhaArenaSettings() {
   const handleTogglePublish = async () => {
     setTogglingPublish(true);
     try {
-      const res = await api.togglePublication();
+      const res = await api.togglePublication(venueId || venue?.id);
       showNotification("success", res.message);
-      loadAllData();
+      await loadAllData();
+      onVenueUpdated?.();
     } catch (err: any) {
       showNotification("error", err?.message || "Não foi possível alterar status de publicação.");
     } finally {
@@ -714,11 +733,12 @@ export default function MinhaArenaSettings() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
-              {venue?.logo_url ? (
-                <img src={venue.logo_url} alt={venue.name} className="w-full h-full object-cover" />
-              ) : (
-                <Building className="w-8 h-8 text-slate-500" />
-              )}
+              <SafeImage
+                src={venue?.logo_url}
+                alt={venue?.name || "Logo da Arena"}
+                className="w-full h-full object-cover"
+                fallback={<ArenaGoMark size={36} />}
+              />
             </div>
 
             <div>
@@ -1094,14 +1114,17 @@ export default function MinhaArenaSettings() {
                 </p>
 
                 <div className="w-28 h-28 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center mb-4 relative group">
-                  {venue?.logo_url ? (
-                    <img src={venue.logo_url} alt="Logo da Arena" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="flex flex-col items-center text-slate-500">
-                      <Building className="w-10 h-10 mb-1" />
-                      <span className="text-[10px]">Sem logo</span>
-                    </div>
-                  )}
+                  <SafeImage
+                    src={venue?.logo_url}
+                    alt="Logo da Arena"
+                    className="w-full h-full object-cover"
+                    fallback={
+                      <div className="flex flex-col items-center text-slate-500">
+                        <Building className="w-10 h-10 mb-1" />
+                        <span className="text-[10px]">Sem logo</span>
+                      </div>
+                    }
+                  />
                 </div>
               </div>
 
@@ -1113,6 +1136,7 @@ export default function MinhaArenaSettings() {
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
+                    e.target.value = "";
                     if (file) handleImageUpload(file, "LOGO");
                   }}
                 />
@@ -1146,25 +1170,30 @@ export default function MinhaArenaSettings() {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Foto de Capa Principal</h3>
-                  {venue?.cover_image_url && (
+                  {venue?.cover_image_url && !coverBroken ? (
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center gap-1">
                       <Check className="w-3 h-3" /> Configurada
                     </span>
-                  )}
+                  ) : venue?.cover_image_url && coverBroken ? (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 flex items-center gap-1">
+                      <AlertCircle className="w-3 h-3" /> Indisponível (404)
+                    </span>
+                  ) : null}
                 </div>
                 <p className="text-[11px] text-slate-400 mb-4">
                   Destaque no marketplace e no topo da página pública da arena. Proporção recomendada 16:9 (1920x1080px).
                 </p>
 
                 <div className="w-full h-28 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center mb-4 relative">
-                  {venue?.cover_image_url ? (
-                    <img src={venue.cover_image_url} alt="Capa da Arena" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="flex flex-col items-center text-slate-500">
-                      <ImageIcon className="w-10 h-10 mb-1" />
-                      <span className="text-[10px]">Sem foto de capa</span>
-                    </div>
-                  )}
+                  <SafeImage
+                    src={venue?.cover_image_url}
+                    alt="Capa da Arena"
+                    variant="venue"
+                    fallbackTitle={venue?.name || "ArenaGo"}
+                    fallbackSubtitle={coverBroken ? "Imagem indisponível — substitua abaixo" : "Sem foto de capa"}
+                    onStatusChange={setCoverBroken}
+                    className="w-full h-full object-cover"
+                  />
                 </div>
               </div>
 
@@ -1176,6 +1205,7 @@ export default function MinhaArenaSettings() {
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
+                    e.target.value = "";
                     if (file) handleImageUpload(file, "COVER");
                   }}
                 />
@@ -1229,7 +1259,9 @@ export default function MinhaArenaSettings() {
                   accept="image/jpeg,image/png,image/webp"
                   className="hidden"
                   onChange={(e) => {
-                    if (e.target.files) handleGalleryUpload(e.target.files);
+                    const files = e.target.files;
+                    if (files && files.length > 0) handleGalleryUpload(files);
+                    e.target.value = "";
                   }}
                 />
                 <button
@@ -1254,7 +1286,13 @@ export default function MinhaArenaSettings() {
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
                 {galleryImages.map((img) => (
                   <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-800 bg-slate-900 aspect-square">
-                    <img src={img.url} alt="Foto da Galeria" className="w-full h-full object-cover transition duration-200 group-hover:scale-105" />
+                    <SafeImage
+                      src={img.url}
+                      alt="Foto da Galeria"
+                      variant="venue"
+                      compact
+                      className="w-full h-full object-cover transition duration-200 group-hover:scale-105"
+                    />
                     <button
                       type="button"
                       onClick={() => handleDeleteGalleryItem(img.id)}
@@ -1318,21 +1356,26 @@ export default function MinhaArenaSettings() {
             {previewMode === "marketplace" && (
               <div className="max-w-md mx-auto rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 shadow-xl">
                 <div className="relative h-44 bg-slate-800 overflow-hidden">
-                  {venue?.cover_image_url ? (
-                    <img src={venue.cover_image_url} alt="Capa" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-slate-600">
-                      <ImageIcon className="w-12 h-12" />
-                    </div>
-                  )}
+                  <SafeImage
+                    src={venue?.cover_image_url}
+                    alt="Capa"
+                    className="w-full h-full object-cover"
+                    fallback={
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#0F172A] to-emerald-950/60 text-emerald-300">
+                        <ArenaGoMark size={40} />
+                        <span className="text-[10px] font-bold uppercase tracking-wider mt-1.5">Sem foto de capa</span>
+                      </div>
+                    }
+                  />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-transparent to-black/30" />
                   {/* Arena Logo Badge */}
                   <div className="absolute -bottom-4 left-4 w-14 h-14 rounded-xl border-2 border-slate-900 bg-slate-850 shadow-lg overflow-hidden flex items-center justify-center">
-                    {venue?.logo_url ? (
-                      <img src={venue.logo_url} alt="Logo" className="w-full h-full object-cover" />
-                    ) : (
-                      <Building className="w-6 h-6 text-slate-500" />
-                    )}
+                    <SafeImage
+                      src={venue?.logo_url}
+                      alt="Logo"
+                      className="w-full h-full object-cover"
+                      fallback={<Building className="w-6 h-6 text-slate-500" />}
+                    />
                   </div>
                 </div>
 
@@ -1379,11 +1422,12 @@ export default function MinhaArenaSettings() {
                   {/* Managed Arena Logo & Name */}
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg overflow-hidden border border-slate-700 bg-slate-900 flex items-center justify-center">
-                      {venue?.logo_url ? (
-                        <img src={venue.logo_url} alt="Logo" className="w-full h-full object-cover" />
-                      ) : (
-                        <Building className="w-4 h-4 text-slate-500" />
-                      )}
+                      <SafeImage
+                        src={venue?.logo_url}
+                        alt="Logo"
+                        className="w-full h-full object-cover"
+                        fallback={<Building className="w-4 h-4 text-slate-500" />}
+                      />
                     </div>
                     <div>
                       <p className="text-xs font-bold text-white leading-tight">{venue?.name || "Minha Arena"}</p>
@@ -1406,11 +1450,12 @@ export default function MinhaArenaSettings() {
                 <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                   <div className="flex items-center gap-2">
                     <div className="w-9 h-9 rounded-xl overflow-hidden border border-slate-700 bg-slate-900 flex items-center justify-center">
-                      {venue?.logo_url ? (
-                        <img src={venue.logo_url} alt="Logo" className="w-full h-full object-cover" />
-                      ) : (
-                        <Building className="w-4 h-4 text-slate-500" />
-                      )}
+                      <SafeImage
+                        src={venue?.logo_url}
+                        alt="Logo"
+                        className="w-full h-full object-cover"
+                        fallback={<Building className="w-4 h-4 text-slate-500" />}
+                      />
                     </div>
                     <div>
                       <p className="text-xs font-black text-white">{venue?.name || "Minha Arena"}</p>
@@ -1490,21 +1535,20 @@ export default function MinhaArenaSettings() {
                   <div>
                     {/* Court Image or Neutral Placeholder */}
                     <div className="relative h-40 bg-slate-900 overflow-hidden border-b border-slate-800">
-                      {primaryPhoto ? (
-                        <img
-                          src={primaryPhoto}
-                          alt={court.name}
-                          className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-gradient-to-br from-slate-900 to-slate-950 relative">
-                          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-1.5">
-                            <Layers className="w-6 h-6" />
+                      <SafeImage
+                        src={primaryPhoto}
+                        alt={court.name}
+                        className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
+                        fallback={
+                          <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-gradient-to-br from-slate-900 to-slate-950 relative">
+                            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-1.5">
+                              <Layers className="w-6 h-6" />
+                            </div>
+                            <span className="text-xs font-semibold text-slate-400">Sem foto cadastrada</span>
+                            <span className="text-[10px] text-slate-500">Adicione fotos para atrair clientes</span>
                           </div>
-                          <span className="text-xs font-semibold text-slate-400">Sem foto cadastrada</span>
-                          <span className="text-[10px] text-slate-500">Adicione fotos para atrair clientes</span>
-                        </div>
-                      )}
+                        }
+                      />
 
                       {/* Photo Badge */}
                       {primaryPhoto && (
@@ -2229,6 +2273,18 @@ export default function MinhaArenaSettings() {
                 <p className="text-[11px] text-slate-400 mb-2">
                   Selecione uma ou mais modalidades disponíveis nesta quadra. Os jogadores poderão escolher entre elas no checkout.
                 </p>
+                {editingCourt &&
+                  (courtFormData.sport_types || []).some(
+                    (s) => !STANDARD_SPORT_OPTIONS.some((opt) => opt.value === s)
+                  ) && (
+                    <p className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded-lg px-2.5 py-1.5 mb-2">
+                      Modalidade histórica preservada:{" "}
+                      <strong>
+                        {(courtFormData.sport_types || []).map((s) => translateSportType(s)).join(", ")}
+                      </strong>
+                      . Selecione abaixo caso deseje migrar para o padrão atual.
+                    </p>
+                  )}
                 <div className="grid grid-cols-3 gap-2">
                   {STANDARD_SPORT_OPTIONS.map((opt) => {
                     const isSelected = (courtFormData.sport_types || []).includes(opt.value);
@@ -2426,7 +2482,9 @@ export default function MinhaArenaSettings() {
                   accept="image/jpeg,image/png,image/webp"
                   className="hidden"
                   onChange={(e) => {
-                    if (e.target.files) handleCourtPhotosUpload(e.target.files);
+                    const files = e.target.files;
+                    if (files && files.length > 0) handleCourtPhotosUpload(files);
+                    e.target.value = "";
                   }}
                 />
                 <button
@@ -2467,7 +2525,7 @@ export default function MinhaArenaSettings() {
                     >
                       {/* Image Thumbnail */}
                       <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-800 bg-slate-900 shrink-0">
-                        <img src={photo.image_url} alt="Foto da Quadra" className="w-full h-full object-cover" />
+                        <SafeImage src={photo.image_url} alt="Foto da Quadra" variant="court" compact className="w-full h-full object-cover" />
                         {photo.is_primary && (
                           <span className="absolute bottom-1 left-1 right-1 py-0.5 rounded text-[9px] font-black bg-emerald-600 text-white text-center">
                             Principal
@@ -2668,7 +2726,9 @@ export default function MinhaArenaSettings() {
                   accept="image/jpeg,image/png,image/webp"
                   className="hidden"
                   onChange={(e) => {
-                    if (e.target.files) handleCourtPhotosUpload(e.target.files);
+                    const files = e.target.files;
+                    if (files && files.length > 0) handleCourtPhotosUpload(files);
+                    e.target.value = "";
                   }}
                 />
                 <button
@@ -2709,7 +2769,7 @@ export default function MinhaArenaSettings() {
                     >
                       {/* Image Thumbnail */}
                       <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-800 bg-slate-900 shrink-0">
-                        <img src={photo.image_url} alt="Foto da Quadra" className="w-full h-full object-cover" />
+                        <SafeImage src={photo.image_url} alt="Foto da Quadra" variant="court" compact className="w-full h-full object-cover" />
                         {photo.is_primary && (
                           <span className="absolute bottom-1 left-1 right-1 py-0.5 rounded text-[9px] font-black bg-emerald-600 text-white text-center">
                             Principal

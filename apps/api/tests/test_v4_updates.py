@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import selectinload
 
 from app.core.database import AsyncSessionLocal
@@ -102,8 +102,7 @@ async def test_v4_dynamic_commission_calculation_zero_percent():
 
         # Limpar reserva prévia se existir
         await session.execute(
-            text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": future_start}
+            delete(Booking).where(Booking.court_id == court.id, Booking.start_time == future_start)
         )
         await session.commit()
 
@@ -165,8 +164,7 @@ async def test_v4_dynamic_commission_calculation_flex_plan():
             future_end = future_start + timedelta(hours=1)
 
             await session.execute(
-                text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-                {"cid": court.id, "st": future_start}
+                delete(Booking).where(Booking.court_id == court.id, Booking.start_time == future_start)
             )
             await session.commit()
 
@@ -228,8 +226,7 @@ async def test_v4_custom_contract_override():
             future_end = future_start + timedelta(hours=1)
 
             await session.execute(
-                text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-                {"cid": court.id, "st": future_start}
+                delete(Booking).where(Booking.court_id == court.id, Booking.start_time == future_start)
             )
             await session.commit()
 

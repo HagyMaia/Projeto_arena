@@ -2,6 +2,7 @@ from typing import AsyncGenerator
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 
@@ -46,19 +47,28 @@ def parse_database_url(raw_url: str):
 effective_url = (
     settings.TEST_DATABASE_URL
     if (settings.ENVIRONMENT == "testing" and settings.TEST_DATABASE_URL)
-    else settings.DATABASE_URL
+    else (
+        "sqlite+aiosqlite:///./test_arenago_suite.db"
+        if settings.ENVIRONMENT == "testing"
+        else settings.DATABASE_URL
+    )
 )
 
 db_url, connect_args = parse_database_url(effective_url)
 
 # Engine assíncrona compatível com PostgreSQL (asyncpg) e SQLite (aiosqlite)
-engine = create_async_engine(
-    db_url,
-    echo=settings.ENVIRONMENT == "development",
-    future=True,
-    connect_args=connect_args,
-    pool_pre_ping=True
-)
+# Em ambiente de testes, usa NullPool para evitar reaproveitamento de conexões entre event loops distintos.
+engine_kwargs = {
+    "echo": settings.ENVIRONMENT == "development",
+    "future": True,
+    "connect_args": connect_args,
+}
+if settings.ENVIRONMENT == "testing":
+    engine_kwargs["poolclass"] = NullPool
+else:
+    engine_kwargs["pool_pre_ping"] = True
+
+engine = create_async_engine(db_url, **engine_kwargs)
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,

@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -94,9 +94,12 @@ async def test_financial_lifecycle_separation_and_operator_payment():
     - Tentativa de pagamento duplicado é rejeitada com HTTP 400
     """
     async with AsyncSessionLocal() as session:
-        # Obter quadra, arena e gestor
+        # Obter quadra, arena e gestor (apenas arenas ativas e não excluídas)
         c_res = await session.execute(
-            select(Court).where(Court.is_active.is_(True)).limit(1)
+            select(Court)
+            .join(Venue, Court.venue_id == Venue.id)
+            .where(Court.is_active.is_(True), Venue.is_deleted.is_(False))
+            .limit(1)
         )
         court = c_res.scalar_one_or_none()
         assert court is not None
@@ -130,12 +133,10 @@ async def test_financial_lifecycle_separation_and_operator_payment():
 
         # Limpar registros anteriores se houver
         await session.execute(
-            text("DELETE FROM court_blocks WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": test_start}
+            delete(CourtBlock).where(CourtBlock.court_id == court.id, CourtBlock.start_time == test_start)
         )
         await session.execute(
-            text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": test_start}
+            delete(Booking).where(Booking.court_id == court.id, Booking.start_time == test_start)
         )
         await session.commit()
 
@@ -212,7 +213,12 @@ async def test_cross_table_concurrency_advisory_locks():
     - Advisory lock transacional serializa a operação: uma transação tem sucesso e a outra falha com HTTP 409
     """
     async with AsyncSessionLocal() as session:
-        c_res = await session.execute(select(Court).where(Court.is_active.is_(True)).limit(1))
+        c_res = await session.execute(
+            select(Court)
+            .join(Venue, Court.venue_id == Venue.id)
+            .where(Court.is_active.is_(True), Venue.is_deleted.is_(False))
+            .limit(1)
+        )
         court = c_res.scalar_one_or_none()
         assert court is not None
 
@@ -225,12 +231,10 @@ async def test_cross_table_concurrency_advisory_locks():
 
         # Limpar intervalo
         await session.execute(
-            text("DELETE FROM court_blocks WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": test_start}
+            delete(CourtBlock).where(CourtBlock.court_id == court.id, CourtBlock.start_time == test_start)
         )
         await session.execute(
-            text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": test_start}
+            delete(Booking).where(Booking.court_id == court.id, Booking.start_time == test_start)
         )
         await session.commit()
 
@@ -273,7 +277,12 @@ async def test_late_payment_reconciliation_workflow():
     - Status do pagamento transiciona para REFUNDED com log de auditoria
     """
     async with AsyncSessionLocal() as session:
-        c_res = await session.execute(select(Court).where(Court.is_active.is_(True)).limit(1))
+        c_res = await session.execute(
+            select(Court)
+            .join(Venue, Court.venue_id == Venue.id)
+            .where(Court.is_active.is_(True), Venue.is_deleted.is_(False))
+            .limit(1)
+        )
         court = c_res.scalar_one_or_none()
         assert court is not None
 
@@ -293,8 +302,7 @@ async def test_late_payment_reconciliation_workflow():
 
         # Cleanup prévio
         await session.execute(
-            text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": test_start}
+            delete(Booking).where(Booking.court_id == court.id, Booking.start_time == test_start)
         )
         await session.commit()
 
@@ -395,9 +403,12 @@ async def test_multi_tenant_isolation_cross_organization_blocked():
         org_a = orgs[0]
         org_b = orgs[1]
 
-        # Obter quadra da Org B
+        # Obter quadra da Org B (apenas arenas ativas e não excluídas)
         c_res = await session.execute(
-            select(Court).join(Venue, Court.venue_id == Venue.id).where(Venue.organization_id == org_b.id).limit(1)
+            select(Court)
+            .join(Venue, Court.venue_id == Venue.id)
+            .where(Venue.organization_id == org_b.id, Venue.is_deleted.is_(False))
+            .limit(1)
         )
         court_b = c_res.scalar_one_or_none()
         if not court_b:
@@ -412,8 +423,7 @@ async def test_multi_tenant_isolation_cross_organization_blocked():
 
         # Cleanup prévio
         await session.execute(
-            text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court_b.id, "st": test_start}
+            delete(Booking).where(Booking.court_id == court_b.id, Booking.start_time == test_start)
         )
         await session.commit()
 

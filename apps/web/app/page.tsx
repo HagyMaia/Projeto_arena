@@ -39,7 +39,8 @@ import {
 } from "@/lib/utils";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { ArenaGoLogo } from "@/components/ArenaGoLogo";
+import { ArenaGoLogo, ArenaGoMark } from "@/components/ArenaGoLogo";
+import { SafeImage } from "@/components/SafeImage";
 import { triggerGoogleSignIn } from "@/lib/googleAuth";
 
 
@@ -650,22 +651,21 @@ export default function PlayerMarketplacePage() {
                       className="group flex items-center justify-between p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 bg-white dark:bg-slate-900/60 hover:bg-slate-50/80 dark:hover:bg-slate-800/50 shadow-xs hover:shadow-md transition-all cursor-pointer"
                     >
                       <div className="flex items-center gap-3.5 sm:gap-4 flex-1 min-w-0">
-                        {/* Imagem / Thumbnail da Arena (ou placeholder "SEM FOTO") */}
+                        {/* Imagem / Thumbnail da Arena com fallback institucional automático */}
                         <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl sm:rounded-2xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0 relative shadow-inner">
-                          {venue.cover_image_url ? (
-                            <img
-                              src={venue.cover_image_url}
-                              alt={venue.name}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                          ) : (
-                            <div className="flex flex-col items-center justify-center p-2 text-center text-slate-500 dark:text-slate-400">
-                              <ImageIcon className="w-5 h-5 mb-1 opacity-70" />
-                              <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">
-                                SEM FOTO
-                              </span>
-                            </div>
-                          )}
+                          <SafeImage
+                            src={venue.cover_image_url}
+                            alt={venue.name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            fallback={
+                              <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center bg-gradient-to-br from-[#0F172A] to-emerald-950/60">
+                                <ArenaGoMark size={26} />
+                                <span className="text-[8px] font-black uppercase tracking-wider text-emerald-300 mt-1">
+                                  SEM FOTO
+                                </span>
+                              </div>
+                            }
+                          />
                           
                           {/* Badge de Destaque / Cidade */}
                           <div className="absolute top-1 left-1 bg-black/70 backdrop-blur-xs text-[9px] font-bold text-white px-1.5 py-0.5 rounded-md">
@@ -676,13 +676,11 @@ export default function PlayerMarketplacePage() {
                         {/* Dados da Arena */}
                         <div className="flex-1 min-w-0 pr-2">
                           <div className="flex items-center gap-2">
-                            {venue.logo_url && (
-                              <img
-                                src={venue.logo_url}
-                                alt={venue.name}
-                                className="w-5 h-5 rounded-md object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                              />
-                            )}
+                            <SafeImage
+                              src={venue.logo_url}
+                              alt={venue.name}
+                              className="w-5 h-5 rounded-md object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                            />
                             <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white uppercase tracking-tight group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                               {venue.name}
                             </h2>

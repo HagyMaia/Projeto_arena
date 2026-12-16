@@ -39,13 +39,15 @@ import {
 import { api, Venue, Court, VenueScheduleResponse, getStoredUser } from "@/lib/api";
 import { formatCurrency, translateSportType, translateSurface } from "@/lib/utils";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
+import { SafeImage } from "@/components/SafeImage";
+import { ArenaGoMark } from "@/components/ArenaGoLogo";
 import { triggerGoogleSignIn } from "@/lib/googleAuth";
 import { getOfficialSupportWhatsAppUrl } from "@/lib/utils";
 
 // Modalidades esportivas e imagens oficiais padronizadas para as quadras
 const SPORT_IMAGES: Record<string, string> = {
   BEACH_TENNIS: "https://images.unsplash.com/photo-1595435934249-5df7ed86e1c0?auto=format&fit=crop&w=1200&q=80",
-  FUTEBOL: "https://images.unsplash.com/photo-1529900241928-1110e54911d9?auto=format&fit=crop&w=1200&q=80",
+  FUTEBOL: "https://images.unsplash.com/photo-1575361204480-aadea25e6e68?auto=format&fit=crop&w=1200&q=80",
   VOLEI: "https://images.unsplash.com/photo-1612872087720-bb876e2e67d1?auto=format&fit=crop&w=1200&q=80",
   PADEL: "https://images.unsplash.com/photo-1554068865-24cecd4e34b8?auto=format&fit=crop&w=1200&q=80",
   FUTSAL: "https://images.unsplash.com/photo-1574629810360-7efbbe195018?auto=format&fit=crop&w=1200&q=80",
@@ -506,9 +508,15 @@ function ScheduleContent() {
           Preserva rigorosamente a identidade visual esmeralda do ArenaGo.
          ========================================================================= */}
       <section className="relative bg-[#0F172A] text-white border-b border-slate-800 overflow-hidden">
-        {/* Imagem de Fundo / Banner da Arena com Overlay Gradiente Suave */}
-        <div className="absolute inset-0 opacity-20 bg-cover bg-center pointer-events-none mix-blend-overlay"
-             style={{ backgroundImage: `url(${selectedVenue.cover_image_url || SPORT_IMAGES.DEFAULT})` }} />
+        {/* Imagem de Fundo / Banner da Arena com Fallback Seguro */}
+        <div className="absolute inset-0 opacity-20 pointer-events-none mix-blend-overlay">
+          <SafeImage
+            src={selectedVenue.cover_image_url}
+            alt={selectedVenue.name}
+            variant="banner"
+            className="w-full h-full object-cover"
+          />
+        </div>
         <div className="absolute inset-0 bg-gradient-to-t from-[#0F172A] via-[#0F172A]/90 to-transparent pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 relative z-10">
@@ -516,15 +524,11 @@ function ScheduleContent() {
             
             {/* Informações Principais da Arena */}
             <div className="flex items-start gap-4 max-w-3xl">
-              {selectedVenue.logo_url && (
-                <div className="shrink-0 relative">
-                  <img
-                    src={selectedVenue.logo_url}
-                    alt={selectedVenue.name}
-                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover bg-white/10 p-1 border-2 border-emerald-500/40 shadow-xl"
-                  />
-                </div>
-              )}
+              <SafeImage
+                src={selectedVenue.logo_url}
+                alt={selectedVenue.name}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover bg-white/10 p-1 border-2 border-emerald-500/40 shadow-xl shrink-0"
+              />
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2.5 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/30 text-emerald-300 font-bold text-[11px] uppercase tracking-wide flex items-center gap-1">
@@ -929,20 +933,19 @@ function ScheduleContent() {
                     <div className="flex flex-col md:flex-row items-stretch border-b border-slate-100 dark:border-slate-800/80">
                       {/* Foto da Quadra */}
                       <div className="md:w-64 h-36 md:h-auto relative bg-slate-800 shrink-0 overflow-hidden flex items-center justify-center">
-                        {courtCover ? (
-                          <img 
-                            src={courtCover} 
-                            alt={court.name}
-                            className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
-                          />
-                        ) : (
-                          <div className="flex flex-col items-center justify-center p-4 text-slate-400">
-                            <Layers className="w-8 h-8 mb-1.5 opacity-40 text-emerald-400" />
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                              Quadra sem foto
-                            </span>
-                          </div>
-                        )}
+                        <SafeImage
+                          src={courtCover}
+                          alt={court.name}
+                          className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
+                          fallback={
+                            <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-gradient-to-br from-[#0F172A] to-emerald-950/60">
+                              <ArenaGoMark size={32} />
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 mt-1.5">
+                                Quadra sem foto
+                              </span>
+                            </div>
+                          }
+                        />
                         <div className="absolute inset-0 bg-gradient-to-t md:bg-gradient-to-r from-black/80 md:from-transparent to-transparent pointer-events-none" />
                         <div className="absolute bottom-2 left-2 flex flex-wrap gap-1">
                           {courtSports.map((st, idx) => (
@@ -1114,7 +1117,16 @@ function ScheduleContent() {
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
                 {venueGallery.map((imgUrl, idx) => (
                   <div key={idx} className="aspect-4/3 rounded-2xl overflow-hidden bg-slate-800 border border-slate-200 dark:border-slate-800 shadow-xs group">
-                    <img src={imgUrl} alt={`Foto da Arena ${idx + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                    <SafeImage
+                      src={imgUrl}
+                      alt={`Foto da Arena ${idx + 1}`}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      fallback={
+                        <div className="w-full h-full flex items-center justify-center bg-slate-900">
+                          <ArenaGoMark size={28} />
+                        </div>
+                      }
+                    />
                   </div>
                 ))}
               </div>

@@ -39,6 +39,7 @@ import { api, Venue, getStoredUser } from "@/lib/api";
 import { getOfficialSupportWhatsAppUrl, OFFICIAL_SUPPORT_PHONE_RAW } from "@/lib/utils";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { MobileAppGallery } from "@/components/MobileAppGallery";
+import { SafeImage } from "@/components/SafeImage";
 
 // Svg Icons matching the reference site screenshot
 function PixDiamondIcon({ className = "w-10 h-10" }: { className?: string }) {
@@ -842,18 +843,14 @@ export default function MarketplaceHomePage() {
                 >
                   {/* Foto de Capa da Arena */}
                   <div className="h-48 w-full bg-slate-900 relative overflow-hidden">
-                    {venue.cover_image_url ? (
-                      <img 
-                        src={venue.cover_image_url} 
-                        alt={venue.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-tr from-slate-900 to-slate-800">
-                        <span className="text-xs font-black uppercase text-emerald-400 tracking-wider">ARENA OFICIAL</span>
-                        <span className="text-lg font-black text-white uppercase mt-1">{venue.name}</span>
-                      </div>
-                    )}
+                    <SafeImage
+                      src={venue.cover_image_url}
+                      alt={venue.name}
+                      variant="venue"
+                      fallbackTitle={venue.name}
+                      fallbackSubtitle="ARENA OFICIAL"
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                    />
 
                     {/* Badges sobre a foto */}
                     <div className="absolute top-3 left-3 flex items-center gap-1.5">

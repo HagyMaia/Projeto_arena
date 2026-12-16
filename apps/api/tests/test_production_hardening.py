@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -45,12 +45,10 @@ async def test_court_block_creation_and_collision_prevention():
 
         # Limpar registros prévios do intervalo se existirem
         await session.execute(
-            text("DELETE FROM court_blocks WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": future_start}
+            delete(CourtBlock).where(CourtBlock.court_id == court.id, CourtBlock.start_time == future_start)
         )
         await session.execute(
-            text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": future_start}
+            delete(Booking).where(Booking.court_id == court.id, Booking.start_time == future_start)
         )
         await session.commit()
 
@@ -101,8 +99,7 @@ async def test_atomic_double_booking_prevention():
 
         # Cleanup prévio
         await session.execute(
-            text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": future_start}
+            delete(Booking).where(Booking.court_id == court.id, Booking.start_time == future_start)
         )
         await session.commit()
 
@@ -166,8 +163,7 @@ async def test_presential_balcao_immediate_confirmation():
 
         # Cleanup prévio
         await session.execute(
-            text("DELETE FROM bookings WHERE court_id = :cid AND start_time = :st"),
-            {"cid": court.id, "st": future_start}
+            delete(Booking).where(Booking.court_id == court.id, Booking.start_time == future_start)
         )
         await session.commit()
 

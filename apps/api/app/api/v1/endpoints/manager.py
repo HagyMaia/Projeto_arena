@@ -39,6 +39,10 @@ from app.schemas.venue import (
 router = APIRouter(prefix="/manager", tags=["Painel do Gestor da Arena"])
 
 
+def _as_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 async def verify_venue_manager_access(venue_id: str, payload: dict, db: AsyncSession) -> Venue:
     venue_res = await db.execute(select(Venue).where(Venue.id == venue_id, Venue.is_deleted == False))
     venue = venue_res.scalar_one_or_none()
@@ -153,8 +157,8 @@ async def get_manager_timeline(
                 slot_dt_start = slot_info["start_time"]
                 slot_dt_end = slot_info["end_time"]
 
-                booking = next((b for b in bookings if b.start_time < slot_dt_end and b.end_time > slot_dt_start), None)
-                block = next((bk for bk in court_blocks if bk.start_time < slot_dt_end and bk.end_time > slot_dt_start), None)
+                booking = next((b for b in bookings if _as_utc(b.start_time) < slot_dt_end and _as_utc(b.end_time) > slot_dt_start), None)
+                block = next((bk for bk in court_blocks if _as_utc(bk.start_time) < slot_dt_end and _as_utc(bk.end_time) > slot_dt_start), None)
 
                 if booking:
                     is_hold = booking.status == "PENDING" or booking.payment_status == "PENDING"
@@ -1086,8 +1090,17 @@ async def create_current_court(
             detail=f"Limite de quadras atingido para o plano atual ({allowed_courts} quadras). Atualize seu plano para cadastrar mais quadras."
         )
 
-    sport_types_str = ",".join(data.sport_types) if data.sport_types else data.sport_type
-    primary_sport = data.sport_types[0] if (data.sport_types and len(data.sport_types) > 0) else data.sport_type
+    standard_sports = {"FOOTBALL", "SAND_VOLLEYBALL", "FOOTVOLLEY"}
+    requested_sports = data.sport_types if data.sport_types else [data.sport_type]
+    normalized_sports = [s.strip().upper() for s in requested_sports if s and s.strip()]
+    if not normalized_sports or any(s not in standard_sports for s in normalized_sports):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Novas quadras aceitam exclusivamente as modalidades: Futebol (FOOTBALL), Vôlei de Areia (SAND_VOLLEYBALL) e Futevôlei (FOOTVOLLEY).",
+        )
+
+    sport_types_str = ",".join(normalized_sports)
+    primary_sport = normalized_sports[0]
 
     court = Court(
         venue_id=venue.id,

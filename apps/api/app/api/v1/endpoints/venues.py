@@ -28,6 +28,10 @@ from app.schemas.venue import (
 router = APIRouter(prefix="/venues", tags=["Marketplace de Arenas & Quadras"])
 
 
+def _as_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 @router.get("", response_model=List[VenueResponse])
 async def list_venues(
     sport: Optional[str] = Query(None, description="Filtrar por esporte: FOOTBALL, FUTSAL, BEACH_TENNIS, etc."),
@@ -143,13 +147,6 @@ async def get_venue_schedule(
     op_hour = get_venue_day_operating_hours(venue.operating_hours, target_date)
     operational_slots = generate_operational_hourly_slots(op_hour, target_date)
 
-    court_images = {
-        "FOOTBALL": "https://images.unsplash.com/photo-1529900248673-982855519db1?auto=format&fit=crop&w=600&q=80",
-        "BEACH_TENNIS": "https://images.unsplash.com/photo-1595435934249-5df7ed86e1c0?auto=format&fit=crop&w=600&q=80",
-        "VOLLEYBALL": "https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&w=600&q=80",
-        "FUTSAL": "https://images.unsplash.com/photo-1574629810360-7efbbe195018?auto=format&fit=crop&w=600&q=80",
-    }
-
     for court in venue.courts:
         if not court.is_active:
             continue
@@ -170,8 +167,8 @@ async def get_venue_schedule(
             time_label = slot_info["time_label"]
 
             # Checagem real de sobreposição de intervalo para reservas e bloqueios
-            is_booked = any(b.start_time < slot_end and b.end_time > slot_start for b in court_bookings)
-            is_blocked = any(bk.start_time < slot_end and bk.end_time > slot_start for bk in court_blocks)
+            is_booked = any(_as_utc(b.start_time) < slot_end and _as_utc(b.end_time) > slot_start for b in court_bookings)
+            is_blocked = any(_as_utc(bk.start_time) < slot_end and _as_utc(bk.end_time) > slot_start for bk in court_blocks)
             is_unavailable = is_booked or is_blocked
 
             # Dinâmica de preços: aplica desconto personalizado do admin se houver, ou regras padrão
@@ -350,8 +347,8 @@ async def get_court_slots(
         slot_start = slot_info["start_time"]
         slot_end = slot_info["end_time"]
 
-        is_booked = any(b.start_time < slot_end and b.end_time > slot_start for b in booked_slots)
-        is_blocked = any(bk.start_time < slot_end and bk.end_time > slot_start for bk in court_blocks)
+        is_booked = any(_as_utc(b.start_time) < slot_end and _as_utc(b.end_time) > slot_start for b in booked_slots)
+        is_blocked = any(_as_utc(bk.start_time) < slot_end and _as_utc(bk.end_time) > slot_start for bk in court_blocks)
         is_avail = not (is_booked or is_blocked)
 
         slots.append(

@@ -22,20 +22,14 @@ import {
   Check
 } from "lucide-react";
 import { api, ArenaRequestSubmitResponse } from "@/lib/api";
-import { OFFICIAL_SUPPORT_PHONE_RAW } from "@/lib/utils";
+import { OFFICIAL_SUPPORT_PHONE_RAW, STANDARD_SPORT_OPTIONS } from "@/lib/utils";
 import { ArenaGoLogo } from "@/components/ArenaGoLogo";
 
-const AVAILABLE_MODALITIES = [
-  { id: "BEACH_TENNIS", label: "Beach Tennis", icon: "🎾" },
-  { id: "FUTEVOLEI", label: "Futevôlei", icon: "⚽" },
-  { id: "VOLEI_PRAIA", label: "Vôlei de Praia", icon: "🏐" },
-  { id: "SOCIETY", label: "Futebol Society", icon: "🥅" },
-  { id: "FUTSAL", label: "Futsal", icon: "👟" },
-  { id: "PADEL", label: "Padel", icon: "🏸" },
-  { id: "TENIS", label: "Tênis", icon: "🎾" },
-  { id: "BASQUETE", label: "Basquete / 3x3", icon: "🏀" },
-  { id: "PICKLEBALL", label: "Pickleball", icon: "🏓" },
-];
+const AVAILABLE_MODALITIES = STANDARD_SPORT_OPTIONS.map((opt) => ({
+  id: opt.value,
+  label: opt.label,
+  icon: opt.icon,
+}));
 
 export default function CadastrarArenaPage() {
   const [formData, setFormData] = useState({
@@ -52,7 +46,7 @@ export default function CadastrarArenaPage() {
     city: "Manaus",
     state: "AM",
     postal_code: "",
-    sports_modalities: ["BEACH_TENNIS", "FUTEVOLEI"] as string[],
+    sports_modalities: ["FOOTBALL", "FOOTVOLLEY"] as string[],
     court_count: 2,
     operating_hours_description: "Segunda a Domingo, das 07:00 às 23:00",
     description: "",

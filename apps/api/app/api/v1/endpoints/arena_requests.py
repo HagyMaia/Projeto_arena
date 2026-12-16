@@ -409,8 +409,9 @@ async def approve_arena_request(
     initial_court = Court(
         venue_id=venue.id,
         name="Quadra 01",
-        sport_type="BEACH_TENNIS",
-        surface="SAND",
+        sport_type="FOOTBALL",
+        sport_types="FOOTBALL",
+        surface="SYNTHETIC_GRASS",
         is_indoor=False,
         default_hourly_rate=Decimal("0.00"),
         discount_percentage=Decimal("0.00"),

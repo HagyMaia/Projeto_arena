@@ -1,9 +1,16 @@
 from decimal import Decimal
+import io
 import pytest
 from httpx import ASGITransport, AsyncClient
+from PIL import Image
+from sqlalchemy import select
 
+from app.core.database import AsyncSessionLocal
+from app.core.security import create_access_token
 from app.main import app
-from app.models.venue import Court, CourtImage
+from app.models.organization import OrganizationMember
+from app.models.user import User
+from app.models.venue import Court, CourtImage, Venue
 from app.schemas.venue import CourtResponse, parse_court_sport_types
 
 
@@ -80,3 +87,89 @@ async def test_public_venues_list_detail_schedule_and_404():
         # Arena inexistente deve retornar 404 (não 500)
         res_404 = await client.get("/api/v1/venues/arena-que-nao-existe-99999")
         assert res_404.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_manager_can_replace_cover_image_and_new_court_modalities():
+    async with AsyncSessionLocal() as session:
+        mgr_res = await session.execute(select(User).where(User.role == "MANAGER").limit(1))
+        manager = mgr_res.scalar_one()
+        mem_res = await session.execute(
+            select(OrganizationMember).where(OrganizationMember.user_id == manager.id).limit(1)
+        )
+        membership = mem_res.scalar_one()
+        venue_res = await session.execute(
+            select(Venue).where(
+                Venue.organization_id == membership.organization_id,
+                Venue.is_deleted.is_(False),
+            ).limit(1)
+        )
+        venue = venue_res.scalar_one()
+        original_cover = venue.cover_image_url
+
+    token = create_access_token(subject=manager.id, role="MANAGER")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Gerar imagem PNG válida em memória
+    img = Image.new("RGB", (64, 64), color=(16, 185, 129))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Substituir capa via upload oficial
+        up_resp = await client.post(
+            "/api/v1/media/upload",
+            headers=headers,
+            data={"asset_type": "COVER", "venue_id": venue.id},
+            files={"file": ("nova_capa.png", buf.getvalue(), "image/png")},
+        )
+        assert up_resp.status_code == 200, up_resp.text
+        new_url = up_resp.json()["url"]
+        assert new_url.startswith("/api/v1/media/")
+
+        # 2. Mídia pública deve responder 200 WebP e venue público deve refletir nova capa
+        media_resp = await client.get(new_url)
+        assert media_resp.status_code == 200
+        assert media_resp.headers["content-type"] == "image/webp"
+
+        venue_detail = await client.get(f"/api/v1/venues/{venue.slug}")
+        assert venue_detail.status_code == 200
+        assert venue_detail.json()["cover_image_url"] == new_url
+
+        # 3. Nova quadra rejeita modalidade fora do padrão e aceita Futebol/Vôlei de Areia/Futevôlei
+        bad_court = await client.post(
+            "/api/v1/manager/venues/current/courts",
+            headers=headers,
+            json={
+                "name": "Quadra Inválida",
+                "sport_type": "PADEL",
+                "sport_types": ["PADEL"],
+                "surface": "SYNTHETIC_GRASS",
+                "default_hourly_rate": 100,
+            },
+        )
+        assert bad_court.status_code == 400
+
+        ok_court = await client.post(
+            "/api/v1/manager/venues/current/courts",
+            headers=headers,
+            json={
+                "name": "Quadra Areia Padrão",
+                "sport_type": "SAND_VOLLEYBALL",
+                "sport_types": ["SAND_VOLLEYBALL", "FOOTVOLLEY"],
+                "surface": "SAND",
+                "default_hourly_rate": 110,
+            },
+        )
+        assert ok_court.status_code == 200, ok_court.text
+        created_court_id = ok_court.json()["court"]["id"]
+
+        # Limpeza da quadra e restauração da capa original no banco isolado
+        await client.delete(f"/api/v1/manager/venues/current/courts/{created_court_id}", headers=headers)
+        await client.put(
+            "/api/v1/manager/venues/current",
+            headers=headers,
+            json={"cover_image_url": original_cover or ""},
+        )

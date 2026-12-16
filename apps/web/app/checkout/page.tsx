@@ -34,6 +34,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { BookingEmailModal } from "@/components/BookingEmailModal";
 import { ArenaGoLogo } from "@/components/ArenaGoLogo";
+import { SafeImage } from "@/components/SafeImage";
 import { triggerGoogleSignIn, getGoogleClientId } from "@/lib/googleAuth";
 
 
@@ -1023,26 +1024,22 @@ function CheckoutContent() {
 
                   {/* Local & Quadra com Imagem Real e Logo da Arena */}
                   <div className="py-2 border-b border-slate-100 dark:border-slate-800 flex gap-3 items-center">
-                    {activeIntent.court.image_url ? (
-                      <img
+                    <div className="w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700 bg-slate-900">
+                      <SafeImage
                         src={activeIntent.court.image_url}
                         alt={activeIntent.court.name}
-                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                        variant="court"
+                        compact
+                        className="w-full h-full object-cover"
                       />
-                    ) : (
-                      <div className="w-14 h-14 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 text-emerald-500 border border-slate-200 dark:border-slate-700">
-                        <Building2 className="w-6 h-6 opacity-70" />
-                      </div>
-                    )}
+                    </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        {activeIntent.venue.logo_url && (
-                          <img
-                            src={activeIntent.venue.logo_url}
-                            alt={activeIntent.venue.name}
-                            className="w-4 h-4 rounded-full object-cover shrink-0"
-                          />
-                        )}
+                        <SafeImage
+                          src={activeIntent.venue.logo_url}
+                          alt={activeIntent.venue.name}
+                          className="w-4 h-4 rounded-full object-cover shrink-0"
+                        />
                         <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate">{activeIntent.venue.name}</span>
                       </div>
                       <span className="font-bold text-emerald-600 dark:text-emerald-400 block text-xs mt-0.5 truncate">
@@ -1577,9 +1574,7 @@ function CheckoutContent() {
               <div className="flex justify-between items-center">
                 <span className="text-slate-500 dark:text-slate-400">Local:</span>
                 <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
-                  {activeIntent.venue.logo_url && (
-                    <img src={activeIntent.venue.logo_url} alt="" className="w-4 h-4 rounded-full object-cover shrink-0" />
-                  )}
+                  <SafeImage src={activeIntent.venue.logo_url} alt="" className="w-4 h-4 rounded-full object-cover shrink-0" />
                   <span>{activeIntent.venue.name}</span>
                 </div>
               </div>

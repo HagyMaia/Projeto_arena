@@ -54,6 +54,7 @@ import { formatWhatsAppUrl, formatCurrency, translateSportType, translateSurface
 import { ThemeToggle } from "@/components/ThemeToggle";
 import MinhaArenaSettings from "@/components/MinhaArenaSettings";
 import ManagerAnalyticsDashboard from "@/components/ManagerAnalyticsDashboard";
+import { SafeImage } from "@/components/SafeImage";
 
 const SECTORS_LIST = [
   "Reservas",
@@ -600,20 +601,16 @@ export default function ManagerDashboardPage() {
         <div className="max-w-7xl mx-auto relative z-10">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
             <div className="flex items-center gap-4">
-              {currentVenue?.logo_url ? (
-                <div className="relative shrink-0">
-                  <img
-                    src={currentVenue.logo_url}
-                    alt={currentVenueName}
-                    className="w-14 h-14 rounded-2xl object-cover bg-white/10 p-1 border-2 border-emerald-500/40 shadow-lg shadow-emerald-500/10"
-                  />
-                  <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-slate-900" title="Identidade Visual Ativa" />
-                </div>
-              ) : (
-                <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border-2 border-dashed border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-                  <Building className="w-7 h-7" />
-                </div>
-              )}
+              <SafeImage
+                src={currentVenue?.logo_url}
+                alt={currentVenueName}
+                className="w-14 h-14 rounded-2xl object-cover bg-white/10 p-1 border-2 border-emerald-500/40 shadow-lg shadow-emerald-500/10 shrink-0"
+                fallback={
+                  <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border-2 border-dashed border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                    <Building className="w-7 h-7" />
+                  </div>
+                }
+              />
               <div>
                 <div className="flex items-center gap-2">
                   <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-bold uppercase tracking-wider border border-emerald-500/30">
@@ -1170,7 +1167,7 @@ export default function ManagerDashboardPage() {
 
                         {contact.custom_message && (
                           <div className="mt-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 text-[11px] text-slate-600 dark:text-slate-300 italic line-clamp-2">
-                            "{contact.custom_message}"
+                            &ldquo;{contact.custom_message}&rdquo;
                           </div>
                         )}
                       </div>
@@ -1737,7 +1734,10 @@ export default function ManagerDashboardPage() {
 
       {/* ABA MINHA ARENA & CONFIGURAÇÕES (10 Abas Organizadas V5) */}
       {activeTab === "settings" && (
-        <MinhaArenaSettings />
+        <MinhaArenaSettings
+          venueId={selectedVenueId || currentVenue?.id}
+          onVenueUpdated={() => loadData()}
+        />
       )}
 
       {/* MODAL: ADICIONAR / EDITAR CONTATO DE WHATSAPP */}
