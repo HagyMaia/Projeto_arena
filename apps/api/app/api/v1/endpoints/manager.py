@@ -33,6 +33,7 @@ from app.schemas.venue import (
     WhatsAppContactCreate,
     WhatsAppContactResponse,
     WhatsAppContactUpdate,
+    parse_court_sport_types,
 )
 
 router = APIRouter(prefix="/manager", tags=["Painel do Gestor da Arena"])
@@ -1010,13 +1011,7 @@ async def list_current_courts(
         img_urls = [img.image_url for img in sorted_imgs]
         primary_url = sorted_imgs[0].image_url if sorted_imgs else None
         
-        c_sport_types = (
-            [s.strip() for s in c.sport_types.split(",") if s.strip()]
-            if getattr(c, "sport_types", None)
-            else [c.sport_type]
-        )
-        if not c_sport_types:
-            c_sport_types = [c.sport_type]
+        c_sport_types = parse_court_sport_types(c.sport_type, getattr(c, "sport_types", None))
 
         court_images_list = [
             {

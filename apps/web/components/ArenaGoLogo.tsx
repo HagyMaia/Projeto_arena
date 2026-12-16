@@ -21,10 +21,10 @@ export interface ArenaGoLogoProps {
    */
   size?: "xs" | "sm" | "md" | "lg" | "xl";
   /**
-   * Tema de contraste da tipografia:
-   * - "auto": Adapta automaticamente conforme classes dark/light
-   * - "light": Para fundos escuros (texto branco / esmeralda)
-   * - "dark": Para fundos claros (texto azul-marinho #0F172A / esmeralda)
+   * Tema de contraste da superfície onde o logo é renderizado:
+   * - "auto": Adapta automaticamente conforme classes dark/light (fundo claro no light, escuro no dark)
+   * - "dark": Para fundos escuros (texto branco / esmeralda brilhante)
+   * - "light": Para fundos claros (texto azul-marinho #0F172A / esmeralda)
    */
   theme?: "auto" | "light" | "dark";
   /**
@@ -50,11 +50,11 @@ export interface ArenaGoLogoProps {
 }
 
 const SIZE_CONFIGS = {
-  xs: { iconSize: 24, fontSize: "text-base", badgeSize: "text-[9px] px-1 py-0.2", subSize: "text-[9px]" },
-  sm: { iconSize: 32, fontSize: "text-lg", badgeSize: "text-[9px] px-1.5 py-0.5", subSize: "text-[10px]" },
-  md: { iconSize: 40, fontSize: "text-xl", badgeSize: "text-[10px] px-2 py-0.5", subSize: "text-[11px]" },
-  lg: { iconSize: 48, fontSize: "text-2xl", badgeSize: "text-[11px] px-2 py-0.5", subSize: "text-xs" },
-  xl: { iconSize: 60, fontSize: "text-3xl", badgeSize: "text-xs px-2.5 py-1", subSize: "text-xs sm:text-sm" },
+  xs: { iconSize: 24, iconClass: "w-6 h-6", fontSize: "text-base", badgeSize: "text-[9px] px-1 py-0.5", subSize: "text-[9px]" },
+  sm: { iconSize: 32, iconClass: "w-8 h-8", fontSize: "text-lg", badgeSize: "text-[9px] px-1.5 py-0.5", subSize: "text-[10px]" },
+  md: { iconSize: 40, iconClass: "w-8 h-8 sm:w-10 sm:h-10", fontSize: "text-lg sm:text-xl", badgeSize: "text-[9px] sm:text-[10px] px-1.5 sm:px-2 py-0.5", subSize: "text-[11px]" },
+  lg: { iconSize: 48, iconClass: "w-10 h-10 sm:w-12 sm:h-12", fontSize: "text-2xl", badgeSize: "text-[11px] px-2 py-0.5", subSize: "text-xs" },
+  xl: { iconSize: 60, iconClass: "w-14 h-14 sm:w-[60px] sm:h-[60px]", fontSize: "text-3xl", badgeSize: "text-xs px-2.5 py-1", subSize: "text-xs sm:text-sm" },
 };
 
 /**
@@ -160,57 +160,63 @@ export function ArenaGoLogo({
   theme = "auto",
   badge,
   subtitle,
+  showSubtitle,
   href,
   className = "",
 }: ArenaGoLogoProps) {
   const config = SIZE_CONFIGS[size] || SIZE_CONFIGS.md;
 
-  // Determinar cores da tipografia conforme o tema
+  // Determinar cores da tipografia conforme a superfície/tema de contraste
   let arenaTextColor = "text-[#0F172A] dark:text-white";
+  let goTextClasses = "text-sports-gradient";
   let subtitleColor = "text-slate-500 dark:text-slate-400";
   let badgeClasses = "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80";
 
-  if (theme === "light") {
+  if (theme === "dark") {
+    // Superfície escura (#0F172A): texto principal branco e "Go" em verde esmeralda luminoso
     arenaTextColor = "text-white";
+    goTextClasses = "bg-gradient-to-br from-emerald-400 via-emerald-300 to-teal-300 bg-clip-text text-transparent inline-block";
     subtitleColor = "text-slate-300";
     badgeClasses = "bg-emerald-950/80 text-emerald-300 border border-emerald-800";
-  } else if (theme === "dark") {
+  } else if (theme === "light") {
+    // Superfície clara: texto principal azul-marinho e "Go" em esmeralda escuro
     arenaTextColor = "text-[#0F172A]";
+    goTextClasses = "bg-gradient-to-br from-emerald-700 via-emerald-600 to-emerald-500 bg-clip-text text-transparent inline-block";
     subtitleColor = "text-slate-600";
     badgeClasses = "bg-emerald-100 text-emerald-800 border border-emerald-200";
   }
 
+  const shouldShowSubtitle = Boolean(subtitle) && showSubtitle !== false;
   const defaultSubtitleText = typeof subtitle === "string" ? subtitle : "Sua próxima partida a um clique.";
 
   const content = (
-    <div className={`inline-flex items-center gap-2.5 group select-none ${className}`}>
+    <div className={`inline-flex items-center gap-2 sm:gap-2.5 group select-none shrink-0 min-w-0 ${className}`}>
       {/* Símbolo da Marca */}
       {variant !== "wordmark" && (
         <div className="relative group-hover:scale-105 transition-transform duration-200 shrink-0">
-          <ArenaGoMark size={config.iconSize} />
+          <ArenaGoMark size={config.iconSize} className={config.iconClass} />
         </div>
       )}
 
       {/* Wordmark Tipográfico & Metadados */}
       {variant !== "mark" && (
-        <div className="flex flex-col justify-center">
-          <div className="flex items-center gap-2 leading-none">
-            <span className={`font-black ${config.fontSize} tracking-tight ${arenaTextColor} transition-colors`}>
-              Arena
-              <span className="text-sports-gradient ml-[0.5px]">Go</span>
+        <div className="flex flex-col justify-center min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 leading-none whitespace-nowrap">
+            <span className={`font-black ${config.fontSize} tracking-tight ${arenaTextColor} transition-colors whitespace-nowrap`}>
+              Arena<span className={`${goTextClasses} ml-[0.5px]`}>Go</span>
             </span>
 
             {badge && (
               <span
-                className={`font-extrabold uppercase tracking-wider rounded-md ${config.badgeSize} ${badgeClasses} shadow-xs`}
+                className={`font-extrabold uppercase tracking-wider rounded-md ${config.badgeSize} ${badgeClasses} shadow-xs shrink-0`}
               >
                 {badge}
               </span>
             )}
           </div>
 
-          {subtitle && (
-            <p className={`${config.subSize} font-medium ${subtitleColor} mt-1 leading-tight hidden sm:block`}>
+          {shouldShowSubtitle && (
+            <p className={`${config.subSize} font-medium ${subtitleColor} mt-1 leading-tight hidden sm:block truncate`}>
               {defaultSubtitleText}
             </p>
           )}
@@ -221,7 +227,7 @@ export function ArenaGoLogo({
 
   if (href) {
     return (
-      <Link href={href} className="inline-flex items-center focus:outline-hidden" title="ArenaGo">
+      <Link href={href} className="inline-flex items-center shrink-0 focus:outline-hidden" title="ArenaGo">
         {content}
       </Link>
     );

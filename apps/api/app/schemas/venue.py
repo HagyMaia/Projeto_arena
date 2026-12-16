@@ -1,7 +1,22 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import List, Optional
-from pydantic import BaseModel, ConfigDict
+from typing import Any, List, Optional
+from pydantic import BaseModel, ConfigDict, model_validator
+
+
+def parse_court_sport_types(sport_type: Optional[str], sport_types_raw: Any) -> List[str]:
+    """Normaliza a lista de modalidades da quadra preservando registros históricos."""
+    if isinstance(sport_types_raw, list):
+        parsed = [str(s).strip() for s in sport_types_raw if str(s).strip()]
+    elif isinstance(sport_types_raw, str):
+        parsed = [s.strip() for s in sport_types_raw.split(",") if s.strip()]
+    else:
+        parsed = []
+
+    # Preserva sport_type histórico quando sport_types contém apenas o DEFAULT 'FOOTBALL' da migração
+    if sport_type and (not parsed or (parsed == ["FOOTBALL"] and sport_type.upper() != "FOOTBALL")):
+        return [sport_type]
+    return parsed or ([sport_type] if sport_type else ["FOOTBALL"])
 
 
 class CourtBase(BaseModel):
@@ -37,6 +52,63 @@ class CourtResponse(CourtBase):
     images: List[str] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_orm_court(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            normalized = dict(data)
+            normalized["sport_types"] = parse_court_sport_types(
+                normalized.get("sport_type"), normalized.get("sport_types")
+            )
+            return normalized
+
+        # Objeto ORM SQLAlchemy Court: extrai atributos carregados sem disparar lazy-load em async
+        from sqlalchemy import inspect as sa_inspect
+        from sqlalchemy.exc import NoInspectionAvailable
+
+        unloaded = set()
+        try:
+            unloaded = sa_inspect(data).unloaded
+        except NoInspectionAvailable:
+            pass
+
+        raw_images = [] if "images" in unloaded else (getattr(data, "images", None) or [])
+        sorted_imgs = sorted(
+            raw_images,
+            key=lambda img: (
+                not bool(getattr(img, "is_primary", False)),
+                getattr(img, "sort_order", 0) or 0,
+            ),
+        )
+        img_urls = [
+            img if isinstance(img, str) else getattr(img, "image_url", "")
+            for img in sorted_imgs
+        ]
+        img_urls = [u for u in img_urls if u]
+
+        primary_url = getattr(data, "primary_image_url", None) or (img_urls[0] if img_urls else None)
+        image_url = getattr(data, "image_url", None) or primary_url
+
+        return {
+            "id": data.id,
+            "venue_id": data.venue_id,
+            "name": data.name,
+            "sport_type": data.sport_type,
+            "sport_types": parse_court_sport_types(
+                data.sport_type, getattr(data, "sport_types", None)
+            ),
+            "surface": data.surface,
+            "is_indoor": data.is_indoor,
+            "default_hourly_rate": data.default_hourly_rate,
+            "discount_percentage": data.discount_percentage,
+            "promo_badge": data.promo_badge,
+            "promo_subtext": data.promo_subtext,
+            "is_active": data.is_active,
+            "image_url": image_url,
+            "primary_image_url": primary_url,
+            "images": img_urls,
+        }
 
 
 class VenueBase(BaseModel):

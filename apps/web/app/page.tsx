@@ -379,10 +379,10 @@ export default function PlayerMarketplacePage() {
           BARRA DE NAVEGAÇÃO PRINCIPAL (HEADER DO PORTAL DO JOGADOR)
       ======================================================== */}
       <header className="sticky top-0 z-40 bg-gradient-to-r from-[#0F172A] via-[#132238] to-[#0F172A] border-b border-slate-800 text-white shadow-lg">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
           
           {/* Logo ArenaGo + Botão Conheça o ArenaGo */}
-          <div className="flex items-center gap-4 sm:gap-6">
+          <div className="flex items-center gap-3 sm:gap-6 min-w-0 shrink-0">
             <ArenaGoLogo href="/" size="md" theme="dark" showSubtitle={false} />
 
             {/* Botão "Conheça o ArenaGo" abrindo a página institucional completa */}
@@ -396,7 +396,7 @@ export default function PlayerMarketplacePage() {
           </div>
 
           {/* Área de Usuário & Ações Rápidas */}
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-1 sm:gap-3 shrink-0">
             
             <ThemeToggle />
 
@@ -404,9 +404,9 @@ export default function PlayerMarketplacePage() {
             <Link
               href="/player"
               title="Minhas Reservas"
-              className="p-2 rounded-xl bg-slate-800/70 hover:bg-slate-700 border border-slate-700/60 text-slate-200 hover:text-emerald-400 transition relative"
+              className="p-1.5 sm:p-2 rounded-xl bg-slate-800/70 hover:bg-slate-700 border border-slate-700/60 text-slate-200 hover:text-emerald-400 transition relative"
             >
-              <CalendarIcon className="w-5 h-5" />
+              <CalendarIcon className="w-4 h-4 sm:w-5 sm:h-5" />
               {nextBooking && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-[#0F172A]" />
               )}
@@ -418,9 +418,9 @@ export default function PlayerMarketplacePage() {
               target="_blank"
               rel="noopener noreferrer"
               title="Atendimento e Suporte WhatsApp"
-              className="p-2 rounded-xl bg-slate-800/70 hover:bg-slate-700 border border-slate-700/60 text-slate-200 hover:text-teal-400 transition"
+              className="p-1.5 sm:p-2 rounded-xl bg-slate-800/70 hover:bg-slate-700 border border-slate-700/60 text-slate-200 hover:text-emerald-400 transition"
             >
-              <MessageCircle className="w-5 h-5" />
+              <MessageCircle className="w-4 h-4 sm:w-5 sm:h-5" />
             </a>
 
             {/* Usuário Autenticado vs Visitante */}
@@ -494,16 +494,16 @@ export default function PlayerMarketplacePage() {
 
                 <Link
                   href="/cadastrar-arena"
-                  className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#ff7043]/30 bg-[#ff7043]/10 hover:bg-[#ff7043]/20 text-xs font-semibold text-[#f4511e] dark:text-[#ff7043] transition"
+                  className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-300 transition"
                   title="Cadastre sua arena no ArenaGo"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#ff7043]" />
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Cadastre sua Arena</span>
                 </Link>
 
                 <Link
                   href="/login"
-                  className="px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md transition"
+                  className="px-2.5 sm:px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md transition whitespace-nowrap"
                 >
                   Entrar
                 </Link>
@@ -552,7 +552,7 @@ export default function PlayerMarketplacePage() {
                   onClick={() => setCityDropdownOpen(!cityDropdownOpen)}
                   className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer"
                 >
-                  <MapPin className="w-3.5 h-3.5 text-coral-500 text-[#ff7043]" />
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span>{selectedCity}</span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                 </button>
@@ -737,7 +737,7 @@ export default function PlayerMarketplacePage() {
 
                       {/* Botão / Seta Direita para Abrir Agenda */}
                       <div className="pl-2 shrink-0">
-                        <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 group-hover:bg-[#ff7043] group-hover:text-white text-slate-400 flex items-center justify-center transition-all duration-200">
+                        <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 group-hover:bg-emerald-600 group-hover:text-white text-slate-400 flex items-center justify-center transition-all duration-200">
                           <ChevronRight className="w-5 h-5 stroke-[2.5]" />
                         </div>
                       </div>
@@ -750,7 +750,7 @@ export default function PlayerMarketplacePage() {
             {/* Banner Inferior de Indicação (como no Agendei Quadras) */}
             <div className="mt-8 p-4 sm:p-5 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#ff7043]/15 text-[#ff7043] flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <Share2 className="w-5 h-5" />
                 </div>
                 <div>
@@ -774,9 +774,9 @@ export default function PlayerMarketplacePage() {
             </div>
 
             {/* Banner Cadastre sua Arena (Gestores & Complexos) */}
-            <div className="mt-4 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-950/20 via-slate-900/10 to-[#ff7043]/10 border border-emerald-500/20 dark:border-emerald-500/30 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="mt-4 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-950/20 via-slate-900/10 to-emerald-500/10 border border-emerald-500/20 dark:border-emerald-500/30 flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-600 to-[#ff7043] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-500 text-white flex items-center justify-center shrink-0 shadow-xs">
                   <Building2 className="w-5 h-5" />
                 </div>
                 <div>

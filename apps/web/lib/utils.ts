@@ -43,6 +43,7 @@ export function translateSportType(sport?: string | null): string {
     FUTEVOLEI: "Futevôlei",
     FUTEBOLEI: "Futevôlei",
     BEACH_TENNIS: "Beach Tennis",
+    BEACH_TENNIS_E_VOLEI: "Beach Tennis e Vôlei",
     PADEL: "Padel",
     TENNIS: "Tênis",
     TENIS: "Tênis",
@@ -52,7 +53,12 @@ export function translateSportType(sport?: string | null): string {
     HANDBALL: "Handebol",
     AREIA: "Esportes de Areia",
   };
-  return map[normalized] || sport.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return (
+    map[normalized] ||
+    sport
+      .replace(/_/g, " ")
+      .replace(/(^|\s)([a-zA-ZÀ-ÿ])/g, (_, sep, ch) => `${sep}${ch.toUpperCase()}`)
+  );
 }
 
 /**

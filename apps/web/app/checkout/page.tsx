@@ -629,10 +629,10 @@ function CheckoutContent() {
 
       {/* Top Header Marinho com Verde-Esmeralda */}
       <header className="bg-[#0F172A] text-white shadow-md relative z-30 border-b border-slate-800">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
           <ArenaGoLogo href="/" size="md" theme="dark" showSubtitle={false} />
 
-          <div className="flex items-center gap-3 sm:gap-4 text-sm">
+          <div className="flex items-center gap-2 sm:gap-4 text-sm shrink-0">
             <ThemeToggle />
 
             <span className="hidden sm:inline text-xs sm:text-sm font-medium text-slate-300">
@@ -1632,7 +1632,7 @@ function CheckoutContent() {
               <button
                 type="button"
                 onClick={() => setEmailModalOpen(true)}
-                className="w-full bg-[#ff5722] hover:bg-[#f4511e] text-white font-bold py-3 px-4 rounded-xl text-center flex items-center justify-center gap-2 text-xs shadow-md transition-all hover:scale-101 cursor-pointer"
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-4 rounded-xl text-center flex items-center justify-center gap-2 text-xs shadow-md transition-all hover:scale-101 cursor-pointer"
               >
                 <Mail className="w-4 h-4" />
                 <span>Visualizar E-mail de Confirmação (#RESERVOUJOGOU)</span>

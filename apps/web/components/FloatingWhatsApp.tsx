@@ -61,7 +61,7 @@ export function FloatingWhatsApp({ venueIdOrSlug, venueName }: FloatingWhatsAppP
   };
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">
+    <div className="fixed bottom-20 right-4 md:bottom-6 md:right-6 z-50 flex flex-col items-end">
       {/* Popover de Contatos por Setor */}
       {isOpen && (
         <div className="mb-3 w-80 sm:w-96 rounded-2xl bg-white dark:bg-[#0F172A] p-5 shadow-2xl border border-slate-200 dark:border-slate-800 animate-in fade-in slide-in-from-bottom-5 duration-200">

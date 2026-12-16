@@ -75,7 +75,7 @@ Status: CONFIRMADO ✅`;
             <span className="w-3 h-3 rounded-full bg-amber-500 inline-block" />
             <span className="w-3 h-3 rounded-full bg-emerald-500 inline-block" />
             <span className="ml-2 text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 truncate">
-              <Mail className="w-3.5 h-3.5 text-[#ff5722]" />
+              <Mail className="w-3.5 h-3.5 text-emerald-600" />
               <span>Horário Confirmado - ARENAGO » Caixa de entrada</span>
             </span>
           </div>
@@ -120,13 +120,13 @@ Status: CONFIRMADO ✅`;
             {/* Top Calendar Box */}
             <div className="text-center pt-5 pb-3">
               <div className="inline-block w-14 h-12 bg-slate-50 border-2 border-slate-300 rounded-xl text-center pt-1 shadow-xs">
-                <span className="text-[9px] font-black text-[#ff5722] tracking-wider uppercase block leading-none">arenago</span>
+                <span className="text-[9px] font-black text-emerald-600 tracking-wider uppercase block leading-none">arenago</span>
                 <span className="text-base block mt-0.5">⚽</span>
               </div>
             </div>
 
-            {/* Banner Laranja de Confirmação */}
-            <div className="bg-gradient-to-r from-[#ff5722] to-[#f4511e] text-white text-center py-3.5 px-4 font-black text-lg tracking-wide uppercase shadow-xs">
+            {/* Banner Verde Esmeralda de Confirmação */}
+            <div className="bg-gradient-to-r from-emerald-600 to-emerald-500 text-white text-center py-3.5 px-4 font-black text-lg tracking-wide uppercase shadow-xs">
               HORÁRIO CONFIRMADO! ✅
             </div>
 
@@ -134,15 +134,15 @@ Status: CONFIRMADO ✅`;
             <div className="p-6 text-center">
               
               {/* Ilustração OK com Checkmark */}
-              <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-orange-50 border-4 border-orange-100 mb-4 shadow-inner">
+              <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-emerald-50 border-4 border-emerald-100 mb-4 shadow-inner">
                 <div className="relative">
-                  <CheckCircle2 className="w-14 h-14 text-[#ff5722]" />
-                  <span className="absolute -top-1 -right-1 bg-white text-[#ff5722] text-[10px] font-black px-1 rounded-full border border-[#ff5722]">OK</span>
+                  <CheckCircle2 className="w-14 h-14 text-emerald-600" />
+                  <span className="absolute -top-1 -right-1 bg-white text-emerald-600 text-[10px] font-black px-1 rounded-full border border-emerald-600">OK</span>
                 </div>
               </div>
 
               {/* Saudação ao Jogador */}
-              <h2 className="text-xl font-extrabold text-[#ea580c] mb-1">
+              <h2 className="text-xl font-extrabold text-emerald-700 mb-1">
                 OLÁ {booking.playerName}!
               </h2>
               <p className="text-xs text-slate-600 mb-5 font-medium">
@@ -179,7 +179,7 @@ Status: CONFIRMADO ✅`;
               <div className="text-[11px] text-slate-500 mb-2">
                 Siga o ArenaGo nas Redes Sociais:
               </div>
-              <div className="flex items-center justify-center gap-4 text-xs font-bold text-[#ea580c]">
+              <div className="flex items-center justify-center gap-4 text-xs font-bold text-emerald-600">
                 <a href="https://instagram.com" target="_blank" rel="noreferrer" className="hover:underline flex items-center gap-1">
                   📸 Instagram
                 </a>
@@ -189,8 +189,8 @@ Status: CONFIRMADO ✅`;
               </div>
             </div>
 
-            {/* Barra Inferior Laranja */}
-            <div className="bg-gradient-to-r from-[#ff5722] to-[#f4511e] text-white text-center py-2.5 font-black text-sm tracking-widest uppercase">
+            {/* Barra Inferior Verde Esmeralda */}
+            <div className="bg-gradient-to-r from-emerald-600 to-emerald-500 text-white text-center py-2.5 font-black text-sm tracking-widest uppercase">
               #RESERVOUJOGOU
             </div>
           </div>
@@ -247,7 +247,7 @@ Status: CONFIRMADO ✅`;
             <button
               disabled={resending}
               onClick={handleResendEmail}
-              className="py-2 px-3 bg-[#ff5722] hover:bg-[#f4511e] text-white font-bold rounded-lg text-xs shadow-xs transition flex items-center gap-1 cursor-pointer"
+              className="py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-xs transition flex items-center gap-1 cursor-pointer"
             >
               {resending ? "Enviando..." : "Enviar E-mail"}
             </button>

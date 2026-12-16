@@ -89,12 +89,12 @@ export function MobileAppGallery() {
           <div className="h-full flex flex-col justify-between bg-white text-slate-800 text-[11px] select-none font-sans">
             {/* Header da Tela do App */}
             <div className="bg-white border-b border-slate-100 px-3 pt-3 pb-2 flex items-center justify-between">
-              <div className="flex items-center gap-1 text-[#ff7043] font-bold">
+              <div className="flex items-center gap-1 text-emerald-600 font-bold">
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span className="text-slate-800 font-black text-xs">Quadra 1</span>
               </div>
               <div className="flex items-center gap-2 text-slate-400">
-                <HelpCircle className="w-3.5 h-3.5 text-[#ff7043]" />
+                <HelpCircle className="w-3.5 h-3.5 text-emerald-600" />
                 <Wallet className="w-3.5 h-3.5 text-emerald-500" />
               </div>
             </div>
@@ -125,7 +125,7 @@ export function MobileAppGallery() {
                       }}
                       className={`flex flex-col items-center py-1 px-1.5 rounded-lg transition ${
                         isSel
-                          ? "bg-[#ff7043] text-white shadow-xs font-bold scale-105"
+                          ? "bg-emerald-600 text-white shadow-xs font-bold scale-105"
                           : "hover:bg-slate-200/60 text-slate-600"
                       }`}
                     >
@@ -191,7 +191,7 @@ export function MobileAppGallery() {
                         {slot.status}
                       </span>
                       {slot.isNobre && !(isSelected || slot.type === "selected") && (
-                        <span className="text-[7.5px] text-[#ff7043] font-bold">
+                        <span className="text-[7.5px] text-emerald-600 font-bold">
                           Horário nobre 🔥
                         </span>
                       )}
@@ -201,13 +201,13 @@ export function MobileAppGallery() {
               })}
             </div>
 
-            {/* Barra Flutuante Inferior (Fiel ao print: 1 HORÁRIO SELECIONADO com botão de calendário) */}
+            {/* Barra Flutuante Inferior */}
             <div className="p-2.5 bg-white border-t border-slate-100">
-              <div className="bg-[#ff7043] hover:bg-[#ff5722] text-white rounded-2xl p-2 px-3 flex items-center justify-between shadow-md transition transform active:scale-98">
+              <div className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl p-2 px-3 flex items-center justify-between shadow-md transition transform active:scale-98">
                 <span className="font-black text-[10px] uppercase tracking-wider">
                   1 HORÁRIO SELECIONADO
                 </span>
-                <div className="w-6 h-6 rounded-full bg-white text-[#ff7043] flex items-center justify-center shadow-xs">
+                <div className="w-6 h-6 rounded-full bg-white text-emerald-600 flex items-center justify-center shadow-xs">
                   <CalendarIcon className="w-3.5 h-3.5" />
                 </div>
               </div>
@@ -222,7 +222,7 @@ export function MobileAppGallery() {
             {/* Topbar */}
             <div className="bg-white border-b border-slate-100 px-3 pt-3 pb-2 flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-slate-700 font-bold">
-                <ArrowLeft className="w-3.5 h-3.5 text-[#ff7043]" />
+                <ArrowLeft className="w-3.5 h-3.5 text-emerald-600" />
                 <span className="text-xs font-black">Centro esportivo</span>
               </div>
               <Search className="w-3.5 h-3.5 text-slate-400" />
@@ -253,7 +253,7 @@ export function MobileAppGallery() {
 
               {/* Título: 5 Quadras */}
               <div className="flex items-center justify-between px-1">
-                <span className="text-[10px] font-black uppercase text-[#ff7043] tracking-wider">
+                <span className="text-[10px] font-black uppercase text-emerald-600 tracking-wider">
                   5 QUADRAS
                 </span>
                 <span className="text-[9px] text-slate-400">Ver todas</span>
@@ -274,7 +274,7 @@ export function MobileAppGallery() {
 
                 <div>
                   <div className="flex items-center gap-1 text-[9px] text-slate-500">
-                    <MapPin className="w-3 h-3 text-[#ff7043]" />
+                    <MapPin className="w-3 h-3 text-emerald-600" />
                     <span className="truncate">AVENIDA BRASIL, 123, CENTRO</span>
                   </div>
                   <div className="text-xs font-black text-slate-800 mt-0.5">
@@ -282,7 +282,7 @@ export function MobileAppGallery() {
                   </div>
                 </div>
 
-                <div className="bg-[#ff7043] hover:bg-[#ff5722] text-white py-1.5 rounded-xl font-bold text-[10px] text-center uppercase tracking-wider shadow-xs cursor-pointer">
+                <div className="bg-emerald-600 hover:bg-emerald-700 text-white py-1.5 rounded-xl font-bold text-[10px] text-center uppercase tracking-wider shadow-xs cursor-pointer">
                   Agendar
                 </div>
               </div>
@@ -293,15 +293,15 @@ export function MobileAppGallery() {
       // TELA 2: Onboarding / Boas-vindas (Exatamente como o celular da direita no print!)
       case 2:
         return (
-          <div className="h-full flex flex-col justify-between text-white text-[11px] select-none font-sans relative overflow-hidden bg-[#ff5722]">
-            {/* Foto de Fundo Vermelha/Coral com Quadra Esportiva */}
+          <div className="h-full flex flex-col justify-between text-white text-[11px] select-none font-sans relative overflow-hidden bg-emerald-700">
+            {/* Foto de Fundo Esmeralda com Quadra Esportiva */}
             <div 
               className="absolute inset-0 bg-cover bg-center opacity-40 mix-blend-overlay"
               style={{
                 backgroundImage: `url("https://images.unsplash.com/photo-1529900748604-07564a03e7a6?auto=format&fit=crop&w=600&q=80")`
               }}
             />
-            <div className="absolute inset-0 bg-gradient-to-b from-[#ff7043]/90 via-[#ff5722]/95 to-slate-950/95" />
+            <div className="absolute inset-0 bg-gradient-to-b from-emerald-600/90 via-emerald-700/95 to-slate-950/95" />
 
             {/* Topo: Logo Arenago */}
             <div className="relative z-10 pt-8 px-4 flex flex-col items-center text-center">
@@ -311,7 +311,7 @@ export function MobileAppGallery() {
               <div className="font-black text-lg tracking-tight uppercase">
                 arenago
               </div>
-              <div className="text-[9px] font-bold text-orange-200 tracking-wider">
+              <div className="text-[9px] font-bold text-emerald-200 tracking-wider">
                 #ClicouAgendou
               </div>
             </div>
@@ -321,17 +321,17 @@ export function MobileAppGallery() {
               <p className="text-xs font-bold leading-snug">
                 Falta pouco para você começar a agendar!
               </p>
-              <p className="text-[10px] text-orange-100 mt-1">
+              <p className="text-[10px] text-emerald-100 mt-1">
                 Como deseja continuar?
               </p>
             </div>
 
             {/* Rodapé: Botões de Autenticação & Entrada */}
             <div className="relative z-10 p-4 space-y-2">
-              <div className="w-full py-2 bg-white text-[#ff7043] rounded-xl font-black text-[10px] text-center uppercase tracking-wider shadow-md hover:bg-orange-50 transition cursor-pointer">
+              <div className="w-full py-2 bg-white text-emerald-700 rounded-xl font-black text-[10px] text-center uppercase tracking-wider shadow-md hover:bg-emerald-50 transition cursor-pointer">
                 Acessar minha conta
               </div>
-              <div className="w-full py-2 bg-[#ff7043] border border-white/40 text-white rounded-xl font-black text-[10px] text-center uppercase tracking-wider shadow-md hover:bg-[#ff5722] transition cursor-pointer">
+              <div className="w-full py-2 bg-emerald-600 border border-white/40 text-white rounded-xl font-black text-[10px] text-center uppercase tracking-wider shadow-md hover:bg-emerald-500 transition cursor-pointer">
                 Criar nova conta
               </div>
               <div className="text-center pt-1">
@@ -404,7 +404,7 @@ export function MobileAppGallery() {
       style={{
         backgroundColor: "#111827",
         backgroundImage: `
-          radial-gradient(circle at 15% 25%, rgba(255, 112, 67, 0.12) 0%, transparent 45%),
+          radial-gradient(circle at 15% 25%, rgba(5, 150, 105, 0.14) 0%, transparent 45%),
           radial-gradient(circle at 85% 75%, rgba(16, 185, 129, 0.12) 0%, transparent 45%),
           url("data:image/svg+xml,%3Csvg width='80' height='80' viewBox='0 0 80 80' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='0.035' fill-rule='evenodd'%3E%3Cpath d='M20 20a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0-2a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm40 40a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0-2a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM60 16h-4v-2a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2h-4a2 2 0 0 0-2 2v4a6 6 0 0 0 5 5.9V30h-2a2 2 0 0 0 0 4h10a2 2 0 0 0 0-4h-2v-2.1a6 6 0 0 0 5-5.9v-4a2 2 0 0 0-2-2zm-2 6a4 4 0 0 1-4 4 4 4 0 0 1-4-4v-4h8v4zM16 60h4v2a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2h4a2 2 0 0 0 2-2v-4a6 6 0 0 0-5-5.9V46h2a2 2 0 0 0 0-4H19a2 2 0 0 0 0 4h2v2.1a6 6 0 0 0-5 5.9v4a2 2 0 0 0 2 2zm2-6a4 4 0 0 1 4-4 4 4 0 0 1 4 4v4h-8v-4z'/%3E%3C/g%3E%3C/svg%3E")
         `,
@@ -417,10 +417,10 @@ export function MobileAppGallery() {
         
         {/* Cabeçalho da Seção Fiel ao Print: GALERIA / CONHEÇA O APP ARENAGO */}
         <div className="text-center mb-12 sm:mb-16">
-          <span className="text-xs sm:text-sm font-black uppercase tracking-[0.25em] text-[#ff7043] block mb-2">
+          <span className="text-xs sm:text-sm font-black uppercase tracking-[0.25em] text-emerald-400 block mb-2">
             GALERIA
           </span>
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-[#ff7043] uppercase">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-emerald-400 uppercase">
             CONHEÇA O APP ARENAGO
           </h2>
           <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-lg mx-auto">
@@ -455,7 +455,7 @@ export function MobileAppGallery() {
           <div className="relative w-[280px] sm:w-[310px] lg:w-[330px] h-[540px] sm:h-[570px] lg:h-[600px] shrink-0 z-20 transform hover:scale-[1.02] transition-all duration-500 select-none">
             
             {/* Glow de ambient light atrás do celular ativo */}
-            <div className="absolute inset-0 bg-gradient-to-tr from-[#ff7043]/30 via-emerald-500/20 to-teal-500/30 rounded-full blur-3xl transform scale-110 pointer-events-none" />
+            <div className="absolute inset-0 bg-gradient-to-tr from-emerald-600/30 via-emerald-500/20 to-teal-500/30 rounded-full blur-3xl transform scale-110 pointer-events-none" />
 
             {/* Moldura Metálica Premium do Smartphone */}
             <div className="relative w-full h-full rounded-[44px] p-3 bg-gradient-to-b from-slate-700 via-slate-800 to-slate-950 border-4 border-slate-500/80 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.9)] overflow-hidden">
@@ -476,7 +476,7 @@ export function MobileAppGallery() {
             <button
               type="button"
               onClick={handlePrev}
-              className="absolute -left-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/90 hover:bg-[#ff7043] border border-slate-700 text-white flex items-center justify-center shadow-xl transition transform hover:scale-110 active:scale-95 cursor-pointer z-30"
+              className="absolute -left-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/90 hover:bg-emerald-600 border border-slate-700 text-white flex items-center justify-center shadow-xl transition transform hover:scale-110 active:scale-95 cursor-pointer z-30"
               aria-label="Tela anterior"
             >
               <ChevronLeft className="w-5 h-5" />
@@ -485,7 +485,7 @@ export function MobileAppGallery() {
             <button
               type="button"
               onClick={handleNext}
-              className="absolute -right-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/90 hover:bg-[#ff7043] border border-slate-700 text-white flex items-center justify-center shadow-xl transition transform hover:scale-110 active:scale-95 cursor-pointer z-30"
+              className="absolute -right-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-slate-900/90 hover:bg-emerald-600 border border-slate-700 text-white flex items-center justify-center shadow-xl transition transform hover:scale-110 active:scale-95 cursor-pointer z-30"
               aria-label="Próxima tela"
             >
               <ChevronRight className="w-5 h-5" />
@@ -528,7 +528,7 @@ export function MobileAppGallery() {
                   onClick={() => setActiveIndex(idx)}
                   className={`transition-all duration-300 rounded-full cursor-pointer ${
                     isActive
-                      ? "w-9 h-2.5 bg-[#ff7043] shadow-md shadow-orange-500/30"
+                      ? "w-9 h-2.5 bg-emerald-500 shadow-md shadow-emerald-500/30"
                       : "w-6 h-2 bg-slate-600/70 hover:bg-slate-500"
                   }`}
                   aria-label={`Ver tela ${screen.title}`}

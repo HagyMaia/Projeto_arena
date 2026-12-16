@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.models.booking import Booking, CourtBlock
+from app.models.media import MediaAsset
 from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
 from app.schemas.booking import SlotAvailability
 from app.services.operating_hours_service import (
@@ -21,6 +22,7 @@ from app.schemas.venue import (
     VenueResponse,
     VenueScheduleResponse,
     WhatsAppContactResponse,
+    parse_court_sport_types,
 )
 
 router = APIRouter(prefix="/venues", tags=["Marketplace de Arenas & Quadras"])
@@ -40,7 +42,7 @@ async def list_venues(
         Venue.is_published.is_(True),
         Venue.is_deleted.is_(False)
     ).options(
-        selectinload(Venue.courts)
+        selectinload(Venue.courts).selectinload(Court.images)
     )
 
     if city:
@@ -57,8 +59,10 @@ async def list_venues(
             if not c.is_active or c.id in seen_court_ids:
                 continue
             seen_court_ids.add(c.id)
-            if sport and c.sport_type.upper() != sport.upper():
-                continue
+            if sport:
+                c_sports = [s.upper() for s in parse_court_sport_types(c.sport_type, getattr(c, "sport_types", None))]
+                if sport.upper() not in c_sports:
+                    continue
             if surface and c.surface.upper() != surface.upper():
                 continue
             if is_indoor is not None and c.is_indoor != is_indoor:
@@ -108,27 +112,29 @@ async def get_venue_schedule(
     day_start = datetime.combine(target_date, time(0, 0), tzinfo=timezone.utc)
     day_end = datetime.combine(target_date, time(23, 59, 59), tzinfo=timezone.utc)
 
-    # Buscar reservas ativas de todas as quadras da arena para o dia
+    # Buscar reservas e bloqueios ativos de todas as quadras da arena para o dia
     court_ids = [c.id for c in venue.courts if c.is_active]
-    bookings_res = await db.execute(
-        select(Booking).where(
-            Booking.court_id.in_(court_ids),
-            Booking.status.in_(["PENDING", "CONFIRMED"]),
-            Booking.start_time <= day_end,
-            Booking.end_time >= day_start
+    all_bookings = []
+    all_blocks = []
+    if court_ids:
+        bookings_res = await db.execute(
+            select(Booking).where(
+                Booking.court_id.in_(court_ids),
+                Booking.status.in_(["PENDING", "CONFIRMED"]),
+                Booking.start_time <= day_end,
+                Booking.end_time >= day_start
+            )
         )
-    )
-    all_bookings = bookings_res.scalars().all()
+        all_bookings = bookings_res.scalars().all()
 
-    # Buscar bloqueios de manutenção / eventos de todas as quadras da arena para o dia
-    blocks_res = await db.execute(
-        select(CourtBlock).where(
-            CourtBlock.court_id.in_(court_ids),
-            CourtBlock.start_time <= day_end,
-            CourtBlock.end_time >= day_start
+        blocks_res = await db.execute(
+            select(CourtBlock).where(
+                CourtBlock.court_id.in_(court_ids),
+                CourtBlock.start_time <= day_end,
+                CourtBlock.end_time >= day_start
+            )
         )
-    )
-    all_blocks = blocks_res.scalars().all()
+        all_blocks = blocks_res.scalars().all()
 
     courts_schedule = []
     address_str = f"{venue.address_street}, n. {venue.address_number}, {venue.neighborhood}, {venue.city} - {venue.state}"
@@ -211,13 +217,7 @@ async def get_venue_schedule(
 
         sub_text = court.promo_subtext if (court.promo_badge or has_custom_discount) else None
 
-        c_sport_types = (
-            [s.strip() for s in court.sport_types.split(",") if s.strip()]
-            if getattr(court, "sport_types", None)
-            else [court.sport_type]
-        )
-        if not c_sport_types:
-            c_sport_types = [court.sport_type]
+        c_sport_types = parse_court_sport_types(court.sport_type, getattr(court, "sport_types", None))
 
         courts_schedule.append(
             CourtSchedule(
@@ -255,7 +255,7 @@ async def get_venue_schedule(
 async def get_venue(id_or_slug: str, db: AsyncSession = Depends(get_db)):
     query = select(Venue).where(
         (Venue.id == id_or_slug) | (Venue.slug == id_or_slug)
-    ).options(selectinload(Venue.courts))
+    ).options(selectinload(Venue.courts).selectinload(Court.images))
     
     result = await db.execute(query)
     venue = result.scalar_one_or_none()
@@ -273,6 +273,33 @@ async def get_venue(id_or_slug: str, db: AsyncSession = Depends(get_db)):
             unique_courts.append(c)
     venue.courts = unique_courts
     return venue
+
+
+@router.get("/{id_or_slug}/gallery")
+async def get_public_venue_gallery(id_or_slug: str, db: AsyncSession = Depends(get_db)):
+    """Retorna a galeria pública de fotos da arena publicada."""
+    venue_res = await db.execute(
+        select(Venue).where((Venue.id == id_or_slug) | (Venue.slug == id_or_slug))
+    )
+    venue = venue_res.scalar_one_or_none()
+    if not venue or not venue.is_active or venue.is_deleted or not venue.is_published:
+        raise HTTPException(status_code=404, detail="Arena não encontrada.")
+
+    assets_res = await db.execute(
+        select(MediaAsset)
+        .where(MediaAsset.venue_id == venue.id, MediaAsset.asset_type == "GALLERY")
+        .order_by(MediaAsset.created_at.desc())
+    )
+    assets = assets_res.scalars().all()
+    return [
+        {
+            "id": a.id,
+            "url": f"/api/v1/media/{a.id}",
+            "asset_type": a.asset_type,
+            "filename": a.filename,
+        }
+        for a in assets
+    ]
 
 
 @router.get("/courts/{court_id}/slots", response_model=List[SlotAvailability])

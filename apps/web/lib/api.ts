@@ -36,7 +36,7 @@ export interface Court {
   discount_percentage?: number;
   promo_badge?: string | null;
   promo_subtext?: string | null;
-  images?: CourtImage[];
+  images?: Array<string | CourtImage>;
   primary_image_url?: string | null;
   court_images?: CourtImageItem[];
   image_url?: string;
@@ -747,12 +747,16 @@ export const api = {
   },
 
   async getVenue(idOrSlug: string): Promise<Venue> {
-    return request<Venue>(`/venues/${idOrSlug}`);
+    return request<Venue>(`/venues/${encodeURIComponent(idOrSlug)}`);
   },
 
   async getVenueSchedule(idOrSlug: string, dateStr?: string): Promise<VenueScheduleResponse> {
     const qs = dateStr ? `?target_date=${dateStr}` : "";
-    return request<VenueScheduleResponse>(`/venues/${idOrSlug}/schedule${qs}`);
+    return request<VenueScheduleResponse>(`/venues/${encodeURIComponent(idOrSlug)}/schedule${qs}`);
+  },
+
+  async getPublicVenueGallery(idOrSlug: string): Promise<Array<{ id: string; url: string; asset_type: string }>> {
+    return request<Array<{ id: string; url: string; asset_type: string }>>(`/venues/${encodeURIComponent(idOrSlug)}/gallery`);
   },
 
   async googleLogin(credential: string) {

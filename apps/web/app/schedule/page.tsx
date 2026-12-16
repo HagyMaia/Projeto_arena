@@ -72,6 +72,20 @@ const getCourtImage = (sportType: string = "", courtName: string = ""): string =
   return SPORT_IMAGES.DEFAULT;
 };
 
+const getCourtCoverUrl = (
+  court?: Partial<Court> | null,
+  schedCourt?: { image_url?: string | null; images?: string[] } | null
+): string | undefined => {
+  if (!court) return schedCourt?.image_url || undefined;
+  const firstImg =
+    Array.isArray(court.images) && court.images.length > 0
+      ? typeof court.images[0] === "string"
+        ? court.images[0]
+        : court.images[0]?.image_url
+      : undefined;
+  return court.primary_image_url || firstImg || court.image_url || schedCourt?.image_url || undefined;
+};
+
 // Comodidades do complexo com ícones oficiais
 const VENUE_AMENITIES = [
   { icon: Droplets, title: "Vestiários Climatizados", desc: "Chuveiros quentes individuais e lockers seguros" },
@@ -94,6 +108,8 @@ function ScheduleContent() {
   const [selectedVenue, setSelectedVenue] = useState<Venue | null>(null);
   const [selectedCourtId, setSelectedCourtId] = useState<string>("ALL");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"NOT_FOUND" | "SERVER_ERROR" | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   // Abas Institucionais & Operacionais da Arena
   const [activeTab, setActiveTab] = useState<"SCHEDULE" | "ABOUT" | "CLASSES" | "EVENTS">("SCHEDULE");
@@ -108,12 +124,13 @@ function ScheduleContent() {
   const [venueGallery, setVenueGallery] = useState<string[]>([]);
 
   useEffect(() => {
-    if (selectedVenue?.id) {
-      api.listVenueGallery(selectedVenue.id)
+    const venueIdentifier = selectedVenue?.slug || selectedVenue?.id;
+    if (venueIdentifier) {
+      api.getPublicVenueGallery(venueIdentifier)
         .then(res => setVenueGallery(Array.isArray(res) ? res.map(item => item.url).filter(Boolean) : []))
         .catch(() => setVenueGallery([]));
     }
-  }, [selectedVenue?.id]);
+  }, [selectedVenue?.id, selectedVenue?.slug]);
 
   // Calendário Horizontal Responsivo: próximos 14 dias
   const datesList = useMemo(() => {
@@ -158,32 +175,54 @@ function ScheduleContent() {
   useEffect(() => {
     async function loadData() {
       setLoading(true);
+      setLoadError(null);
       try {
         const data = await api.getVenues();
-        if (data && data.length > 0) {
-          setVenues(data);
-          let found: Venue | undefined = undefined;
-          if (venueParam) {
-            found = data.find(v => v.id === venueParam || v.slug === venueParam);
-          }
-          if (!found && courtParam) {
-            found = data.find(v => v.courts && v.courts.some(c => c.id === courtParam));
-          }
-          const targetVenue = found || data[0];
-          setSelectedVenue(targetVenue);
-          if (courtParam && targetVenue.courts?.some(c => c.id === courtParam)) {
-            setSelectedCourtId(courtParam);
+        const venueList = Array.isArray(data) ? data : [];
+        setVenues(venueList);
+
+        let found: Venue | undefined = undefined;
+        if (venueParam) {
+          found = venueList.find(v => v.id === venueParam || v.slug === venueParam);
+          if (!found) {
+            try {
+              found = await api.getVenue(venueParam);
+            } catch (directErr: any) {
+              if (directErr?.status === 404) {
+                setSelectedVenue(null);
+                setLoadError("NOT_FOUND");
+                return;
+              }
+              throw directErr;
+            }
           }
         }
-      } catch (err) {
-        console.warn("Aviso ao carregar dados das arenas:", err);
+        if (!found && courtParam) {
+          found = venueList.find(v => v.courts && v.courts.some(c => c.id === courtParam));
+        }
+
+        const targetVenue = found || (!venueParam && !courtParam ? venueList[0] : undefined);
+        if (!targetVenue) {
+          setSelectedVenue(null);
+          setLoadError("NOT_FOUND");
+          return;
+        }
+
+        setSelectedVenue(targetVenue);
+        if (courtParam && targetVenue.courts?.some(c => c.id === courtParam)) {
+          setSelectedCourtId(courtParam);
+        }
+      } catch (err: any) {
+        console.warn("Erro ao carregar dados das arenas:", err);
+        setSelectedVenue(null);
+        setLoadError(err?.status === 404 ? "NOT_FOUND" : "SERVER_ERROR");
       } finally {
         setLoading(false);
       }
     }
 
     loadData();
-  }, [venueParam, courtParam]);
+  }, [venueParam, courtParam, reloadNonce]);
 
   // Carregar grade horária oficial da arena no Neon PostgreSQL
   useEffect(() => {
@@ -366,7 +405,7 @@ function ScheduleContent() {
         name: selectedSlots[0].courtName,
         sport_types: courtObj?.sport_types && courtObj.sport_types.length > 0 ? courtObj.sport_types : [courtObj?.sport_type || "FOOTBALL"],
         sport_type: courtObj?.sport_type || "FOOTBALL",
-        image_url: courtObj?.primary_image_url || (courtObj?.images && courtObj.images.length > 0 ? courtObj.images[0].image_url : courtObj?.image_url),
+        image_url: getCourtCoverUrl(courtObj, venueSchedule?.courts?.find(c => c.court_id === selectedSlots[0].courtId)),
         surface: courtObj?.surface,
       },
       date: selectedDate.dateStr,
@@ -426,16 +465,34 @@ function ScheduleContent() {
   }
 
   if (!selectedVenue) {
+    const isServerError = loadError === "SERVER_ERROR";
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-[#0B1220] flex items-center justify-center p-4">
         <div className="max-w-md w-full text-center bg-white dark:bg-slate-900 p-8 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xl">
           <Building2 className="w-12 h-12 text-slate-400 mx-auto mb-3" />
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2">Complexo Esportivo Não Encontrado</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mb-6">A arena selecionada não está disponível no momento. Explore outras arenas no marketplace.</p>
-          <Link href="/" className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full btn-coral-gradient text-xs font-bold text-white shadow-md">
-            <span>Ver Todas as Arenas</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
+            {isServerError ? "Erro ao Carregar Complexo Esportivo" : "Complexo Esportivo Não Encontrado"}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mb-6">
+            {isServerError
+              ? "Ocorreu uma instabilidade temporária ao consultar a agenda desta arena. Tente novamente em instantes."
+              : "A arena selecionada não está disponível no momento. Explore outras arenas no marketplace."}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {isServerError && (
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-white shadow-md cursor-pointer"
+              >
+                <span>Tentar Novamente</span>
+              </button>
+            )}
+            <Link href="/" className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full btn-coral-gradient text-xs font-bold text-white shadow-md">
+              <span>Ver Todas as Arenas</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -861,7 +918,8 @@ function ScheduleContent() {
             <div className="space-y-8">
               {courtsToDisplay.map((court) => {
                 const slots = getSlotsForCourt(court);
-                const courtCover = court.primary_image_url || (court.images && court.images.length > 0 ? court.images[0].image_url : court.image_url);
+                const schedCourt = venueSchedule?.courts?.find(c => c.court_id === court.id);
+                const courtCover = getCourtCoverUrl(court, schedCourt);
                 const courtSports = (court.sport_types && court.sport_types.length > 0) ? court.sport_types : [court.sport_type];
 
                 return (

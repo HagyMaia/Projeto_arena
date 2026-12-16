@@ -121,15 +121,15 @@ export default function Navbar() {
 
   if (isMinimalRoute) {
     return (
-      <div className="bg-[#0F172A] text-slate-300 text-[11px] py-1.5 px-4 border-b border-slate-800 z-50 relative flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+      <div className="bg-[#0F172A] text-slate-300 text-[11px] py-1.5 px-3 sm:px-4 border-b border-slate-800 z-50 relative flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
           <ArenaGoLogo href="/" size="xs" theme="dark" showSubtitle={false} />
           <span className="text-slate-600 hidden sm:inline">•</span>
           <span className="text-slate-400 font-medium hidden sm:inline">Checkout Seguro</span>
         </div>
 
-        <div className="flex items-center gap-3 font-medium">
+        <div className="flex items-center gap-2 sm:gap-3 font-medium shrink-0">
           {/* Suporte WhatsApp rápido no checkout */}
           <a
             href={officialSupportUrl}
@@ -332,8 +332,8 @@ export default function Navbar() {
       {/* =========================================================================
           BARRA DE NAVEGAÇÃO PRINCIPAL (Para todos, com conteúdo estritamente separado)
          ========================================================================= */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16 gap-2">
           {/* Logo Brand Oficial ArenaGo */}
           <ArenaGoLogo
             href="/"
@@ -364,7 +364,7 @@ export default function Navbar() {
             })}
           </nav>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {/* Seletor de Tema Claro / Escuro / Sistema */}
             <ThemeToggle />
 
@@ -384,10 +384,10 @@ export default function Navbar() {
               <>
                 <Link
                   href="/cadastrar-arena"
-                  className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#ff7043]/30 bg-[#ff7043]/10 hover:bg-[#ff7043]/20 text-xs font-semibold text-[#f4511e] dark:text-[#ff7043] transition"
+                  className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-400 transition"
                   title="Tem uma arena ou centro esportivo? Cadastre sua arena no ArenaGo"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#ff7043]" />
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span>Cadastre sua Arena</span>
                 </Link>
 
@@ -410,7 +410,7 @@ export default function Navbar() {
             <div className="relative" ref={dropdownRef}>
               <button
                 onClick={() => setDropdownOpen(!dropdownOpen)}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition shadow-xs cursor-pointer"
+                className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition shadow-xs cursor-pointer"
                 aria-label="Abrir menu do usuário"
               >
                 <div className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs overflow-hidden shrink-0">
@@ -567,9 +567,9 @@ export default function Navbar() {
                         <Link
                           href="/cadastrar-arena"
                           onClick={() => setDropdownOpen(false)}
-                          className="text-[11px] font-bold text-[#f4511e] dark:text-[#ff7043] hover:underline flex items-center gap-1.5 transition"
+                          className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1.5 transition"
                         >
-                          <Sparkles className="w-3.5 h-3.5 text-[#ff7043]" />
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
                           <span>Cadastre sua Arena</span>
                         </Link>
                         <Link
@@ -758,9 +758,9 @@ export default function Navbar() {
               <Link
                 href="/cadastrar-arena"
                 onClick={() => setMobileMenuOpen(false)}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-[#ff7043]/30 bg-[#ff7043]/10 hover:bg-[#ff7043]/20 text-[#f4511e] dark:text-[#ff7043] font-bold text-xs transition"
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-bold text-xs transition"
               >
-                <Sparkles className="w-4 h-4 text-[#ff7043]" />
+                <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Cadastre sua Arena</span>
               </Link>
               <Link
