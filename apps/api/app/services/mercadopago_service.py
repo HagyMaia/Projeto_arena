@@ -63,7 +63,7 @@ def _get_fernet_cipher() -> Fernet:
     """
     Deriva uma chave válida de 32 bytes URL-safe base64 a partir de ENCRYPTION_KEY ou SECRET_KEY.
     """
-    raw_key = settings.ENCRYPTION_KEY or settings.SECRET_KEY or "arenago_default_master_encryption_key_32"
+    raw_key = settings.ENCRYPTION_KEY or settings.SECRET_KEY
     key_bytes = hashlib.sha256(raw_key.encode("utf-8")).digest()
     url_safe_key = base64.urlsafe_b64encode(key_bytes)
     return Fernet(url_safe_key)
@@ -97,7 +97,7 @@ def generate_oauth_state(venue_id: str, user_id: str) -> str:
     exp = int(datetime.now(timezone.utc).timestamp()) + 900  # 15 minutos
     nonce = uuid.uuid4().hex[:8]
     payload = f"{venue_id}:{user_id}:{exp}:{nonce}"
-    secret = settings.ENCRYPTION_KEY or settings.SECRET_KEY or "arenago_state_secret_32"
+    secret = settings.ENCRYPTION_KEY or settings.SECRET_KEY
     sig = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
     return f"{payload}:{sig}"
 
@@ -120,7 +120,7 @@ def verify_oauth_state(state: str) -> Optional[Dict[str, str]]:
             logger.warning(f"OAuth state expirado: exp={exp}, now={now}")
             return None
         payload = f"{venue_id}:{user_id}:{exp_str}:{nonce}"
-        secret = settings.ENCRYPTION_KEY or settings.SECRET_KEY or "arenago_state_secret_32"
+        secret = settings.ENCRYPTION_KEY or settings.SECRET_KEY
         expected_sig = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
         if not hmac.compare_digest(sig, expected_sig):
             logger.warning("OAuth state adulterado ou assinatura inválida.")

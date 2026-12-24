@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import PUBLIC_PASSWORDS, settings
 from app.core.database import get_db
 from app.core.security import create_access_token, get_current_user_payload, get_password_hash, verify_password
 from app.models.user import User
@@ -68,6 +68,12 @@ async def login(
 
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Usuário inativo.")
+
+    if settings.is_production and form_data.password in PUBLIC_PASSWORDS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Esta senha não é mais aceita por segurança. Fale com o suporte para definir uma nova."
+        )
 
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     token = create_access_token(

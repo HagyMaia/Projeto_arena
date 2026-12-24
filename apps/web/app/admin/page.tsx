@@ -88,7 +88,7 @@ export default function SuperAdminPage() {
   const [isApproveModalOpen, setIsApproveModalOpen] = useState(false);
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [approvalHourlyRate, setApprovalHourlyRate] = useState<number>(100);
-  const [approvalPassword, setApprovalPassword] = useState<string>("ArenaGo@2026");
+  const [approvalPassword, setApprovalPassword] = useState<string>("");
   const [approvalNotes, setApprovalNotes] = useState<string>("");
   const [approvalPlanTier, setApprovalPlanTier] = useState<string>("PRO");
   const [approvalTrialDays, setApprovalTrialDays] = useState<number>(14);
@@ -194,7 +194,7 @@ export default function SuperAdminPage() {
     cover_image_url: PRESET_VENUE_IMAGES[0].url,
     owner_name: "",
     owner_email: "",
-    owner_password: "SenhaForte@2026",
+    owner_password: "",
     owner_phone: "(11) 99999-1111",
     courts: [
       {
@@ -566,7 +566,7 @@ export default function SuperAdminPage() {
   const handleOpenApproveRequest = (req: ArenaRequestItem) => {
     setSelectedRequest(req);
     setApprovalHourlyRate(100);
-    setApprovalPassword("ArenaGo@2026");
+    setApprovalPassword("");
     setApprovalPlanTier("PRO");
     setApprovalTrialDays(14);
     setApprovalCustomPrice("");
@@ -593,7 +593,7 @@ export default function SuperAdminPage() {
         custom_monthly_price: approvalCustomPrice ? Number(approvalCustomPrice) : undefined,
         custom_commission_percentage: approvalCustomCommission ? Number(approvalCustomCommission) : undefined,
         courts_hourly_rate: Number(approvalHourlyRate) || 0,
-        manager_password: approvalPassword || "ArenaGo@2026",
+        manager_password: approvalPassword || undefined,
       });
       showNotification("success", `Solicitação #${selectedRequest.request_number} aprovada com sucesso! A arena "${res.arena_name || selectedRequest.arena_name}" foi criada no plano ${approvalPlanTier} (DRAFT) para configuração pelo gestor.`);
       setIsApproveModalOpen(false);
@@ -855,7 +855,7 @@ export default function SuperAdminPage() {
         cover_image_url: PRESET_VENUE_IMAGES[0].url,
         owner_name: "",
         owner_email: "",
-        owner_password: "SenhaForte@2026",
+        owner_password: "",
         owner_phone: "(11) 99999-1111",
         courts: [
           {

@@ -1,5 +1,6 @@
 import json
 import random
+import secrets
 import re
 import string
 import urllib.parse
@@ -291,7 +292,7 @@ async def approve_arena_request(
     user_res = await db.execute(select(User).where(User.email == req.email))
     owner_user = user_res.scalar_one_or_none()
     
-    generated_password = data.manager_password or f"Arena@{random.randint(1000, 9999)}"
+    generated_password = data.manager_password or secrets.token_urlsafe(12)
     is_new_user = False
 
     if owner_user:

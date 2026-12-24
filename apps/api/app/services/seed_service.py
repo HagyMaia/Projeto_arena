@@ -4,7 +4,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import running_on_vercel, settings
 from app.core.security import get_password_hash
 from app.models.booking import Booking
 from app.models.organization import Organization, OrganizationMember
@@ -115,8 +115,8 @@ async def ensure_flexible_commercial_plans(db: AsyncSession):
 async def seed_initial_data(db: AsyncSession):
     await ensure_flexible_commercial_plans(db)
 
-    if settings.is_production:
-        logger.info("Ambiente de produção: seeding de dados e usuários demonstrativos ignorado.")
+    if settings.is_production or running_on_vercel():
+        logger.info("Ambiente publicado: seeding de dados e usuários demonstrativos ignorado.")
         return
 
     # Verificar se já existem dados

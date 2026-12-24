@@ -658,7 +658,13 @@ async def delete_venue_logical(
     }
 
 
-@router.post("/venues/{venue_id}/purge-test-bookings")
+def forbid_physical_purge() -> None:
+    """Estas rotinas apagam reservas e pagamentos sem distinguir teste de real: nunca em produção."""
+    if settings.ENVIRONMENT not in ("development", "testing") or settings.is_production:
+        raise HTTPException(403, "Exclusão física de reservas e pagamentos não é permitida neste ambiente. Use o arquivamento.")
+
+
+@router.post("/venues/{venue_id}/purge-test-bookings", dependencies=[Depends(forbid_physical_purge)])
 async def purge_venue_test_bookings(
     venue_id: str,
     payload: dict = Depends(require_roles("SUPERADMIN")),
@@ -715,7 +721,7 @@ async def purge_venue_test_bookings(
     }
 
 
-@router.post("/purge-all-test-bookings")
+@router.post("/purge-all-test-bookings", dependencies=[Depends(forbid_physical_purge)])
 async def purge_all_test_bookings(
     payload: dict = Depends(require_roles("SUPERADMIN")),
     db: AsyncSession = Depends(get_db)
