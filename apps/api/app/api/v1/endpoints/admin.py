@@ -1,3 +1,4 @@
+import logging
 import re
 import secrets
 import uuid
@@ -41,6 +42,7 @@ from app.services.plan_service import (
 from app.services.billing_service import cancel_future_invoices, stop_recurring
 
 router = APIRouter(prefix="/admin", tags=["Super Admin SaaS"])
+logger = logging.getLogger("arenago.admin")
 
 
 @router.get("/metrics")
@@ -832,6 +834,36 @@ async def change_venue_owner(
         "success": True,
         "message": f"Proprietário da arena alterado para '{new_user.full_name}' ({new_user.email}) com sucesso."
     }
+
+
+class ResetMemberPassword(BaseModel):
+    email: str
+
+
+@router.post("/venues/{venue_id}/member-password")
+async def reset_member_password(
+    venue_id: str,
+    data: ResetMemberPassword,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Senha temporária para quem não recebe e-mail. Só para a equipe da arena, nunca para outro SuperAdmin.
+    A senha aparece uma única vez e as sessões abertas da pessoa são encerradas.
+    """
+    user = await db.scalar(
+        select(User).join(OrganizationMember, OrganizationMember.user_id == User.id)
+        .join(Venue, Venue.organization_id == OrganizationMember.organization_id)
+        .where(Venue.id == venue_id, func.lower(User.email) == data.email.strip().lower()))
+    if not user or user.role == "SUPERADMIN":
+        raise HTTPException(status_code=404, detail="Esta pessoa não faz parte da equipe da arena.")
+    if not user.is_active:
+        raise HTTPException(status_code=409, detail="A conta está desativada.")
+    password = "-".join(secrets.token_hex(2) for _ in range(4))
+    user.hashed_password = get_password_hash(password)
+    await db.commit()
+    logger.warning("Senha redefinida pelo SuperAdmin %s para o usuário %s", payload.get("sub"), user.id)
+    return {"email": user.email, "password": password}
 
 
 class ChangeVenuePlanRequest(BaseModel):

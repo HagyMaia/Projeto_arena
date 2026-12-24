@@ -1,6 +1,7 @@
 "use client";
 
 import { AdminInvoices } from "@/components/admin/AdminInvoices";
+import { MemberPassword } from "@/components/admin/MemberPassword";
 import { ChangePlanModal, EndReasonField } from "@/components/admin/ChangePlanModal";
 import { contractDate, planOption, SUBSCRIPTION_STATUS, UNLIMITED_COURTS } from "@/lib/plans";
 import { useEffect, useState } from "react";
@@ -3635,6 +3636,8 @@ export default function SuperAdminPage() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {ownerVenue.owner_email && <MemberPassword key={ownerVenue.id} venueId={ownerVenue.id} email={ownerVenue.owner_email} />}
 
               <form onSubmit={handleConfirmChangeOwner} className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-slate-500/10 border border-slate-500/20 text-slate-700 dark:text-slate-300 text-xs leading-relaxed">

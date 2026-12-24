@@ -86,7 +86,7 @@ Antes e depois: [computador claro](references/v6/v6-desktop-claro.jpg), [computa
 
 | Verificação | Resultado |
 |---|---|
-| API em PostgreSQL 18, com 36 testes de cobrança | 179 aprovados |
+| API em PostgreSQL 18, com 36 testes de cobrança | 180 aprovados |
 | API em SQLite | 170 aprovados, 9 exigem PostgreSQL |
 | E2E | 12 de 12 |
 | Ensaio em servidor isolado: esquema da `main`, dump, SHA256, importação, `conferir` igual à origem, migrations 2x, rollback, implantação, rotina e restauração do backup | aprovado, dados sintéticos |

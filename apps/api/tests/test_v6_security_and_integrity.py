@@ -728,3 +728,23 @@ async def test_readiness_and_client_ip_behind_proxy(monkeypatch):
 
     monkeypatch.setenv("ENVIRONMENT", "production")
     assert default_secret_key() == ""
+
+
+async def test_superadmin_generates_temporary_password_for_arena_team_only():
+    arena, other = await make_arena(), await make_arena()
+    boss = await make_user("SUPERADMIN")
+    async with AsyncSessionLocal() as db:
+        db.add(OrganizationMember(organization_id=arena.org_id, user_id=boss.id, role="MANAGER"))
+        await db.commit()
+    url = f"{API}/admin/venues/{arena.venue.id}/member-password"
+    async with client() as c:
+        login = lambda pwd: c.post(f"{API}/auth/login", data={"username": arena.owner.email, "password": pwd})
+        assert (await c.post(url, headers=auth(arena.owner), json={"email": arena.owner.email})).status_code == 403
+        for email in (other.owner.email, boss.email):
+            assert (await c.post(url, headers=auth(boss), json={"email": email})).status_code == 404
+        first = (await c.post(url, headers=auth(boss), json={"email": arena.owner.email.upper()})).json()["password"]
+        session = (await login(first)).json()["access_token"]
+        second = (await c.post(url, headers=auth(boss), json={"email": arena.owner.email})).json()["password"]
+        assert (await login(first)).status_code == 401
+        assert (await login(second)).status_code == 200
+        assert (await c.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {session}"})).status_code == 401

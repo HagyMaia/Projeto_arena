@@ -1244,6 +1244,13 @@ export const api = {
     );
   },
 
+  async resetMemberPassword(venueId: string, email: string): Promise<{ email: string; password: string }> {
+    return request<{ email: string; password: string }>(`/admin/venues/${venueId}/member-password`, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  },
+
   async updateVenueOwner(venueId: string, newOwnerEmail: string): Promise<{ success: boolean; message: string }> {
     return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/owner`, {
       method: "PUT",
