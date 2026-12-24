@@ -1,71 +1,41 @@
-# ArenaGo — Configuração de Planos Comerciais e Monetização Dinâmica (V4)
+# Planos comerciais
 
-## 1. Visão Geral da Arquitetura Comercial
+Fonte única: tabela `plans`, gravada pela migration 006 e editada pelo SuperAdmin. Regras em `apps/api/app/services/plan_service.py`.
 
-A atualização V4 consolida um modelo de precificação híbrido e flexível para o ArenaGo, permitindo que a plataforma atenda desde arenas iniciantes com baixo fluxo de caixa até grandes complexos esportivos com múltiplos locais e condições contratuais negociadas.
+## Catálogo
 
-O sistema suporta:
-- **Planos Mensalidade Fixa (0% de comissão):** Cobrança recorrente fixa por quadra/módulo sem qualquer retenção nas transações dos jogadores.
-- **Plano Flexível Transacional (Zero Fixo + Comissão):** Isenção de taxa mensal para arenas em fase inicial, monetizando via comissão percentual por reserva realizada.
-- **Contratos Personalizados (Custom Overrides):** Capacidade exclusiva do Super Admin de customizar mensalidade, taxa de comissão, limite de quadras, dia de vencimento e carência (trial) individualmente por organização.
+| Plano | Mensalidade | Comissão ArenaGo | Quadras ativas por arena | Teste | Fidelidade |
+|---|---|---|---|---|---|
+| Flex | R$ 0,00 | 6% | ilimitadas | não | não |
+| Start | R$ 99,90 | 0% | 2 | 14 dias | não |
+| Pro | R$ 199,90 | 0% | 5 | 14 dias | não |
+| Premium | R$ 299,90 | 0% | ilimitadas | 14 dias | não |
+| Fundador | R$ 159,90 | 0% | 5 | 30 dias | 12 meses, com aceite |
 
----
+Starter, Business e Enterprise ficam inativos: não aceitam novas contratações, mas quem já assina continua neles.
+A tarifa do Mercado Pago é cobrada por ele e não faz parte da comissão. Fora quadras, comissão e fidelidade, todos os planos têm os mesmos recursos: o sistema não bloqueia nenhuma função por plano, portanto não anuncie diferença além dessas.
 
-## 2. Catálogo Oficial de Planos Comerciais (V4)
+## Regras
 
-| Plano | Tier | Modalidade | Mensalidade | Taxa de Comissão | Limite de Quadras | Período de Testes | Destaques e Recursos |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Arena Start** | `START` | `FIXED` | **R$ 99,00** | **0,00%** | Até 2 quadras | 14 dias grátis | Gestão de agenda, financeiro básico, painel web responsivo, suporte via e-mail |
-| **Arena Pro** | `PRO` | `FIXED` | **R$ 199,00** | **0,00%** | Até 6 quadras | 14 dias grátis | Relatórios avançados, gestão de mensalistas, múltiplos funcionários, notificações WhatsApp |
-| **Arena Premium** | `PREMIUM` | `FIXED` | **R$ 349,00** | **0,00%** | Ilimitadas (99) | 14 dias grátis | Gestão multi-quadras ilimitada, conciliação bancária completa, suporte VIP prioritário 24/7 |
-| **Arena Flex** | `FLEX` | `COMMISSION`| **R$ 0,00** | **6,00%** | Até 4 quadras | 30 dias grátis | Sem mensalidade fixa, taxa de 6% retida exclusivamente nas reservas pagas via plataforma |
-| **Plano Fundador**| `FUNDADOR` | `FIXED` | **R$ 149,00** | **0,00%** | Até 8 quadras | 30 dias grátis | Condição especial vitalícia para primeiros parceiros, 0% comissão, taxa fixa congelada |
+- **Contrato congelado:** a assinatura guarda mensalidade, comissão e limite contratados (`contracted_*`). Editar o catálogo só afeta novas contratações. Condição especial tem prioridade sobre o contratado.
+- **Limite:** conferido no servidor ao criar, reativar e cadastrar pelo SuperAdmin. Quadras inativas não contam.
+- **Troca de plano:** feita pelo SuperAdmin. Reduzir só é aceito se cada arena já couber no novo limite; nenhuma quadra ou reserva é alterada. As condições anteriores ficam em `subscription_contracts`.
+- **Fundador:** o SuperAdmin envia a proposta e o plano só muda quando o gestor aceita no painel. Ficam registrados usuário, data, versão, texto, início e fim. Arena nova começa no Pro até o aceite. O SuperAdmin não aceita pela arena.
+- **Fim da fidelidade:** ocorre sozinho na data final, sem renovação e sem mudar o preço. O painel do SuperAdmin sinaliza que é preciso definir as condições.
+- **Multa:** só estimativa, 10% das mensalidades ainda não iniciadas, limitada a R$ 159,90 e zerada por falha da plataforma. Não existe código de cobrança. O texto `fundador-v1` diz que não há multa: para cobrar, crie outra versão e peça novo aceite.
 
----
+## Migration 006
 
-## 3. Modelo Matemático do Split de Comissão Dinâmico
+Aplicar depois da 005 e antes do deploy: `health/ready` responde 503 sem ela. Pode ser repetida. O rollback devolve o catálogo anterior e recusa se já houver contrato registrado na versão nova; nesse caso, volte só a API.
 
-O cálculo de repartição financeira ocorre no momento da criação do pedido de agendamento (`BookingService.create_booking`), com garantia de consistência monetária via `Decimal`:
+O `arenago.sh` ainda não aplica a 006. Inclua esse passo antes de implantar esta branch na Hostinger.
 
-```python
-# Resolução da taxa de comissão aplicável
-fee_rate = Decimal("0.00")
-if subscription.is_custom_contract and subscription.custom_commission_percentage is not None:
-    # 1. Prioridade máxima: Contrato personalizado negociado pelo Super Admin
-    fee_rate = subscription.custom_commission_percentage
-elif plan.commission_percentage:
-    # 2. Prioridade padrão: Taxa definida no plano vinculado
-    fee_rate = plan.commission_percentage
+## Decisões pendentes
 
-# Cálculo do Split Financeiro
-if fee_rate <= Decimal("0.00"):
-    # Planos de mensalidade fixa têm 0% de retenção na plataforma
-    platform_fee = Decimal("0.00")
-    net_amount = total_amount
-else:
-    # Planos transacionais ou contratos com taxa retêm a porcentagem correspondente
-    platform_fee = (total_amount * (fee_rate / Decimal("100.00"))).quantize(Decimal("0.01"))
-    net_amount = total_amount - platform_fee
-```
-
-### Exemplos Práticos Homologados em Teste:
-
-| Cenário | Plano / Contrato | Valor da Reserva | Taxa Aplicada | Taxa ArenaGo | Líquido para a Arena |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Arena Start / Pro** | `START` (0%) | R$ 120,00 | 0.00% | **R$ 0,00** | **R$ 120,00** |
-| **Arena Flex** | `FLEX` (6%) | R$ 150,00 | 6.00% | **R$ 9,00** | **R$ 141,00** |
-| **Contrato Customizado** | `PRO` negociado (3%) | R$ 200,00 | 3.00% | **R$ 6,00** | **R$ 194,00** |
-
----
-
-## 4. Gerenciamento pelo Super Admin
-
-O painel do Super Admin (`/admin`) conta com a aba **"Planos & Assinaturas"**:
-1. **Catálogo de Planos:**
-   - Visualização de todos os planos ativos com modalidade, valor mensal, taxa de comissão e limites de quadras.
-   - Criação de novos planos e edição de limites em tempo real.
-   - Ativação e inativação de ofertas comerciais com salvamento no PostgreSQL.
-2. **Gestão de Assinaturas e Customização de Contratos:**
-   - Lista todas as organizações cadastradas e suas respectivas assinaturas.
-   - Modal de Contrato Personalizado: permite ajustar o valor da mensalidade, a taxa de comissão, o limite de quadras e o dia de vencimento individualmente por arena.
-   - Histórico e persistência imediata com reflexo nos cálculos de split futuros.
+1. Condições do Fundador após 12 meses.
+2. Validação jurídica dos termos e da multa: contar ou não a mensalidade em curso, e se o teste conta na fidelidade (hoje conta, a partir do aceite).
+3. Subir do Fundador para o Premium antes do prazo gera multa?
+4. Limite de quadras vale por arena; um cliente com duas arenas tem o limite em cada uma. Manter?
+5. Comissão do Flex em reservas de balcão (hoje é registrada também).
+6. Cobrança das mensalidades: ainda não existe no sistema.
+7. Prazo ou quantidade de vagas da oferta de lançamento.

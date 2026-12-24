@@ -12,6 +12,8 @@ Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy asyn
 ## Convenções que causam erro se ignoradas
 
 - **Horários de reserva e bloqueio são hora local da arena rotulada como UTC**: 19h na arena é gravado `19:00Z`. No frontend, use `wallTime`, `wallDate` e afins de `lib/utils.ts`. `created_at`, `paid_at` e `expires_at` são UTC real.
+- Planos: regras só em `services/plan_service.py`. Use `effective_terms(sub)`, nunca `sub.plan`, para preço, comissão e limite: o contrato do cliente não segue o catálogo. Mudou o catálogo, mude também a migration (há teste comparando). Ver `docs/CONFIGURACAO_PLANOS_COMERCIAIS.md`.
+- Campo `Decimal` em schema de resposta vira texto no JSON: declare `float`.
 - Preço, situação e tipo da reserva são definidos no servidor. Nunca confie no cliente.
 - Toda rota de gestor verifica se a arena pertence ao usuário. `EMPLOYEE` só opera agenda, balcão e clientes.
 - Não registre pagamento ou estorno como concluído antes da confirmação do Mercado Pago.

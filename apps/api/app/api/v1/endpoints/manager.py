@@ -14,11 +14,13 @@ from app.core.security import get_current_user_payload, get_password_hash, requi
 from app.models.booking import Booking, CourtBlock
 from app.models.organization import Organization, OrganizationMember
 from app.models.payment import Payment, PaymentEventLog
-from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
 from app.services.venue_time import is_valid_timezone, resolve_timezone_name, venue_today, venue_tz
 from app.services.booking_service import acquire_court_advisory_lock
+from app.services.plan_service import (
+    answer_offer, contract_view, effective_terms, ensure_court_capacity, get_contract, get_subscription,
+)
 from app.services.operating_hours_service import (
     generate_operational_hourly_slots,
     get_venue_day_operating_hours,
@@ -928,12 +930,7 @@ async def get_current_manager_venue(
     )
     active_courts_count = courts_res.scalar() or 0
 
-    sub_res = await db.execute(
-        select(Subscription)
-        .options(selectinload(Subscription.plan))
-        .where(Subscription.organization_id == venue.organization_id)
-    )
-    subscription = sub_res.scalar_one_or_none()
+    subscription = await get_subscription(db, venue.organization_id)
     contact = await get_primary_whatsapp(venue.id, db)
 
     return {
@@ -963,7 +960,7 @@ async def get_current_manager_venue(
         "is_active": venue.is_active,
         "is_published": venue.is_published,
         "active_courts_count": active_courts_count,
-        "subscription_plan": subscription.plan.tier if subscription and subscription.plan else "START",
+        "subscription_plan": subscription.plan.tier if subscription else None,
         "created_at": venue.created_at.isoformat() if venue.created_at else None,
         "updated_at": venue.updated_at.isoformat() if venue.updated_at else None,
     }
@@ -1216,31 +1213,8 @@ async def create_current_court(
     """
     venue = await get_manager_venue(payload, db, venue_id)
 
-    # Validar limites do plano contratado
-    sub_res = await db.execute(
-        select(Subscription)
-        .options(selectinload(Subscription.plan))
-        .where(Subscription.organization_id == venue.organization_id)
-    )
-    subscription = sub_res.scalar_one_or_none()
-
-    allowed_courts = 2
-    if subscription:
-        if subscription.custom_max_courts:
-            allowed_courts = subscription.custom_max_courts
-        elif subscription.plan and subscription.plan.max_courts:
-            allowed_courts = subscription.plan.max_courts
-
-    count_res = await db.execute(
-        select(func.count(Court.id)).where(Court.venue_id == venue.id)
-    )
-    current_count = count_res.scalar() or 0
-
-    if current_count >= allowed_courts:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Limite de quadras atingido para o plano atual ({allowed_courts} quadras). Atualize seu plano para cadastrar mais quadras."
-        )
+    if data.is_active:
+        await ensure_court_capacity(db, venue)
 
     standard_sports = {"FOOTBALL", "SAND_VOLLEYBALL", "FOOTVOLLEY"}
     requested_sports = data.sport_types if data.sport_types else [data.sport_type]
@@ -1311,6 +1285,8 @@ async def update_current_court(
         raise HTTPException(status_code=404, detail="Quadra não encontrada.")
 
     update_dict = data.model_dump(exclude_unset=True)
+    if update_dict.get("is_active") and not court.is_active:
+        await ensure_court_capacity(db, venue)
     if "sport_types" in update_dict and update_dict["sport_types"]:
         st_list = update_dict["sport_types"]
         court.sport_types = ",".join(st_list)
@@ -1397,53 +1373,56 @@ async def get_current_subscription(
     """
     venue = await get_manager_venue(payload, db, venue_id)
 
-    sub_res = await db.execute(
-        select(Subscription)
-        .options(selectinload(Subscription.plan))
-        .where(Subscription.organization_id == venue.organization_id)
-    )
-    subscription = sub_res.scalar_one_or_none()
-
-    count_res = await db.execute(
+    subscription = await get_subscription(db, venue.organization_id)
+    terms = effective_terms(subscription)
+    active_courts = (await db.execute(
         select(func.count(Court.id)).where(Court.venue_id == venue.id, Court.is_active == True)
-    )
-    active_courts_count = count_res.scalar() or 0
-
-    if not subscription:
-        return {
-            "tier": "START",
-            "name": "Plano Start",
-            "commercial_modality": "FIXED",
-            "monthly_price": 97.00,
-            "max_courts": 2,
-            "active_courts": active_courts_count,
-            "commission_percentage": 0.00,
-            "status": "ACTIVE",
-            "trial_end_date": None,
-            "can_add_court": active_courts_count < 2,
-        }
-
-    allowed_courts = subscription.custom_max_courts or (subscription.plan.max_courts if subscription.plan else 2)
-    plan_name = subscription.plan.name if subscription.plan else "Plano Start"
-    plan_tier = subscription.plan.tier if subscription.plan else "START"
-    monthly_price = float(subscription.custom_monthly_price or (subscription.plan.monthly_price if subscription.plan else 0))
-    commission_pct = float(subscription.custom_commission_percentage or (subscription.plan.commission_percentage if subscription.plan else 0))
-
+    )).scalar() or 0
+    plan = subscription.plan if subscription else None
+    iso = lambda v: v.isoformat() if v else None
     return {
-        "id": subscription.id,
-        "tier": plan_tier,
-        "name": plan_name,
-        "commercial_modality": subscription.plan.commercial_modality if subscription.plan else "FIXED",
-        "monthly_price": monthly_price,
-        "max_courts": allowed_courts,
-        "active_courts": active_courts_count,
-        "commission_percentage": commission_pct,
-        "status": subscription.status,
-        "current_period_end": subscription.current_period_end.isoformat() if subscription.current_period_end else None,
-        "trial_end_date": subscription.trial_end_date.isoformat() if subscription.trial_end_date else None,
-        "is_custom_contract": subscription.is_custom_contract,
-        "can_add_court": active_courts_count < allowed_courts,
+        "id": subscription.id if subscription else None,
+        "tier": plan.tier if plan else None,
+        "name": plan.name if plan else "Sem plano contratado",
+        "commercial_modality": plan.commercial_modality if plan else None,
+        "monthly_price": float(terms.monthly_price),
+        "commission_percentage": float(terms.commission_percentage),
+        "max_courts": terms.max_courts,
+        "unlimited_courts": terms.unlimited,
+        "active_courts": active_courts,
+        "can_add_court": terms.unlimited or active_courts < terms.max_courts,
+        "status": subscription.status if subscription else None,
+        "current_period_end": iso(subscription.current_period_end) if subscription else None,
+        "trial_end_date": iso(subscription.trial_end_date) if subscription else None,
+        "is_custom_contract": bool(subscription and subscription.is_custom_contract),
+        "contract": contract_view(await get_contract(db, subscription, "ACTIVE")),
+        "offer": contract_view(await get_contract(db, subscription, "PENDING")),
     }
+
+
+class OfferAnswer(BaseModel):
+    accept: bool
+    terms_version: str
+
+
+@router.post("/venues/current/subscription/offers/{offer_id}")
+async def answer_subscription_offer(
+    offer_id: str,
+    data: OfferAnswer,
+    venue_id: Optional[str] = Query(None),
+    payload: dict = Depends(require_roles("MANAGER")),
+    db: AsyncSession = Depends(get_db)
+):
+    """Aceite ou recusa das condições pelo gestor da arena. O SuperAdmin não aceita em nome dela."""
+    venue = await get_manager_venue(payload, db, venue_id)
+    is_manager = await db.scalar(select(OrganizationMember.id).where(
+        OrganizationMember.organization_id == venue.organization_id,
+        OrganizationMember.user_id == payload["sub"], OrganizationMember.role == "MANAGER"))
+    if not is_manager:
+        raise HTTPException(status_code=403, detail="Somente o gestor da arena pode responder a esta proposta.")
+    contract = await answer_offer(db, venue.organization_id, offer_id, data.accept, data.terms_version, payload["sub"])
+    await db.commit()
+    return contract_view(contract)
 
 
 @router.get("/venues/current/employees")

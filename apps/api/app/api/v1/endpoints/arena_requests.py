@@ -19,7 +19,6 @@ from app.core.security import get_password_hash, require_roles
 from app.models.arena_request import ArenaRequest
 from app.models.organization import Organization, OrganizationMember
 from app.models.payment import VenuePaymentAccount
-from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
 from app.schemas.arena_request import (
@@ -30,6 +29,7 @@ from app.schemas.arena_request import (
     ArenaRequestUpdate,
 )
 from app.services.mercadopago_service import encrypt_token
+from app.services.plan_service import get_plan_for_sale, get_subscription, start_subscription
 
 router = APIRouter(prefix="/arena-requests", tags=["Solicitações de Cadastro de Arenas"])
 
@@ -112,6 +112,7 @@ def map_to_response(req: ArenaRequest) -> ArenaRequestResponse:
         court_count=req.court_count,
         operating_hours_info=req.operating_hours_info,
         additional_notes=req.additional_notes,
+        requested_plan_tier=req.requested_plan_tier,
         decision_notes=req.decision_notes,
         decided_at=req.decided_at,
         decided_by_user_id=req.decided_by_user_id,
@@ -147,7 +148,13 @@ async def submit_arena_request(
 
     modalities_json = json.dumps(data.sports_modalities, ensure_ascii=False)
 
+    if data.requested_plan_tier:
+        requested_tier = (await get_plan_for_sale(db, data.requested_plan_tier)).tier
+    else:
+        requested_tier = None
+
     new_request = ArenaRequest(
+        requested_plan_tier=requested_tier,
         request_number=req_number,
         status="PENDING",
         responsible_name=data.responsible_name.strip(),
@@ -337,41 +344,12 @@ async def approve_arena_request(
     if not already_member:
         db.add(OrganizationMember(organization_id=org.id, user_id=owner_user.id, role="MANAGER"))
 
-    # 4. Assinatura SaaS Inicial com plano e condições contratuais selecionadas
-    selected_tier = (data.plan_tier or "PRO").upper()
-    plan_res = await db.execute(select(Plan).where(Plan.tier == selected_tier).limit(1))
-    plan = plan_res.scalar_one_or_none()
-    if not plan:
-        plan_res = await db.execute(select(Plan).where(Plan.tier == "PRO").limit(1))
-        plan = plan_res.scalar_one_or_none()
-
-    if plan:
-        now_dt = datetime.now(timezone.utc)
-        trial_days = data.trial_days if data.trial_days is not None else (plan.trial_days or 0)
-        trial_end = now_dt + timedelta(days=trial_days) if trial_days > 0 else None
-        period_end = trial_end if trial_end else (now_dt + timedelta(days=30))
-        mrr = data.custom_monthly_price if data.custom_monthly_price is not None else plan.monthly_price
-        is_custom = (data.custom_monthly_price is not None) or (data.custom_commission_percentage is not None)
-
-        # Evitar duplicidade de assinatura para a mesma organização
-        sub_check = await db.execute(select(Subscription).where(Subscription.organization_id == org.id))
-        sub = sub_check.scalar_one_or_none()
-        if not sub:
-            sub = Subscription(
-                organization_id=org.id,
-                plan_id=plan.id,
-                status="ACTIVE",
-                billing_cycle="MONTHLY",
-                current_period_start=now_dt,
-                current_period_end=period_end,
-                trial_end_date=trial_end,
-                mrr_amount=mrr,
-                is_custom_contract=is_custom,
-                custom_monthly_price=data.custom_monthly_price,
-                custom_commission_percentage=data.custom_commission_percentage,
-                custom_max_courts=None
-            )
-            db.add(sub)
+    # 4. Assinatura inicial. Quem já tem assinatura (segunda arena do mesmo dono) mantém o contrato em vigor.
+    sub, offer = await get_subscription(db, org.id), None
+    if not sub:
+        sub, offer = await start_subscription(
+            db, org.id, data.plan_tier or "PRO", data.trial_days,
+            data.custom_monthly_price, data.custom_commission_percentage, payload.get("sub"))
 
     # 5. Criar a Arena no catálogo (Ativa, porém em Rascunho / DRAFT antes de publicação)
     venue = Venue(
@@ -472,7 +450,8 @@ async def approve_arena_request(
         "arena_name": venue.name,
         "manager_email": owner_user.email,
         "manager_name": owner_user.full_name,
-        "plan_tier": plan.tier if plan else "PRO",
+        "plan_tier": sub.plan.tier,
+        "pending_plan_tier": offer.plan_tier if offer else None,
         "temporary_password": generated_password if is_new_user else None,
         "is_published": False,
         "courts_created": 1

@@ -388,6 +388,7 @@ async def list_public_plans(db: AsyncSession = Depends(get_db)):
             "max_courts": p.max_courts,
             "trial_days": p.trial_days or 0,
             "setup_fee": float(p.setup_fee or 0),
+            "commitment_months": p.commitment_months or 0,
         }
         for p in rows.scalars()
     ]

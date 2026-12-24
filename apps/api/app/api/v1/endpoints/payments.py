@@ -13,6 +13,7 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.plan_service import platform_fee as calculate_platform_fee
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import client_ip, rate_limit
@@ -337,12 +338,7 @@ async def create_payment_intent(
     if not payment:
         org = venue.organization if venue else None
         sub = org.subscription if org else None
-        fee_rate = Decimal("0.00")
-        if sub and sub.is_custom_contract and sub.custom_commission_percentage is not None:
-            fee_rate = Decimal(str(sub.custom_commission_percentage)) / Decimal("100")
-        elif sub and sub.plan and sub.plan.commission_percentage is not None:
-            fee_rate = Decimal(str(sub.plan.commission_percentage)) / Decimal("100")
-        calc_platform_fee = round(booking.total_amount * fee_rate, 2) if fee_rate > Decimal("0.00") else Decimal("0.00")
+        calc_platform_fee = calculate_platform_fee(booking.total_amount, sub)
 
         payment = Payment(
             booking_id=booking.id,

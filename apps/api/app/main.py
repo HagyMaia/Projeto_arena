@@ -11,6 +11,7 @@ from app.api.v1.router import api_router
 from app.core.config import running_on_vercel, settings
 from app.core.database import AsyncSessionLocal, Base, engine
 from app.models.booking import Booking
+from app.models.subscription import Subscription, SubscriptionContract
 from app.services.seed_service import seed_initial_data, seed_platform_contacts, seed_venues_catalog
 
 logging.basicConfig(level=logging.INFO)
@@ -124,10 +125,11 @@ async def health_check():
 
 @app.get(f"{settings.API_V1_STR}/health/ready", tags=["Sistema"])
 async def readiness_check(response: Response):
-    """Pronta só quando o banco responde e tem o esquema desta versão (migration 005)."""
+    """Pronta só quando o banco responde e tem o esquema desta versão (migrations 005 e 006)."""
     async def probe():
         async with AsyncSessionLocal() as session:
             await session.execute(select(Booking.recurrence_id).limit(1))
+            await session.execute(select(Subscription.contracted_max_courts, SubscriptionContract.id).join(SubscriptionContract).limit(1))
     try:
         await asyncio.wait_for(probe(), timeout=5)
     except Exception as exc:

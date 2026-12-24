@@ -26,6 +26,7 @@ class ArenaRequestCreate(BaseModel):
     operating_hours_info: Optional[str] = Field(None, description="Horário de funcionamento")
     operating_hours_description: Optional[str] = Field(None, description="Horário de funcionamento (alias)")
     additional_notes: Optional[str] = Field(None, description="Informações adicionais")
+    requested_plan_tier: Optional[str] = Field(None, max_length=50, description="Plano de interesse, sem contratação")
 
     @model_validator(mode="before")
     @classmethod
@@ -42,9 +43,9 @@ class ArenaRequestCreate(BaseModel):
 
 class ArenaRequestDecisionPayload(BaseModel):
     plan_tier: Optional[str] = Field("PRO", description="Plano comercial: START, PRO, PREMIUM, FLEX, FUNDADOR")
-    trial_days: Optional[int] = Field(None, description="Dias de período gratuito (trial)")
-    custom_monthly_price: Optional[Decimal] = Field(None, description="Preço mensal personalizado")
-    custom_commission_percentage: Optional[Decimal] = Field(None, description="Comissão personalizada")
+    trial_days: Optional[int] = Field(None, ge=0, le=365, description="Dias de período gratuito (trial)")
+    custom_monthly_price: Optional[Decimal] = Field(None, ge=0, description="Preço mensal personalizado")
+    custom_commission_percentage: Optional[Decimal] = Field(None, ge=0, le=100, description="Comissão personalizada")
     decision_notes: Optional[str] = Field(None, description="Justificativa ou anotação da decisão")
     manager_password: Optional[str] = Field(None, description="Senha temporária opcional para acesso do gestor")
     courts_hourly_rate: Optional[Decimal] = Field(None, description="Valor padrão opcional da hora")
@@ -96,6 +97,7 @@ class ArenaRequestResponse(BaseModel):
     court_count: int
     operating_hours_info: Optional[str] = None
     additional_notes: Optional[str] = None
+    requested_plan_tier: Optional[str] = None
     decision_notes: Optional[str] = None
     decided_at: Optional[datetime] = None
     decided_by_user_id: Optional[str] = None

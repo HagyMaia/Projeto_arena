@@ -71,3 +71,13 @@ BASE_URL=http://127.0.0.1:3200 node apps/web/e2e/critical.mjs
 Página institucional: [claro e escuro](references/v6/sobre-desktop.jpg), [celular](references/v6/sobre-celular.jpg).
 
 Antes e depois: [computador claro](references/v6/v6-desktop-claro.jpg), [computador escuro](references/v6/v6-desktop-escuro.jpg), [celular claro](references/v6/v6-celular-claro.jpg), [celular escuro](references/v6/v6-celular-escuro.jpg).
+
+## Planos comerciais (branch `feat/planos-comerciais`, 24/12/2026)
+
+| Verificação | Resultado |
+|---|---|
+| API em PostgreSQL 18 | 140 aprovados, 20 deles de planos |
+| API em SQLite | 132 aprovados, 8 ignorados (exigem PostgreSQL) |
+| Migration 006: assinaturas legadas preservadas, repetição, rollback e recusa com contrato aceito | aprovado |
+| API da V6 sem esta branch sobre o banco com a 006 | aprovado |
+| E2E | 11 de 11, com proposta e aceite do Fundador |

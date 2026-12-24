@@ -163,6 +163,40 @@ export interface AdminMetrics {
   mrr_growth_percentage: number | null;
 }
 
+export interface SubscriptionContract {
+  id: string;
+  status: "PENDING" | "ACTIVE" | "ENDED" | "DECLINED" | "SUPERSEDED";
+  plan_tier: string;
+  plan_name: string;
+  monthly_price: number;
+  commission_percentage: number;
+  max_courts: number;
+  commitment_months: number;
+  terms_version: string | null;
+  terms_text: string | null;
+  accepted_at: string | null;
+  commitment_start: string | null;
+  commitment_end: string | null;
+  committed: boolean;
+  created_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+  termination_estimate: number | null;
+}
+
+export interface TerminationEstimate {
+  remaining_months: number;
+  remaining_balance: number;
+  estimated_amount: number;
+  exempt: boolean;
+  charge_enabled: false;
+}
+
+export interface ContractHistory {
+  contracts: SubscriptionContract[];
+  termination: Record<"CUSTOMER_REQUEST" | "PLATFORM_FAULT", TerminationEstimate> | null;
+}
+
 export interface AdminPlan {
   id: string;
   tier: string;
@@ -175,6 +209,7 @@ export interface AdminPlan {
   setup_fee: number;
   trial_days: number;
   promo_months: number;
+  commitment_months: number;
   features?: string | null;
   is_active: boolean;
 }
@@ -200,6 +235,9 @@ export interface AdminSubscription {
   due_day?: number;
   effective_commission_percentage?: number;
   effective_monthly_price?: number;
+  effective_max_courts?: number;
+  contract?: SubscriptionContract | null;
+  offer?: SubscriptionContract | null;
 }
 
 export interface CreateAdminPlanPayload {
@@ -240,7 +278,7 @@ export interface UpdateSubscriptionContractPayload {
   trial_end_date?: string | null;
   due_day?: number;
   status?: string;
-  plan_id?: string;
+  end_reason?: "CUSTOMER_REQUEST" | "PLATFORM_FAULT";
 }
 
 export interface AdminCourt {
@@ -292,6 +330,7 @@ export interface AdminVenue {
 }
 
 export interface ArenaRequestItem {
+  requested_plan_tier?: string | null;
   id: string;
   request_number: string;
   arena_name: string;
@@ -340,6 +379,7 @@ export interface ArenaRequestCreatePayload {
   operating_hours_info?: string;
   description?: string;
   additional_notes?: string;
+  requested_plan_tier?: string;
 }
 
 export interface ArenaRequestSubmitResponse extends ArenaRequestItem {
@@ -525,19 +565,22 @@ export interface CourtDetail {
 }
 
 export interface ManagerSubscription {
-  id?: string;
-  tier: string;
+  id: string | null;
+  tier: string | null;
   name: string;
-  commercial_modality: string;
+  commercial_modality: string | null;
   monthly_price: number;
-  max_courts: number;
-  active_courts: number;
   commission_percentage: number;
-  status: string;
-  current_period_end?: string;
-  trial_end_date?: string;
-  is_custom_contract?: boolean;
+  max_courts: number;
+  unlimited_courts: boolean;
+  active_courts: number;
   can_add_court: boolean;
+  status: string | null;
+  current_period_end: string | null;
+  trial_end_date: string | null;
+  is_custom_contract: boolean;
+  contract: SubscriptionContract | null;
+  offer: SubscriptionContract | null;
 }
 
 export interface ManagerEmployee {
@@ -747,6 +790,7 @@ export interface PublicPlan {
   max_courts: number;
   trial_days: number;
   setup_fee: number;
+  commitment_months: number;
 }
 
 export interface VenueBooking {
@@ -1158,6 +1202,15 @@ export const api = {
     });
   },
 
+  async getSubscriptionContracts(subscriptionId: string): Promise<ContractHistory> {
+    return request<ContractHistory>(`/admin/subscriptions/${subscriptionId}/contracts`);
+  },
+
+  async answerPlanOffer(offerId: string, payload: { accept: boolean; terms_version: string }, venueId?: string): Promise<SubscriptionContract> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<SubscriptionContract>(`/manager/venues/current/subscription/offers/${offerId}${qs}`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
   async updateVenueCommercialPlan(
     venueId: string,
     payload: {
@@ -1165,6 +1218,7 @@ export const api = {
       custom_monthly_price?: number;
       custom_commission_percentage?: number;
       trial_days?: number;
+      end_reason?: "CUSTOMER_REQUEST" | "PLATFORM_FAULT";
     }
   ): Promise<{ success: boolean; message: string }> {
     return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/commercial-plan`, {

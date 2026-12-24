@@ -37,9 +37,9 @@ async def test_v4_commercial_plans_seeded_and_configured():
         assert start.max_courts == 2
         assert start.trial_days == 14
 
-        # 3. PRO: R$ 179,90, 0% comissão, até 5 quadras
+        # 3. PRO: R$ 199,90, 0% comissão, até 5 quadras
         pro = plans["PRO"]
-        assert Decimal(str(pro.monthly_price)) == Decimal("179.90")
+        assert Decimal(str(pro.monthly_price)) == Decimal("199.90")
         assert Decimal(str(pro.commission_percentage)) == Decimal("0.00")
         assert pro.max_courts == 5
 
@@ -55,9 +55,9 @@ async def test_v4_commercial_plans_seeded_and_configured():
         assert Decimal(str(flex.commission_percentage)) == Decimal("6.00")
         assert flex.commercial_modality == "COMMISSION"
 
-        # 6. FUNDADOR: R$ 129,90, 0% comissão, 30 dias de trial
+        # 6. FUNDADOR: R$ 159,90, 0% comissão, 30 dias de trial
         fundador = plans["FUNDADOR"]
-        assert Decimal(str(fundador.monthly_price)) == Decimal("129.90")
+        assert Decimal(str(fundador.monthly_price)) == Decimal("159.90")
         assert Decimal(str(fundador.commission_percentage)) == Decimal("0.00")
         assert fundador.trial_days == 30
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { ChangePlanModal, EndReasonField } from "@/components/admin/ChangePlanModal";
+import { contractDate, planOption, SUBSCRIPTION_STATUS, UNLIMITED_COURTS } from "@/lib/plans";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -177,8 +179,7 @@ export default function SuperAdminPage() {
     custom_max_courts: null,
     setup_fee: 0.0,
     due_day: 10,
-    status: "ACTIVE",
-    plan_id: undefined
+    status: "ACTIVE"
   });
 
   // Modals state
@@ -197,12 +198,7 @@ export default function SuperAdminPage() {
   const [ownerVenue, setOwnerVenue] = useState<AdminVenue | null>(null);
   const [newOwnerEmail, setNewOwnerEmail] = useState("");
 
-  const [isChangePlanModalOpen, setIsChangePlanModalOpen] = useState(false);
   const [planVenue, setPlanVenue] = useState<AdminVenue | null>(null);
-  const [commercialPlanTier, setCommercialPlanTier] = useState("PRO");
-  const [commercialMonthlyPrice, setCommercialMonthlyPrice] = useState("");
-  const [commercialCommission, setCommercialCommission] = useState("");
-  const [commercialTrialDays, setCommercialTrialDays] = useState("14");
 
   // Selected for edits
   const [selectedCourt, setSelectedCourt] = useState<AdminCourt | null>(null);
@@ -474,48 +470,21 @@ export default function SuperAdminPage() {
     }
   };
 
-  const handleOpenChangePlanModal = (venue: AdminVenue) => {
-    setPlanVenue(venue);
-    setCommercialPlanTier("PRO");
-    setCommercialMonthlyPrice("");
-    setCommercialCommission("");
-    setCommercialTrialDays("14");
-    setIsChangePlanModalOpen(true);
-  };
-
-  const handleConfirmChangePlan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!planVenue) return;
-    setSubmitting(true);
-    try {
-      const res = await api.updateVenueCommercialPlan(planVenue.id, {
-        plan_tier: commercialPlanTier,
-        custom_monthly_price: commercialMonthlyPrice ? Number(commercialMonthlyPrice) : undefined,
-        custom_commission_percentage: commercialCommission ? Number(commercialCommission) : undefined,
-        trial_days: commercialTrialDays ? Number(commercialTrialDays) : undefined,
-      });
-      showNotification("success", res.message || `Plano da arena "${planVenue.name}" atualizado.`);
-      setIsChangePlanModalOpen(false);
-      await loadData();
-    } catch (err: any) {
-      showNotification("error", `Erro ao alterar plano comercial: ${err.message || "Falha na atualização"}`);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   // Arena Request Handlers
   const handleOpenApproveRequest = (req: ArenaRequestItem) => {
     setSelectedRequest(req);
     setApprovalHourlyRate(0);
     setApprovalPassword("");
-    setApprovalPlanTier("PRO");
-    setApprovalTrialDays(14);
+    const wanted = plans.find((p) => p.is_active && p.tier === (req.requested_plan_tier || "PRO"));
+    setApprovalPlanTier(wanted?.tier || "PRO");
+    setApprovalTrialDays(wanted?.trial_days ?? 0);
     setApprovalCustomPrice("");
     setApprovalCustomCommission("");
     setApprovalNotes(`Aprovado pela administração em ${new Date().toLocaleDateString("pt-BR")}. Contato: ${req.whatsapp}`);
     setIsApproveModalOpen(true);
   };
+
+  const approvalPlan = plans.find((p) => p.tier === approvalPlanTier);
 
   const handleOpenRejectRequest = (req: ArenaRequestItem) => {
     setSelectedRequest(req);
@@ -532,12 +501,12 @@ export default function SuperAdminPage() {
         decision_notes: approvalNotes,
         plan_tier: approvalPlanTier,
         trial_days: Number(approvalTrialDays) || 0,
-        custom_monthly_price: approvalCustomPrice ? Number(approvalCustomPrice) : undefined,
-        custom_commission_percentage: approvalCustomCommission ? Number(approvalCustomCommission) : undefined,
+        custom_monthly_price: approvalCustomPrice && !approvalPlan?.commitment_months ? Number(approvalCustomPrice) : undefined,
+        custom_commission_percentage: approvalCustomCommission && !approvalPlan?.commitment_months ? Number(approvalCustomCommission) : undefined,
         courts_hourly_rate: Number(approvalHourlyRate) || 0,
         manager_password: approvalPassword || undefined,
       });
-      showNotification("success", `Solicitação #${selectedRequest.request_number} aprovada com sucesso! A arena "${res.arena_name || selectedRequest.arena_name}" foi criada no plano ${approvalPlanTier} como rascunho.${res.temporary_password ? ` Senha provisória do gestor: ${res.temporary_password}` : ""}`);
+      showNotification("success", `Solicitação #${selectedRequest.request_number} aprovada com sucesso! A arena "${res.arena_name || selectedRequest.arena_name}" foi criada como rascunho no plano ${approvalPlan?.name || approvalPlanTier}${res.pending_plan_tier ? " (proposta aguardando aceite do gestor)" : ""}.${res.temporary_password ? ` Senha provisória do gestor: ${res.temporary_password}` : ""}`);
       setIsApproveModalOpen(false);
       setIsViewRequestModalOpen(false);
       await Promise.all([loadArenaRequests(), loadData()]);
@@ -743,13 +712,12 @@ export default function SuperAdminPage() {
     setEditingSubscription(sub);
     setContractForm({
       is_custom_contract: Boolean(sub.is_custom_contract),
-      custom_monthly_price: sub.custom_monthly_price ?? sub.mrr_amount,
-      custom_commission_percentage: sub.custom_commission_percentage ?? 0.0,
-      custom_max_courts: sub.custom_max_courts ?? 5,
+      custom_monthly_price: sub.custom_monthly_price ?? null,
+      custom_commission_percentage: sub.custom_commission_percentage ?? null,
+      custom_max_courts: sub.custom_max_courts ?? null,
       setup_fee: sub.setup_fee ?? 0.0,
       due_day: sub.due_day ?? 10,
-      status: sub.status,
-      plan_id: sub.plan_id
+      status: sub.status
     });
     setIsContractModalOpen(true);
   };
@@ -1174,7 +1142,7 @@ export default function SuperAdminPage() {
                       </button>
 
                       <button
-                        onClick={() => handleOpenChangePlanModal(venue)}
+                        onClick={() => setPlanVenue(venue)}
                         className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-500/10 border border-slate-500/30 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-500/20 font-semibold transition flex items-center gap-1.5"
                         title="Alterar plano comercial e condições contratuais"
                       >
@@ -1592,12 +1560,12 @@ export default function SuperAdminPage() {
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 border border-emerald-500/20">
-                      Monetização Flexível V4
+                      Novas contratações
                     </span>
                     <h3 className="font-bold text-slate-900 dark:text-white text-lg">Catálogo de Planos Comerciais SaaS</h3>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                    Configure planos com mensalidade fixa (0% comissão por reserva), planos Flex por performance (comissão 5% a 8%), carência/trial e setup.
+                    Mudanças aqui valem para novas contratações. Quem já assina mantém as condições contratadas.
                   </p>
                 </div>
                 <button
@@ -1675,7 +1643,7 @@ export default function SuperAdminPage() {
                           <div className="flex items-center justify-between">
                             <span className="text-slate-600 dark:text-slate-400">Capacidade de quadras:</span>
                             <span className="font-semibold text-slate-900 dark:text-white">
-                              {p.max_courts >= 900 ? "Quadras ilimitadas" : `Até ${p.max_courts} quadras`}
+                              {p.max_courts >= UNLIMITED_COURTS ? "Quadras ilimitadas" : `Até ${p.max_courts} quadras`}
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
@@ -1683,6 +1651,10 @@ export default function SuperAdminPage() {
                             <span className="font-semibold text-slate-900 dark:text-white">
                               {p.trial_days > 0 ? `${p.trial_days} dias grátis` : "Sem carência"}
                             </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-600 dark:text-slate-400">Fidelidade:</span>
+                            <span className="font-semibold text-slate-900 dark:text-white">{p.commitment_months > 0 ? `${p.commitment_months} meses, com aceite` : "Sem fidelidade"}</span>
                           </div>
                           <div className="flex items-center justify-between">
                             <span className="text-slate-600 dark:text-slate-400">Taxa de setup/adesão:</span>
@@ -1776,12 +1748,15 @@ export default function SuperAdminPage() {
                             {sub.organization_name}
                           </td>
                           <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400">
-                            {sub.document_number || "11.222.333/0001-44"}
+                            {sub.document_number || "Não informado"}
                           </td>
                           <td className="py-3.5 px-4">
                             <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 border border-emerald-500/20">
                               {sub.plan_name}
                             </span>
+                            {sub.contract?.committed && <span className="muted mt-1 block">Fidelidade até {contractDate(sub.contract.commitment_end)}</span>}
+                            {sub.contract?.commitment_end && !sub.contract.committed && <span className="muted mt-1 block">Fidelidade encerrada: definir condições</span>}
+                            {sub.offer && <span className="muted mt-1 block">Proposta {sub.offer.plan_name}: aguarda aceite</span>}
                           </td>
                           <td className="py-3.5 px-4">
                             {isCustom ? (
@@ -1811,7 +1786,7 @@ export default function SuperAdminPage() {
                                 ? "bg-slate-100 dark:bg-slate-500/20 text-slate-700 dark:text-slate-300"
                                 : "bg-rose-500/20 text-rose-800 dark:text-rose-300"
                             }`}>
-                              {sub.status}
+                              {SUBSCRIPTION_STATUS[sub.status] || sub.status}
                             </span>
                           </td>
                           <td className="py-3.5 px-4 text-right">
@@ -3136,19 +3111,11 @@ export default function SuperAdminPage() {
                       onChange={(e) => {
                         const tier = e.target.value;
                         setApprovalPlanTier(tier);
-                        if (tier === "START") setApprovalTrialDays(14);
-                        else if (tier === "PRO") setApprovalTrialDays(14);
-                        else if (tier === "PREMIUM") setApprovalTrialDays(14);
-                        else if (tier === "FUNDADOR") setApprovalTrialDays(30);
-                        else if (tier === "FLEX") setApprovalTrialDays(0);
+                        setApprovalTrialDays(plans.find((p) => p.tier === tier)?.trial_days ?? 0);
                       }}
                       className="field"
                     >
-                      <option value="START">START — R$ 99,90/mês (Até 2 quadras, 0% taxa)</option>
-                      <option value="PRO">PRO — R$ 179,90/mês (Até 5 quadras, 0% taxa)</option>
-                      <option value="PREMIUM">PREMIUM — R$ 299,90/mês (Quadras ilimitadas, 0% taxa)</option>
-                      <option value="FLEX">FLEX — R$ 0,00/mês (6% comissão sobre reservas)</option>
-                      <option value="FUNDADOR">FUNDADOR — R$ 129,90/mês (30 dias trial, 0% taxa)</option>
+                      {plans.filter((p) => p.is_active).map((p) => <option key={p.id} value={p.tier}>{planOption(p)}</option>)}
                     </select>
                   </div>
 
@@ -3170,8 +3137,12 @@ export default function SuperAdminPage() {
                   </div>
                 </div>
 
+                {approvalPlan?.commitment_months ? (
+                  <Notice>A arena começa no Pro, com os mesmos recursos, e recebe a proposta com fidelidade de {approvalPlan.commitment_months} meses. O plano muda quando o gestor aceitar as condições.</Notice>
+                ) : null}
+
                 {/* Condições Contratuais Personalizadas (Opcional) */}
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 space-y-2">
+                <div hidden={Boolean(approvalPlan?.commitment_months)} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 space-y-2">
                   <div className="font-semibold text-slate-700 dark:text-slate-300 text-xs">Condições Contratuais Especiais (Opcional)</div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -3480,7 +3451,7 @@ export default function SuperAdminPage() {
                     rows={2}
                     value={planForm.features || ""}
                     onChange={(e) => setPlanForm({ ...planForm, features: e.target.value })}
-                    placeholder="Ex: 0% de comissão por reserva, Suporte WhatsApp, Gestão de mensalistas, Split Mercado Pago"
+                    placeholder="Ex: Até 5 quadras, Sem comissão ArenaGo"
                     className="field"
                   />
                 </div>
@@ -3702,110 +3673,17 @@ export default function SuperAdminPage() {
           </div>
         )}
 
-        {/* MODAL: ALTERAR PLANO COMERCIAL (V5) */}
-        {isChangePlanModalOpen && planVenue && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 overflow-y-auto">
-            <div className="relative w-full max-w-md my-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 md:p-8 text-slate-700 dark:text-slate-100">
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4 mb-6">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30">
-                    <DollarSign className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">Plano Comercial da Arena</h3>
-                    <p className="text-xs text-slate-600 dark:text-slate-400">{planVenue.name}</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setIsChangePlanModalOpen(false)}
-                  className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleConfirmChangePlan} className="space-y-4">
-                <div>
-                  <label className="label">
-                    Plano Contratado *
-                  </label>
-                  <select
-                    value={commercialPlanTier}
-                    onChange={(e) => setCommercialPlanTier(e.target.value)}
-                    className="field"
-                  >
-                    <option value="FREE">FREE - Gratuito Inicial</option>
-                    <option value="BRONZE">BRONZE - Básico</option>
-                    <option value="SILVER">SILVER - Intermediário</option>
-                    <option value="GOLD">GOLD - Avançado</option>
-                    <option value="PRO">PRO - Profissional (Recomendado)</option>
-                    <option value="ENTERPRISE">ENTERPRISE - Redes e Franquias</option>
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="label">
-                      Mensalidade Customizada (R$)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={commercialMonthlyPrice}
-                      onChange={(e) => setCommercialMonthlyPrice(e.target.value)}
-                      placeholder="Ex: 199.00"
-                      className="field"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="label">
-                      Comissão Online (%)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={commercialCommission}
-                      onChange={(e) => setCommercialCommission(e.target.value)}
-                      placeholder="Ex: 5.0"
-                      className="field"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="label">
-                    Dias de Período Gratuito (Trial)
-                  </label>
-                  <input
-                    type="number"
-                    value={commercialTrialDays}
-                    onChange={(e) => setCommercialTrialDays(e.target.value)}
-                    placeholder="14"
-                    className="field"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setIsChangePlanModalOpen(false)}
-                    className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold transition"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition disabled:opacity-50"
-                  >
-                    {submitting ? "Atualizando..." : "Salvar Condições"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+        <ChangePlanModal
+          venue={planVenue}
+          plans={plans}
+          subscription={planVenue ? subscriptions.find((x) => x.organization_id === planVenue.organization_id) : undefined}
+          onClose={() => setPlanVenue(null)}
+          onDone={async (message) => {
+            setPlanVenue(null);
+            showNotification("success", message);
+            await loadData();
+          }}
+        />
         {isContractModalOpen && editingSubscription && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 overflow-y-auto">
             <div className="relative w-full max-w-lg my-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 md:p-8 text-slate-700 dark:text-slate-100">
@@ -3930,12 +3808,16 @@ export default function SuperAdminPage() {
                     onChange={(e) => setContractForm({ ...contractForm, status: e.target.value })}
                     className="field"
                   >
-                    <option value="ACTIVE">ACTIVE (Ativo)</option>
-                    <option value="TRIAL">TRIAL (Em Período de Teste)</option>
-                    <option value="PAST_DUE">PAST_DUE (Vencido / Pendente)</option>
-                    <option value="CANCELLED">CANCELLED (Cancelado)</option>
+                    <option value="ACTIVE">Ativa</option>
+                    <option value="TRIAL">Em teste</option>
+                    <option value="PAST_DUE">Em atraso</option>
+                    <option value="CANCELLED">Cancelada</option>
                   </select>
                 </div>
+
+                {contractForm.status === "CANCELLED" && editingSubscription.contract?.committed && (
+                  <EndReasonField value={contractForm.end_reason || ""} onChange={(end_reason) => setContractForm({ ...contractForm, end_reason })} />
+                )}
 
                 <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
                   <button

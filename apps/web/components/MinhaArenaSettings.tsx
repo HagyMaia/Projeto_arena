@@ -1,5 +1,6 @@
 "use client";
 
+import { PlanPanel } from "@/components/manager/PlanPanel";
 import React, { useEffect, useState, useRef } from "react";
 import {
   Building,
@@ -794,7 +795,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated, tabs, show
       {tabs.length > 1 && (
         <div role="tablist" className="flex gap-2 overflow-x-auto pb-1">
           {tabs.map((t) => (
-            <button key={t} role="tab" aria-selected={activeTab === t} onClick={() => setActiveTab(t)} className={`chip ${activeTab === t ? "chip-active" : ""}`}>{TAB_LABELS[t]}</button>
+            <button key={t} role="tab" aria-selected={activeTab === t} onClick={() => setActiveTab(t)} className={`chip ${activeTab === t ? "chip-active" : ""}`}>{TAB_LABELS[t]}{t === "plan" && subscription?.offer && ": proposta para aceitar"}</button>
           ))}
         </div>
       )}
@@ -1135,13 +1136,13 @@ placeholder="(00) 0000-0000"
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">Gestão de Quadras & Espaços</h2>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                Limite do plano: {courts.length} de {subscription?.max_courts || 2} quadras ativas. Cadastre imagens reais, modalidades e tarifas.
+                {subscription && (subscription.unlimited_courts ? "Seu plano não limita quadras." : `Quadras ativas: ${subscription.active_courts} de ${subscription.max_courts} do plano.`)} Cadastre imagens reais, modalidades e tarifas.
               </p>
             </div>
 
             <button
               onClick={() => handleOpenCourtModal()}
-              disabled={Boolean(subscription && courts.length >= subscription.max_courts)}
+              disabled={subscription?.can_add_court === false}
               className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
@@ -1809,46 +1810,7 @@ placeholder="(00) 0000-0000"
       )}
 
       {/* TAB 10: PLANO CONTRATADO */}
-      {activeTab === "plan" && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
-          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Assinatura Comercial & Limites SaaS</h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              Condições contratuais negociadas e autorizadas pelo Admin Master.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 space-y-2">
-              <span className="text-xs font-bold text-emerald-800 dark:text-emerald-400">Plano Atual</span>
-              <p className="text-2xl font-bold text-slate-900 dark:text-white">{subscription?.name || "Plano Start"}</p>
-              <p className="text-xs text-emerald-800 dark:text-emerald-300">
-                {subscription?.status === "TRIAL" ? "Período Gratuito de Avaliação" : "Assinatura Comercial Ativa"}
-              </p>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-2">
-              <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Capacidade de Quadras</span>
-              <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                {courts.length} / {subscription?.max_courts || 2}
-              </p>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                {subscription && courts.length < subscription.max_courts
-                  ? `Você ainda pode cadastrar mais ${subscription.max_courts - courts.length} quadras.`
-                  : "Limite máximo de quadras atingido para este plano."}
-              </p>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-2">
-              <span className="text-xs font-bold text-slate-600 dark:text-slate-400">Comissão de Plataforma</span>
-              <p className="text-2xl font-bold text-slate-900 dark:text-white">
-                {subscription?.commission_percentage ? `${subscription.commission_percentage}%` : "0% (Isento)"}
-              </p>
-              <p className="text-xs text-slate-600 dark:text-slate-400">Valor mensal: {formatCurrency(subscription?.monthly_price)}</p>
-            </div>
-          </div>
-        </div>
-      )}
+      {activeTab === "plan" && <PlanPanel subscription={subscription} venueId={venueId} onChanged={(message) => { showNotification("success", message); loadAllData(); }} />}
 
       {/* MODAL: CRIAR OU EDITAR QUADRA */}
       {isCourtModalOpen && (

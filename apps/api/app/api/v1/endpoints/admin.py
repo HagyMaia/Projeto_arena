@@ -3,7 +3,7 @@ import secrets
 import uuid
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import List, Optional
+from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +16,7 @@ from app.models.booking import Booking, CourtBlock
 from app.models.media import MediaAsset
 from app.models.organization import Organization, OrganizationMember
 from app.models.payment import Payment, PaymentEventLog, VenuePaymentAccount
-from app.models.subscription import Plan, Subscription
+from app.models.subscription import Plan, Subscription, SubscriptionContract
 from app.models.user import User
 from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
 from app.schemas.subscription import (
@@ -34,6 +34,10 @@ from app.schemas.venue import (
     WhatsAppContactUpdate,
 )
 from app.services.mercadopago_service import encrypt_token
+from app.services.plan_service import (
+    change_plan, contract_view, effective_terms, ensure_court_capacity, get_subscription, is_committed,
+    start_subscription, termination_estimate, update_contract,
+)
 
 router = APIRouter(prefix="/admin", tags=["Super Admin SaaS"])
 
@@ -81,7 +85,7 @@ async def get_saas_metrics(
 @router.get("/subscriptions")
 async def list_subscriptions(
     status: Optional[str] = Query(None, description="Filtrar por status: ACTIVE, TRIAL, CANCELLED, PAST_DUE"),
-    plan_tier: Optional[str] = Query(None, description="Filtrar por plano: STARTER, PRO, BUSINESS, ENTERPRISE, START, PREMIUM, FLEX, FUNDADOR"),
+    plan_tier: Optional[str] = Query(None, description="Filtrar por plano: FLEX, START, PRO, PREMIUM, FUNDADOR ou plano legado"),
     payload: dict = Depends(require_roles("SUPERADMIN")),
     db: AsyncSession = Depends(get_db)
 ):
@@ -92,22 +96,20 @@ async def list_subscriptions(
 
     if status:
         query = query.where(Subscription.status == status.upper())
+    if plan_tier:
+        query = query.where(Subscription.plan.has(Plan.tier == plan_tier.upper()))
 
     result = await db.execute(query)
     subs = result.scalars().all()
 
+    contracts = (await db.execute(
+        select(SubscriptionContract).where(SubscriptionContract.status.in_(("ACTIVE", "PENDING")))
+    )).scalars().all()
+
     items = []
     for s in subs:
-        effective_commission = (
-            float(s.custom_commission_percentage)
-            if (s.is_custom_contract and s.custom_commission_percentage is not None)
-            else float(s.plan.commission_percentage if s.plan else 0.0)
-        )
-        effective_price = (
-            float(s.custom_monthly_price)
-            if (s.is_custom_contract and s.custom_monthly_price is not None)
-            else float(s.mrr_amount)
-        )
+        terms = effective_terms(s)
+        by_status = {c.status: c for c in contracts if c.subscription_id == s.id}
 
         items.append({
             "id": s.id,
@@ -128,8 +130,11 @@ async def list_subscriptions(
             "setup_fee": float(s.setup_fee) if s.setup_fee is not None else 0.0,
             "trial_end_date": s.trial_end_date.isoformat() if s.trial_end_date else None,
             "due_day": s.due_day or 10,
-            "effective_commission_percentage": effective_commission,
-            "effective_monthly_price": effective_price
+            "effective_commission_percentage": float(terms.commission_percentage),
+            "effective_monthly_price": float(terms.monthly_price),
+            "effective_max_courts": terms.max_courts,
+            "contract": contract_view(by_status.get("ACTIVE")),
+            "offer": contract_view(by_status.get("PENDING")),
         })
 
     return items
@@ -237,44 +242,20 @@ async def update_subscription_contract(
     """
     SuperAdmin: Personaliza o contrato de uma arena/organização específica (comissão customizada, mensalidade, vencimento, limite de quadras).
     """
-    res = await db.execute(
-        select(Subscription)
-        .where(Subscription.id == subscription_id)
-        .options(selectinload(Subscription.plan), selectinload(Subscription.organization))
-    )
-    sub = res.scalar_one_or_none()
-    if not sub:
+    organization_id = await db.scalar(select(Subscription.organization_id).where(Subscription.id == subscription_id))
+    if not organization_id:
         raise HTTPException(status_code=404, detail="Assinatura não encontrada.")
-
-    sub.is_custom_contract = data.is_custom_contract
-    if data.custom_monthly_price is not None:
-        sub.custom_monthly_price = data.custom_monthly_price
-        sub.mrr_amount = data.custom_monthly_price
-    if data.custom_commission_percentage is not None:
-        sub.custom_commission_percentage = data.custom_commission_percentage
-    if data.custom_max_courts is not None:
-        sub.custom_max_courts = data.custom_max_courts
-    if data.setup_fee is not None:
-        sub.setup_fee = data.setup_fee
-    if data.trial_end_date is not None:
-        sub.trial_end_date = data.trial_end_date
-    if data.due_day is not None:
-        sub.due_day = data.due_day
-    if data.status is not None:
-        sub.status = data.status.upper()
-    if data.plan_id:
-        plan_check = await db.execute(select(Plan).where(Plan.id == data.plan_id))
-        new_plan = plan_check.scalar_one_or_none()
-        if new_plan:
-            sub.plan_id = new_plan.id
-            if not sub.is_custom_contract or sub.custom_monthly_price is None:
-                sub.mrr_amount = new_plan.monthly_price
+    sub = await get_subscription(db, organization_id, lock=True)
+    if data.plan_id and data.plan_id != sub.plan_id:
+        raise HTTPException(status_code=400, detail="Para mudar de plano, use a troca de plano da arena.")
+    await update_contract(db, sub, data, payload.get("sub"))
+    organization_name = await db.scalar(select(Organization.name).where(Organization.id == organization_id))
 
     await db.commit()
     await db.refresh(sub)
     return {
         "id": sub.id,
-        "organization_name": sub.organization.name if sub.organization else None,
+        "organization_name": organization_name,
         "is_custom_contract": sub.is_custom_contract,
         "custom_monthly_price": float(sub.custom_monthly_price) if sub.custom_monthly_price is not None else None,
         "custom_commission_percentage": float(sub.custom_commission_percentage) if sub.custom_commission_percentage is not None else None,
@@ -283,6 +264,22 @@ async def update_subscription_contract(
         "mrr_amount": float(sub.mrr_amount),
         "status": sub.status,
         "message": "Contrato customizado atualizado com sucesso!"
+    }
+
+
+@router.get("/subscriptions/{subscription_id}/contracts")
+async def list_subscription_contracts(
+    subscription_id: str,
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Histórico contratual e estimativa de encerramento antecipado. A estimativa não gera cobrança."""
+    rows = (await db.execute(select(SubscriptionContract).where(SubscriptionContract.subscription_id == subscription_id)
+                             .order_by(SubscriptionContract.created_at.desc()))).scalars().all()
+    active = next((c for c in rows if c.status == "ACTIVE"), None)
+    return {
+        "contracts": [contract_view(c) for c in rows],
+        "termination": {r: termination_estimate(active, r) for r in ("CUSTOMER_REQUEST", "PLATFORM_FAULT")} if is_committed(active) else None,
     }
 
 
@@ -408,7 +405,7 @@ async def list_admin_venues(
     return items
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 class VenueStatusUpdate(BaseModel):
     is_active: Optional[bool] = None
@@ -611,6 +608,9 @@ async def delete_venue_logical(
 
         # 2. Exclusão física segura em cascata controlada
         org_id = venue.organization_id
+        if await db.scalar(select(func.count(SubscriptionContract.id)).where(
+                SubscriptionContract.organization_id == org_id, SubscriptionContract.accepted_at.is_not(None))):
+            raise HTTPException(status_code=400, detail="Há contrato aceito por esta arena. Arquive em vez de excluir.")
 
         # Limpar mídia
         media_assets = await db.execute(select(MediaAsset).where(MediaAsset.venue_id == venue_id))
@@ -651,6 +651,7 @@ async def delete_venue_logical(
         other_venues = await db.execute(select(func.count(Venue.id)).where(Venue.organization_id == org_id, Venue.id != venue_id))
         if (other_venues.scalar() or 0) == 0:
             subs = await db.execute(select(Subscription).where(Subscription.organization_id == org_id))
+            await db.execute(delete(SubscriptionContract).where(SubscriptionContract.organization_id == org_id))
             for s in subs.scalars().all():
                 await db.delete(s)
             mems = await db.execute(select(OrganizationMember).where(OrganizationMember.organization_id == org_id))
@@ -830,9 +831,10 @@ async def change_venue_owner(
 
 class ChangeVenuePlanRequest(BaseModel):
     plan_tier: str
-    custom_monthly_price: Optional[Decimal] = None
-    custom_commission_percentage: Optional[Decimal] = None
-    trial_days: Optional[int] = None
+    custom_monthly_price: Optional[Decimal] = Field(None, ge=0)
+    custom_commission_percentage: Optional[Decimal] = Field(None, ge=0, le=100)
+    trial_days: Optional[int] = Field(None, ge=0, le=365)
+    end_reason: Optional[Literal["CUSTOMER_REQUEST", "PLATFORM_FAULT"]] = None
 
 
 @router.put("/venues/{venue_id}/commercial-plan")
@@ -850,49 +852,15 @@ async def change_venue_commercial_plan(
     if not venue:
         raise HTTPException(status_code=404, detail="Arena não encontrada.")
 
-    plan_res = await db.execute(select(Plan).where(Plan.tier == data.plan_tier.upper()))
-    plan = plan_res.scalar_one_or_none()
-    if not plan:
-        raise HTTPException(status_code=404, detail=f"Plano '{data.plan_tier}' não encontrado.")
-
-    sub_res = await db.execute(select(Subscription).where(Subscription.organization_id == venue.organization_id))
-    subscription = sub_res.scalar_one_or_none()
-
-    now = datetime.now(timezone.utc)
-    if not subscription:
-        subscription = Subscription(
-            organization_id=venue.organization_id,
-            plan_id=plan.id,
-            status="ACTIVE",
-            billing_cycle="MONTHLY",
-            current_period_start=now,
-            current_period_end=now + timedelta(days=30),
-            mrr_amount=data.custom_monthly_price if data.custom_monthly_price is not None else plan.monthly_price,
-            custom_monthly_price=data.custom_monthly_price,
-            custom_commission_percentage=data.custom_commission_percentage,
-            trial_end_date=now + timedelta(days=data.trial_days) if data.trial_days else None,
-        )
-        db.add(subscription)
-    else:
-        subscription.plan_id = plan.id
-        if data.custom_monthly_price is not None:
-            subscription.custom_monthly_price = data.custom_monthly_price
-            subscription.mrr_amount = data.custom_monthly_price
-        else:
-            subscription.mrr_amount = plan.monthly_price
-        if data.custom_commission_percentage is not None:
-            subscription.custom_commission_percentage = data.custom_commission_percentage
-        if data.trial_days is not None:
-            subscription.trial_end_date = now + timedelta(days=data.trial_days)
-            subscription.status = "TRIAL"
-
+    sub, offer = await change_plan(
+        db, venue.organization_id, data.plan_tier, data.custom_monthly_price, data.custom_commission_percentage,
+        data.trial_days, data.end_reason, payload.get("sub"))
+    current = sub.plan.name
     await db.commit()
-    return {
-        "success": True,
-        "message": f"Condições contratuais da arena alteradas para o plano {plan.name} com sucesso."
-    }
-
-
+    if offer:
+        return {"success": True, "pending_acceptance": True,
+                "message": f"Proposta do plano {offer.plan_name} enviada. A arena segue no plano {current} até o gestor aceitar as condições em Mercado Pago e plano."}
+    return {"success": True, "pending_acceptance": False, "message": f"A arena está no plano {current}."}
 
 
 @router.post("/venues", status_code=status.HTTP_201_CREATED)
@@ -949,19 +917,10 @@ async def create_venue_with_owner(
     )
     db.add(membership)
 
-    # 4. Assinatura SaaS inicial (Plano Pro padrão)
-    plan_res = await db.execute(select(Plan).where(Plan.tier == "PRO").limit(1))
-    plan = plan_res.scalar_one_or_none()
-    if plan:
-        sub = Subscription(
-            organization_id=org.id,
-            plan_id=plan.id,
-            status="ACTIVE",
-            billing_cycle="MONTHLY",
-            current_period_end=datetime.now(timezone.utc) + timedelta(days=30),
-            mrr_amount=plan.monthly_price
-        )
-        db.add(sub)
+    # 4. Assinatura inicial no Pro; o plano pode ser trocado em seguida
+    sub, _ = await start_subscription(db, org.id, "PRO", trial_days=0, actor_id=payload.get("sub"))
+    if len(data.courts or []) > sub.contracted_max_courts:
+        raise HTTPException(status_code=409, detail=f"A arena começa no plano {sub.plan.name}, com até {sub.contracted_max_courts} quadras. Cadastre as demais depois de mudar de plano.")
 
     # 5. Criar Arena (Venue)
     venue = Venue(
@@ -1240,6 +1199,7 @@ async def add_court_to_venue(
     venue = venue_res.scalar_one_or_none()
     if not venue:
         raise HTTPException(status_code=404, detail="Arena não encontrada.")
+    await ensure_court_capacity(db, venue)
 
     court = Court(
         venue_id=venue.id,

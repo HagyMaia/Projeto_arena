@@ -3,7 +3,7 @@ from app.models.organization import Organization, OrganizationMember
 from app.models.venue import Venue, Court, CourtImage, OperatingHour, WhatsAppContact
 from app.models.booking import Booking, CourtBlock
 from app.models.payment import Payment, PaymentEventLog, VenuePaymentAccount
-from app.models.subscription import Plan, Subscription
+from app.models.subscription import Plan, Subscription, SubscriptionContract
 
 from app.models.arena_request import ArenaRequest
 from app.models.media import MediaAsset
@@ -24,6 +24,7 @@ __all__ = [
     "PaymentEventLog",
     "Plan",
     "Subscription",
+    "SubscriptionContract",
     "ArenaRequest",
     "MediaAsset",
 ]

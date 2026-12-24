@@ -255,6 +255,46 @@ await Promise.all([
     }
   }),
 
+  journey("Fundador só vale após proposta do SuperAdmin e aceite do gestor; vitrine leva o plano ao cadastro", async (page) => {
+    await page.goto(`${BASE}/sobre#planos`);
+    for (const p of ["Flex", "Start", "Pro", "Premium", "Fundador"]) await page.getByRole("heading", { level: 3, name: p, exact: true }).waitFor();
+    assert.equal(await page.getByRole("heading", { level: 3, name: /Starter|Business|Enterprise/ }).count(), 0);
+    await page.getByText(/economia de R\$\s480,00 em 12 meses/).waitFor();
+    if (process.env.SHOTS) await page.locator("#planos").screenshot({ path: `${process.env.SHOTS}/vitrine.png` });
+    await page.getByRole("link", { name: "Solicitar cadastro no plano Fundador" }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll("select")].some((s) => s.value === "FUNDADOR"));
+
+    await login(page, "admin@arenago.com.br", "admin123");
+    await page.waitForURL(/admin/);
+    await page.getByRole("navigation", { name: "Módulos" }).getByRole("button", { name: "Planos e assinaturas" }).click();
+    await page.getByRole("heading", { level: 1, name: "Planos e assinaturas" }).waitFor();
+    await page.getByRole("row", { name: /Beach Arena/ }).waitFor();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/admin.png`, fullPage: true });
+    await page.getByRole("navigation", { name: "Módulos" }).getByRole("button", { name: "Arenas e proprietários" }).click();
+    await page.locator("div", { has: page.getByRole("heading", { name: "Beach Arena Itaim" }) }).getByTitle("Alterar plano comercial e condições contratuais").last().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox").first().selectOption("FUNDADOR");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/proposta.png` });
+    await dialog.getByRole("button", { name: "Enviar proposta" }).click();
+    await page.getByText("enviada. A arena segue no plano").waitFor();
+
+    await page.evaluate(() => localStorage.clear());
+    await page.setViewportSize({ width: 375, height: 800 });
+    await manager(page);
+    await page.goto(`${BASE}/manager?tab=integrations`);
+    await page.getByRole("tab", { name: "Plano: proposta para aceitar" }).click();
+    const hire = page.getByRole("button", { name: "Contratar plano Fundador" });
+    await hire.waitFor();
+    assert.equal(await hire.isDisabled(), true);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/aceite.png`, fullPage: true });
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 1);
+    await page.getByLabel(/Li e aceito as condições/).check();
+    await hire.click();
+    await page.getByText("Seu aceite foi registrado").waitFor();
+    await page.getByText(/Fidelidade de .* Não há renovação automática/).waitFor();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/contratado.png`, fullPage: true });
+  }),
+
   journey("Cadastro de atleta e de arena, senha errada e redirecionamento externo recusado", async (page) => {
     await page.goto(`${BASE}/login?redirect=//example.com`);
     await page.getByLabel("E-mail").fill("jogador@arenago.com.br");

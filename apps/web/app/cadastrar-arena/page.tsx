@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, HTMLInputAutoCompleteAttribute, useState } from "react";
+import { FormEvent, HTMLInputAutoCompleteAttribute, useEffect, useState } from "react";
 import { CheckCircle2, MessageCircle } from "lucide-react";
 import { Notice } from "@/components/ui";
-import { api, ArenaRequestSubmitResponse } from "@/lib/api";
+import { api, ArenaRequestSubmitResponse, PublicPlan } from "@/lib/api";
+import { planOption } from "@/lib/plans";
 import { cn, STANDARD_SPORT_OPTIONS } from "@/lib/utils";
 
 const EMPTY = { arena_name: "", responsible_name: "", whatsapp: "", email: "", document_number: "", postal_code: "", address_street: "", address_number: "", address_complement: "", neighborhood: "", city: "", state: "", operating_hours_description: "", description: "" };
@@ -12,6 +13,16 @@ const EMPTY = { arena_name: "", responsible_name: "", whatsapp: "", email: "", d
 export default function CadastrarArenaPage() {
   const [form, setForm] = useState(EMPTY);
   const [courts, setCourts] = useState(1);
+  const [plans, setPlans] = useState<PublicPlan[]>([]);
+  const [plan, setPlan] = useState("");
+  useEffect(() => {
+    // O plano é só um interesse: se a lista não carregar, o cadastro continua sem ele.
+    api.getPublicPlans().then((list) => {
+      setPlans(list);
+      const wanted = new URLSearchParams(window.location.search).get("plano");
+      if (list.some((p) => p.tier === wanted)) setPlan(wanted!);
+    }).catch(() => {});
+  }, []);
   const [sports, setSports] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -45,7 +56,7 @@ export default function CadastrarArenaPage() {
     setBusy(true);
     try {
       const values = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim() || undefined])) as unknown as typeof EMPTY;
-      setResult(await api.createArenaRequest({ ...values, state: form.state.trim().toUpperCase(), document_type: doc ? (doc.length === 11 ? "CPF" : "CNPJ") : undefined, court_count: courts, sports_modalities: sports }));
+      setResult(await api.createArenaRequest({ ...values, state: form.state.trim().toUpperCase(), document_type: doc ? (doc.length === 11 ? "CPF" : "CNPJ") : undefined, court_count: courts, requested_plan_tier: plan || undefined, sports_modalities: sports }));
       window.scrollTo({ top: 0 });
     } catch (err: any) {
       setError(err.message);
@@ -111,6 +122,16 @@ export default function CadastrarArenaPage() {
             <label className="block"><span className="label">Quadras</span><input type="number" min={1} max={50} required className="field" value={courts} onChange={(e) => setCourts(Number(e.target.value))} /></label>
             {input("operating_hours_description", "Horário de funcionamento", { className: "sm:col-span-2" })}
           </div>
+          {plans.length > 0 && (
+            <label className="mt-4 block">
+              <span className="label">Plano de interesse (opcional)</span>
+              <select className="field" value={plan} onChange={(e) => setPlan(e.target.value)}>
+                <option value="">Decidir depois</option>
+                {plans.map((p) => <option key={p.tier} value={p.tier}>{planOption(p)}</option>)}
+              </select>
+              <span className="muted mt-1 block text-xs">A contratação só acontece depois da análise. Planos com fidelidade pedem seu aceite no painel.</span>
+            </label>
+          )}
           <label className="mt-4 block"><span className="label">Sobre a arena (opcional)</span><textarea rows={3} className="field" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
         </fieldset>
         {error && <Notice tone="danger">{error}</Notice>}

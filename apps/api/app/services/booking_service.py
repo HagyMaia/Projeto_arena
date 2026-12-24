@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.plan_service import platform_fee as calculate_platform_fee
 from app.core.redis_client import DistributedLock
 from app.models.booking import Booking, CourtBlock
 from app.models.organization import Organization, OrganizationMember
@@ -345,27 +346,9 @@ async def create_booking_with_lock(
 
         # 6. Criar registro financeiro correspondente com taxa de comissão dinâmica
         # Evita duplicidade de comissões/receita quando a reserva é coberta por plano mensalista já contratado
-        fee_rate = Decimal("0.00")
-        if is_covered_by_plan:
-            fee_rate = Decimal("0.00")
-        else:
-            # Consultar comissão comercial do plano ou contrato customizado da arena
-            org = court.venue.organization if (court.venue and court.venue.organization) else None
-            sub = org.subscription if org else None
-
-            if sub and sub.is_custom_contract and sub.custom_commission_percentage is not None:
-                fee_rate = Decimal(str(sub.custom_commission_percentage)) / Decimal("100")
-            elif sub and sub.plan and sub.plan.commission_percentage is not None:
-                fee_rate = Decimal(str(sub.plan.commission_percentage)) / Decimal("100")
-            else:
-                fee_rate = Decimal("0.00")
-
-        # Se comissão for 0% (Planos START, PRO, PREMIUM, FUNDADOR), a taxa da plataforma é estritamente R$ 0,00
-        if fee_rate <= Decimal("0.00"):
-            platform_fee = Decimal("0.00")
-        else:
-            platform_fee = round(total_amount * fee_rate, 2)
-
+        # Comissão ArenaGo contratada pela arena; mensalista já pago não gera nova comissão
+        org = court.venue.organization if court.venue else None
+        platform_fee = Decimal("0.00") if is_covered_by_plan else calculate_platform_fee(total_amount, org.subscription if org else None)
         net_amount = total_amount - platform_fee
         payment = Payment(
             booking_id=new_booking.id,

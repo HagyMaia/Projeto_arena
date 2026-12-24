@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, text
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
@@ -20,6 +20,7 @@ class Plan(Base):
     setup_fee = Column(Numeric(10, 2), default=0.00)
     trial_days = Column(Integer, default=14)
     promo_months = Column(Integer, default=0)
+    commitment_months = Column(Integer, default=0, server_default="0", nullable=False)  # fidelidade, exige aceite
     features = Column(Text, nullable=True)
     is_active = Column(Boolean, default=True)
 
@@ -38,6 +39,11 @@ class Subscription(Base):
     current_period_end = Column(DateTime(timezone=True), nullable=False)
     mrr_amount = Column(Numeric(10, 2), nullable=False)
     
+    # Condições contratadas: não mudam quando o catálogo muda (ver plan_service.effective_terms)
+    contracted_monthly_price = Column(Numeric(10, 2), nullable=True)
+    contracted_commission_percentage = Column(Numeric(5, 2), nullable=True)
+    contracted_max_courts = Column(Integer, nullable=True)
+
     # Customizações e contratos especiais por organização
     is_custom_contract = Column(Boolean, default=False, nullable=False)
     custom_monthly_price = Column(Numeric(10, 2), nullable=True)
@@ -52,3 +58,38 @@ class Subscription(Base):
 
     organization = relationship("Organization", back_populates="subscription")
     plan = relationship("Plan", back_populates="subscriptions")
+
+
+class SubscriptionContract(Base):
+    """Histórico das condições de cada assinatura, com proposta, aceite e fidelidade. Nunca é apagado."""
+    __tablename__ = "subscription_contracts"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    subscription_id = Column(String(36), ForeignKey("subscriptions.id", ondelete="RESTRICT"), nullable=False)
+    status = Column(String(20), nullable=False)  # PENDING, ACTIVE, ENDED, DECLINED, SUPERSEDED
+    plan_tier = Column(String(50), nullable=False)
+    plan_name = Column(String(100), nullable=False)
+    monthly_price = Column(Numeric(10, 2), nullable=False)
+    commission_percentage = Column(Numeric(5, 2), nullable=False)
+    max_courts = Column(Integer, nullable=False)
+    trial_days = Column(Integer, default=0, server_default="0", nullable=False)
+    commitment_months = Column(Integer, default=0, server_default="0", nullable=False)
+    terms_version = Column(String(40), nullable=True)
+    terms_text = Column(Text, nullable=True)
+    accepted_at = Column(DateTime(timezone=True), nullable=True)
+    accepted_by_user_id = Column(String(36), nullable=True)
+    commitment_start = Column(DateTime(timezone=True), nullable=True)
+    commitment_end = Column(DateTime(timezone=True), nullable=True)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    ended_by_user_id = Column(String(36), nullable=True)
+    end_reason = Column(String(30), nullable=True)  # CUSTOMER_REQUEST, PLATFORM_FAULT
+    termination_estimate = Column(Numeric(10, 2), nullable=True)  # estimativa, nunca cobrada
+    created_by_user_id = Column(String(36), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = tuple(
+        Index(f"uq_contract_{s.lower()}", "subscription_id", unique=True,
+              postgresql_where=text(f"status = '{s}'"), sqlite_where=text(f"status = '{s}'"))
+        for s in ("PENDING", "ACTIVE")
+    )
