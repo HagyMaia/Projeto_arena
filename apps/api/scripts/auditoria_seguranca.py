@@ -2,6 +2,7 @@
 Auditoria de segurança do banco. Uso pelo proprietário, na própria máquina.
 
     python scripts/auditoria_seguranca.py                       somente leitura
+    python scripts/auditoria_seguranca.py --planos              somente leitura: planos e assinaturas
     python scripts/auditoria_seguranca.py --redefinir E-MAIL    define nova senha
     python scripts/auditoria_seguranca.py --desativar E-MAIL    bloqueia a conta, sem apagar nada
 
@@ -73,16 +74,37 @@ async def auditar(db: asyncpg.Connection, chave: str) -> int:
     return alertas
 
 
+async def planos(db: asyncpg.Connection) -> None:
+    async with db.transaction(readonly=True):
+        print("\nPlano | situação | mensalidade | comissão | quadras | assinaturas (contrato especial) | mensalidade contratada")
+        for r in await db.fetch("""SELECT p.tier, p.is_active, p.monthly_price, p.commission_percentage, p.max_courts, p.features,
+                   count(s.id) n, count(s.id) FILTER (WHERE s.is_custom_contract) esp,
+                   coalesce(sum(s.mrr_amount) FILTER (WHERE s.status = 'ACTIVE'), 0) mrr,
+                   (SELECT string_agg(x.status || ' ' || x.q, ', ' ORDER BY x.status) FROM
+                      (SELECT status, count(*) q FROM subscriptions WHERE plan_id = p.id GROUP BY status) x) situacoes
+                 FROM plans p LEFT JOIN subscriptions s ON s.plan_id = p.id GROUP BY p.id ORDER BY p.monthly_price"""):
+            print(f"{r['tier']} | {'ativo' if r['is_active'] else 'inativo'} | R$ {r['monthly_price']} | {r['commission_percentage']}% | {r['max_courts']} | {r['situacoes'] or 0} ({r['esp']}) | R$ {r['mrr']}")
+            print(f"    recursos: {r['features'] or 'não cadastrados'}")
+        print("\nArenas por plano:")
+        for r in await db.fetch("""SELECT p.tier, s.status, v.name, v.is_published, (SELECT count(*) FROM courts c WHERE c.venue_id = v.id) quadras
+                 FROM venues v LEFT JOIN subscriptions s ON s.organization_id = v.organization_id LEFT JOIN plans p ON p.id = s.plan_id
+                 WHERE v.is_deleted IS NOT TRUE ORDER BY p.monthly_price, v.name"""):
+            print(f"  {r['tier'] or 'SEM ASSINATURA'} | {r['status'] or '-'} | {r['name']} | {r['quadras']} quadras | {'publicada' if r['is_published'] else 'não publicada'}")
+
+
 async def main() -> None:
     p = argparse.ArgumentParser()
     acao = p.add_mutually_exclusive_group()
     acao.add_argument("--redefinir", metavar="EMAIL")
     acao.add_argument("--desativar", metavar="EMAIL")
+    acao.add_argument("--planos", action="store_true")
     a = p.parse_args()
     url = os.getenv("AUDITORIA_DATABASE_URL") or getpass.getpass("URL do banco: ")
     url = re.sub(r"^postgres(ql)?(\+asyncpg)?://", "postgresql://", url.strip().strip("'\"")).split("?")[0]
     db = await asyncpg.connect(url, ssl="require" if "neon.tech" in url else None, statement_cache_size=0)
     try:
+        if a.planos:
+            return await planos(db)
         if not (a.redefinir or a.desativar):
             chave = os.getenv("AUDITORIA_ENCRYPTION_KEY")  # definida vazia, pula a pergunta
             if chave is None:
