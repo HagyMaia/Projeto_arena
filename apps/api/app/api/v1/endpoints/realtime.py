@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from typing import Optional
-from fastapi import APIRouter, Query, Request
+from fastapi import HTTPException, APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.services.realtime_service import RealtimeBroadcaster
@@ -22,6 +22,8 @@ async def sse_events(
     Canal de Server-Sent Events (SSE) para atualização instantânea de agendamentos e pagamentos.
     Permite ao painel do gestor e ao checkout receberem notificações imediatas sem sobrecarregar com polling.
     """
+    if not venue_id and not booking_id:
+        raise HTTPException(status_code=400, detail="Informe venue_id ou booking_id.")
     queue = RealtimeBroadcaster.subscribe()
 
     async def event_generator():
@@ -41,6 +43,9 @@ async def sse_events(
                         continue
 
                     event_name = msg.get("event", "message")
+                    if not booking_id:
+                        # Canal público da arena: só o que muda na grade, sem identificar reservas
+                        data = {k: data[k] for k in ("venue_id", "court_id", "status") if k in data}
                     payload_json = json.dumps(data)
                     yield f"event: {event_name}\ndata: {payload_json}\n\n"
                 except asyncio.TimeoutError:

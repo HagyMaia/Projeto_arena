@@ -38,7 +38,20 @@ def create_access_token(subject: Union[str, Any], role: str, expires_delta: Opti
     return encoded_jwt
 
 
-async def get_current_user_payload(token: str = Depends(oauth2_scheme)) -> dict:
+async def _load_active_identity(db: AsyncSession, user_id: str) -> Optional[tuple]:
+    from app.models.user import User
+    row = (await db.execute(select(User.role, User.is_active).where(User.id == user_id))).first()
+    return row if row and row.is_active else None
+
+
+async def get_current_user_payload(
+    token: str = Depends(oauth2_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    O papel vem sempre do banco: rebaixar ou desativar uma conta tem efeito imediato,
+    sem esperar o token expirar.
+    """
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Credenciais inválidas ou expiradas",
@@ -49,9 +62,12 @@ async def get_current_user_payload(token: str = Depends(oauth2_scheme)) -> dict:
         user_id: str = payload.get("sub")
         if user_id is None:
             raise credentials_exception
-        return payload
     except JWTError:
         raise credentials_exception
+    identity = await _load_active_identity(db, user_id)
+    if identity is None:
+        raise credentials_exception
+    return {**payload, "role": identity.role}
 
 
 async def get_optional_user_payload(token: Optional[str] = Depends(oauth2_scheme_optional)) -> Optional[dict]:

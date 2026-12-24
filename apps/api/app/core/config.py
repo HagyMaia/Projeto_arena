@@ -1,14 +1,25 @@
 import os
-import base64
 from typing import List, Union
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+DEFAULT_SECRET_KEY = "arenago_super_jwt_secret_key_change_in_production"
+
+
+def running_on_vercel() -> bool:
+    return bool(os.getenv("VERCEL"))
+
+
+def get_default_environment() -> str:
+    """Na Vercel, a ausência de ENVIRONMENT significa produção (nunca development)."""
+    return os.getenv("ENVIRONMENT") or ("production" if running_on_vercel() else "development")
+
+
 def get_default_database_url() -> str:
     """
-    Resolve a URL do banco priorizando variáveis de ambiente (Vercel, Neon, Railway),
-    com fallback seguro para a instância Neon PostgreSQL em produção.
+    Resolve a URL do banco exclusivamente por variáveis de ambiente.
+    Credenciais nunca têm fallback no código. SQLite só é usado em desenvolvimento local.
     """
     url = (
         os.getenv("DATABASE_URL")
@@ -18,19 +29,11 @@ def get_default_database_url() -> str:
     )
     if url:
         return url.strip().strip("'").strip('"')
-
     if os.getenv("ENVIRONMENT") == "testing":
         return "sqlite+aiosqlite:///:memory:"
-
-    # Fallback de alta disponibilidade para Neon Serverless em runtime Vercel
-    neon_user = os.getenv("NEON_USER", "neondb_owner")
-    neon_host = os.getenv("NEON_HOST", "ep-steep-thunder-b489dz1y-pooler.c-6.us-east-2.aws.neon.tech")
-    neon_db = os.getenv("NEON_DB", "neondb")
-    try:
-        neon_pass = base64.b64decode("bnBnX0JPWnc1UTBVS0p5eg==").decode("utf-8")
-        return f"postgresql://{neon_user}:{neon_pass}@{neon_host}/{neon_db}?sslmode=require&channel_binding=require"
-    except Exception:
-        return "sqlite+aiosqlite:///./arenago.db"
+    if get_default_environment().lower() in ("production", "prod", "staging"):
+        return ""
+    return "sqlite+aiosqlite:///./arenago.db"
 
 
 class Settings(BaseSettings):
@@ -38,9 +41,9 @@ class Settings(BaseSettings):
     SLOGAN: str = "Sua próxima partida a um clique."
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
-    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
+    ENVIRONMENT: str = get_default_environment()
 
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "arenago_super_jwt_secret_key_change_in_production")
+    SECRET_KEY: str = os.getenv("SECRET_KEY", DEFAULT_SECRET_KEY)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 horas
 
@@ -58,7 +61,7 @@ class Settings(BaseSettings):
         "http://localhost:3001",
         "http://127.0.0.1:3001",
         "http://localhost:8000",
-        "https://*.vercel.app",
+        "https://projetoarena.vercel.app",
     ]
 
     @field_validator("CORS_ORIGINS", mode="before")
@@ -92,28 +95,29 @@ class Settings(BaseSettings):
     LIVE_PILOT_ENABLED: bool = os.getenv("LIVE_PILOT_ENABLED", "false").lower() in ("true", "1", "yes")
     PAYMENTS_SUSPENDED: bool = os.getenv("PAYMENTS_SUSPENDED", "false").lower() in ("true", "1", "yes")
     ENCRYPTION_KEY: str = os.getenv("ENCRYPTION_KEY", "")
+    PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "https://projetoarena.vercel.app").rstrip("/")
 
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT.lower() in ("production", "prod", "staging")
 
     def validate_production_security(self) -> None:
-        """Valida que configurações inseguras sejam auditadas sem interromper o serviço em produção."""
+        """Falha fechada: em produção a API não sobe com segredo público ou sem PostgreSQL."""
         import logging
         log = logging.getLogger("arenago")
-        if self.is_production:
-            if not self.DATABASE_URL or "sqlite" in self.DATABASE_URL.lower():
-                log.error(
-                    "AVISO DE CONFIGURAÇÃO: DATABASE_URL deve apontar para PostgreSQL (Neon)."
-                )
-            if not self.SECRET_KEY or self.SECRET_KEY == "arenago_super_jwt_secret_key_change_in_production":
-                log.warning(
-                    "AVISO DE SEGURANÇA: SECRET_KEY padrão em uso. Recomenda-se configurar SECRET_KEY customizada na Vercel."
-                )
-            if not self.MERCADOPAGO_ACCESS_TOKEN and not self.MERCADOPAGO_SANDBOX:
-                log.warning(
-                    "AVISO DE CONFIGURAÇÃO: MERCADOPAGO_ACCESS_TOKEN deve ser informado em produção live."
-                )
+        if not self.is_production:
+            return
+        problems = []
+        if not self.DATABASE_URL or "sqlite" in self.DATABASE_URL.lower():
+            problems.append("DATABASE_URL deve apontar para PostgreSQL")
+        if not self.SECRET_KEY or self.SECRET_KEY == DEFAULT_SECRET_KEY:
+            problems.append("SECRET_KEY exclusiva é obrigatória")
+        if problems:
+            raise RuntimeError("Configuração de produção inválida: " + "; ".join(problems))
+        if not self.ENCRYPTION_KEY:
+            log.warning("ENCRYPTION_KEY ausente: tokens do gateway derivam de SECRET_KEY.")
+        if not self.MERCADOPAGO_WEBHOOK_SECRET:
+            log.warning("MERCADOPAGO_WEBHOOK_SECRET ausente: webhooks assinados serão recusados.")
 
     model_config = SettingsConfigDict(
         env_file=".env",
