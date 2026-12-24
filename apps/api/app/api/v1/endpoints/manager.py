@@ -17,6 +17,7 @@ from app.models.payment import Payment, PaymentEventLog
 from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
+from app.services.venue_time import is_valid_timezone, resolve_timezone_name, venue_today, venue_tz
 from app.services.booking_service import acquire_court_advisory_lock
 from app.services.operating_hours_service import (
     generate_operational_hourly_slots,
@@ -67,27 +68,24 @@ async def verify_venue_manager_access(venue_id: str, payload: dict, db: AsyncSes
 async def get_manager_timeline(
     target_date: Optional[date] = Query(None, description="Data da timeline (padrão hoje)"),
     venue_id: Optional[str] = Query(None, description="Filtrar por arena específica"),
-    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
     db: AsyncSession = Depends(get_db)
 ):
     """
     Retorna a linha do tempo diária para a arena do gestor.
     """
-    if not target_date:
-        target_date = datetime.now(timezone.utc).date()
-
     user_id = payload.get("sub")
     is_superadmin = payload.get("role") == "SUPERADMIN"
 
     # Identificar organização do gestor se não for SuperAdmin
-    org_id = None
+    org_ids = []
     if not is_superadmin:
         org_res = await db.execute(
             select(OrganizationMember.organization_id).where(OrganizationMember.user_id == user_id)
         )
-        org_id = org_res.scalar_one_or_none()
-        if not org_id:
-            return {"date": target_date.isoformat(), "timeline": []}
+        org_ids = list(org_res.scalars().all())
+        if not org_ids:
+            return {"date": (target_date or date.today()).isoformat(), "timeline": []}
 
     # Buscar arenas e quadras da organização (excluindo arenas deletadas)
     venue_query = (
@@ -101,20 +99,24 @@ async def get_manager_timeline(
     )
     if venue_id:
         if not is_superadmin:
-            venue_query = venue_query.where(Venue.organization_id == org_id, Venue.id == venue_id)
+            venue_query = venue_query.where(Venue.organization_id.in_(org_ids), Venue.id == venue_id)
         else:
             venue_query = venue_query.where(Venue.id == venue_id)
-    elif org_id:
-        venue_query = venue_query.where(Venue.organization_id == org_id)
+    elif org_ids:
+        venue_query = venue_query.where(Venue.organization_id.in_(org_ids))
 
     venues_res = await db.execute(venue_query)
     venues = venues_res.scalars().all()
 
     if not venues:
-        return {"date": target_date.isoformat(), "timeline": []}
+        return {"date": (target_date or date.today()).isoformat(), "timeline": []}
+
+    if not target_date:
+        target_date = venue_today(venues[0])
 
     day_start = datetime.combine(target_date, time(0, 0), tzinfo=timezone.utc)
-    day_end = datetime.combine(target_date, time(23, 59, 59), tzinfo=timezone.utc)
+    # Inclui a madrugada seguinte: arenas que fecham depois da meia-noite
+    day_end = datetime.combine(target_date + timedelta(days=1), time(23, 59, 59), tzinfo=timezone.utc)
 
     timeline_data = []
     for venue in venues:
@@ -225,20 +227,28 @@ async def get_manager_stats(
     payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
     db: AsyncSession = Depends(get_db)
 ):
-    today = datetime.now(timezone.utc).date()
+    ref_venue = (
+        await db.execute(select(Venue).where(Venue.id == venue_id)) if venue_id
+        else await db.execute(
+            select(Venue)
+            .join(OrganizationMember, OrganizationMember.organization_id == Venue.organization_id)
+            .where(OrganizationMember.user_id == payload.get("sub"), Venue.is_deleted == False)
+        )
+    ).scalars().first()
+    today = venue_today(ref_venue)
     day_start = datetime.combine(today, time(0, 0), tzinfo=timezone.utc)
     day_end = datetime.combine(today, time(23, 59, 59), tzinfo=timezone.utc)
 
     user_id = payload.get("sub")
     is_superadmin = payload.get("role") == "SUPERADMIN"
 
-    org_id = None
+    org_ids = []
     if not is_superadmin:
         org_res = await db.execute(
             select(OrganizationMember.organization_id).where(OrganizationMember.user_id == user_id)
         )
-        org_id = org_res.scalar_one_or_none()
-        if not org_id:
+        org_ids = list(org_res.scalars().all())
+        if not org_ids:
             return {
                 "today": today.isoformat(),
                 "total_bookings_today": 0,
@@ -254,11 +264,11 @@ async def get_manager_stats(
     )
     if venue_id:
         if not is_superadmin:
-            court_query = court_query.where(Venue.organization_id == org_id, Venue.id == venue_id)
+            court_query = court_query.where(Venue.organization_id.in_(org_ids), Venue.id == venue_id)
         else:
             court_query = court_query.where(Venue.id == venue_id)
-    elif org_id:
-        court_query = court_query.where(Venue.organization_id == org_id)
+    elif org_ids:
+        court_query = court_query.where(Venue.organization_id.in_(org_ids))
 
     c_res = await db.execute(court_query)
     court_ids = c_res.scalars().all()
@@ -301,11 +311,11 @@ async def get_manager_stats(
     )
     if venue_id:
         if not is_superadmin:
-            venue_q = venue_q.where(Venue.organization_id == org_id, Venue.id == venue_id)
+            venue_q = venue_q.where(Venue.organization_id.in_(org_ids), Venue.id == venue_id)
         else:
             venue_q = venue_q.where(Venue.id == venue_id)
-    elif org_id:
-        venue_q = venue_q.where(Venue.organization_id == org_id)
+    elif org_ids:
+        venue_q = venue_q.where(Venue.organization_id.in_(org_ids))
 
     v_res = await db.execute(venue_q)
     venues_for_stats = v_res.scalars().all()
@@ -330,7 +340,7 @@ async def get_manager_stats(
 
 @router.get("/venues")
 async def list_manager_venues(
-    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -354,10 +364,10 @@ async def list_manager_venues(
         org_res = await db.execute(
             select(OrganizationMember.organization_id).where(OrganizationMember.user_id == user_id)
         )
-        org_id = org_res.scalar_one_or_none()
-        if not org_id:
+        org_ids = list(org_res.scalars().all())
+        if not org_ids:
             return []
-        query = query.where(Venue.organization_id == org_id)
+        query = query.where(Venue.organization_id.in_(org_ids))
 
     venues_res = await db.execute(query)
     venues = venues_res.scalars().all()
@@ -523,7 +533,7 @@ class CourtBlockResponse(BaseModel):
 async def list_court_blocks(
     venue_id: str,
     court_id: str,
-    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -548,7 +558,7 @@ async def create_court_block(
     venue_id: str,
     court_id: str,
     data: CourtBlockCreate,
-    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -588,7 +598,7 @@ async def create_court_block(
             )
         )
     )
-    if overlap_booking.scalar_one_or_none():
+    if overlap_booking.scalars().first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Não é possível criar o bloqueio pois já existe uma reserva confirmada ou em andamento neste horário."
@@ -605,7 +615,7 @@ async def create_court_block(
             )
         )
     )
-    if overlap_block.scalar_one_or_none():
+    if overlap_block.scalars().first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Já existe um bloqueio cadastrado para esta quadra que sobrepõe o horário informado."
@@ -628,7 +638,7 @@ async def delete_court_block(
     venue_id: str,
     court_id: str,
     block_id: str,
-    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -662,7 +672,7 @@ class RecordPaymentRequest(BaseModel):
 async def record_operator_payment(
     booking_id: str,
     data: RecordPaymentRequest,
-    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -822,8 +832,11 @@ async def get_current_manager_venue(
         .where(Subscription.organization_id == venue.organization_id)
     )
     subscription = sub_res.scalar_one_or_none()
+    contact = await get_primary_whatsapp(venue.id, db)
 
     return {
+        "whatsapp": contact.phone_number if contact else None,
+        "timezone": resolve_timezone_name(venue.timezone, venue.state),
         "id": venue.id,
         "organization_id": venue.organization_id,
         "name": venue.name,
@@ -854,6 +867,15 @@ async def get_current_manager_venue(
     }
 
 
+async def get_primary_whatsapp(venue_id: str, db: AsyncSession) -> Optional[WhatsAppContact]:
+    res = await db.execute(
+        select(WhatsAppContact)
+        .where(WhatsAppContact.venue_id == venue_id, WhatsAppContact.is_active == True)
+        .order_by(WhatsAppContact.is_primary.desc(), WhatsAppContact.created_at.asc())
+    )
+    return res.scalars().first()
+
+
 @router.put("/venues/current")
 async def update_current_manager_venue(
     data: VenueUpdatePayload,
@@ -867,18 +889,45 @@ async def update_current_manager_venue(
     venue = await get_manager_venue(payload, db, venue_id)
 
     update_dict = data.model_dump(exclude_unset=True)
+    whatsapp = update_dict.pop("whatsapp", None)
+    for field in ("name", "address_street", "address_number", "neighborhood", "city", "state", "postal_code"):
+        if field in update_dict and not (update_dict[field] or "").strip():
+            if field == "name":
+                raise HTTPException(status_code=422, detail="O nome da arena é obrigatório.")
+            update_dict[field] = ""  # colunas NOT NULL
+    if update_dict.get("timezone") and not is_valid_timezone(update_dict["timezone"]):
+        raise HTTPException(status_code=422, detail="Fuso horário inválido.")
     for field, val in update_dict.items():
-        if hasattr(venue, field):
-            setattr(venue, field, val)
+        setattr(venue, field, val.strip() if isinstance(val, str) else val)
+
+    if whatsapp is not None:
+        contact = await get_primary_whatsapp(venue.id, db)
+        if whatsapp.strip():
+            if contact:
+                contact.phone_number = whatsapp.strip()
+            else:
+                db.add(WhatsAppContact(
+                    venue_id=venue.id,
+                    department="Reservas",
+                    label=f"Atendimento {venue.name}",
+                    phone_number=whatsapp.strip(),
+                    is_primary=True,
+                    is_active=True,
+                ))
+        elif contact:
+            contact.is_active = False
 
     venue.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(venue)
 
+    contact = await get_primary_whatsapp(venue.id, db)
     return {
         "success": True,
         "message": "Informações da arena atualizadas com sucesso.",
         "venue": {
+            "whatsapp": contact.phone_number if contact else None,
+            "timezone": resolve_timezone_name(venue.timezone, venue.state),
             "id": venue.id,
             "name": venue.name,
             "slug": venue.slug,
@@ -1349,21 +1398,27 @@ async def add_current_employee(
     """
     venue = await get_manager_venue(payload, db, venue_id)
     clean_email = data.email.strip().lower()
+    member_role = data.role.strip().upper()
+    if member_role not in ("MANAGER", "EMPLOYEE"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Função inválida. Use MANAGER ou EMPLOYEE."
+        )
 
     # Buscar se o usuário já existe
     user_res = await db.execute(select(User).where(User.email == clean_email))
     user = user_res.scalar_one_or_none()
 
     if not user:
-        # Criar usuário novo com senha temporária
-        import uuid
-        temp_pwd = str(uuid.uuid4())[:8]
+        # Senha aleatória e desconhecida: o colaborador entra com Google ou define a própria senha
+        import secrets
+        temp_pwd = secrets.token_urlsafe(32)
         user = User(
             email=clean_email,
             hashed_password=get_password_hash(temp_pwd),
             full_name=data.full_name.strip(),
             phone=data.phone,
-            role=data.role,
+            role=member_role,
             is_active=True,
         )
         db.add(user)
@@ -1382,17 +1437,21 @@ async def add_current_employee(
             detail="Este usuário já faz parte da equipe desta arena."
         )
 
+    # Conta de jogador já existente passa a acessar o painel
+    if user.role == "PLAYER":
+        user.role = member_role
+
     membership = OrganizationMember(
         organization_id=venue.organization_id,
         user_id=user.id,
-        role=data.role,
+        role=member_role,
     )
     db.add(membership)
     await db.commit()
 
     return {
         "success": True,
-        "message": f"Colaborador {user.full_name} vinculado com sucesso à arena.",
+        "message": f"{user.full_name} foi vinculado à arena. O acesso é feito com Google ({user.email}) ou definindo uma senha em \"Esqueci minha senha\".",
         "employee": {
             "user_id": user.id,
             "email": user.email,
@@ -1717,16 +1776,6 @@ async def update_manager_profile(
     }
 
 
-def _get_venue_tz(tz_name: Optional[str]):
-    try:
-        if tz_name:
-            from zoneinfo import ZoneInfo
-            return ZoneInfo(tz_name)
-    except Exception:
-        pass
-    return timezone(timedelta(hours=-3))
-
-
 SPORT_TRANSLATIONS = {
     "FOOTBALL": "Futebol",
     "SAND_VOLLEYBALL": "Vôlei de Areia",
@@ -1761,7 +1810,7 @@ async def get_manager_analytics(
     - Separação entre transações comerciais LIVE e Sandbox.
     """
     venue = await get_manager_venue(payload, db, venue_id)
-    tz = _get_venue_tz(getattr(venue, "timezone", None))
+    tz = venue_tz(venue)
     now_tz = datetime.now(tz)
 
     # Definir intervalos do período atual e período anterior para comparação
@@ -1798,6 +1847,11 @@ async def get_manager_analytics(
     p_end_utc = p_end_local.astimezone(timezone.utc)
     prev_start_utc = prev_start_local.astimezone(timezone.utc)
     prev_end_utc = prev_end_local.astimezone(timezone.utc)
+    # Reservas são gravadas no horário de parede da arena (ver venue_time); pagamentos, em UTC real
+    p_start_wall = p_start_local.replace(tzinfo=timezone.utc)
+    p_end_wall = p_end_local.replace(tzinfo=timezone.utc)
+    prev_start_wall = prev_start_local.replace(tzinfo=timezone.utc)
+    prev_end_wall = prev_end_local.replace(tzinfo=timezone.utc)
 
     # Buscar quadras da arena para filtros e cálculos de ocupação
     courts_stmt = select(Court).where(Court.venue_id == venue.id, Court.is_active == True)
@@ -1810,7 +1864,6 @@ async def get_manager_analytics(
     op_hours_stmt = select(OperatingHour).where(OperatingHour.venue_id == venue.id)
     op_hours_res = await db.execute(op_hours_stmt)
     operating_hours = op_hours_res.scalars().all()
-    op_hours_map = {oh.day_of_week: oh for oh in operating_hours}
 
     # 1. Carregar pagamentos do período
     payments_stmt = (
@@ -1835,7 +1888,7 @@ async def get_manager_analytics(
             ("arenago-pix-" in (p.pix_code or "")) or
             (p.mp_payment_id and any(k in str(p.mp_payment_id) for k in ("mock_", "mp_pix_", "mp_test_", "mp_card_")))
         )
-        if is_sim or getattr(p, "live_mode", True) is False:
+        if is_sim or (p.mp_payment_id and p.live_mode is False):
             sb_payments.append(p)
         else:
             live_payments.append(p)
@@ -1853,8 +1906,8 @@ async def get_manager_analytics(
         .join(Court, Booking.court_id == Court.id)
         .where(
             Court.venue_id == venue.id,
-            Booking.start_time >= p_start_utc,
-            Booking.start_time <= p_end_utc,
+            Booking.start_time >= p_start_wall,
+            Booking.start_time <= p_end_wall,
         )
     )
     if court_id:
@@ -1886,7 +1939,7 @@ async def get_manager_analytics(
             ("arenago-pix-" in (p.pix_code or "")) or
             (p.mp_payment_id and any(k in str(p.mp_payment_id) for k in ("mock_", "mp_pix_", "mp_test_", "mp_card_")))
         )
-        if is_sim or getattr(p, "live_mode", True) is False:
+        if is_sim or (p.mp_payment_id and p.live_mode is False):
             prev_sb_payments.append(p)
         else:
             prev_live_payments.append(p)
@@ -1919,8 +1972,8 @@ async def get_manager_analytics(
         .join(Court, Booking.court_id == Court.id)
         .where(
             Court.venue_id == venue.id,
-            Booking.start_time >= prev_start_utc,
-            Booking.start_time <= prev_end_utc,
+            Booking.start_time >= prev_start_wall,
+            Booking.start_time <= prev_end_wall,
         )
     )
     if court_id:
@@ -1986,19 +2039,8 @@ async def get_manager_analytics(
     cur_d = p_start_local.date()
     end_d = p_end_local.date()
     while cur_d <= end_d:
-        # day_of_week: 0=Domingo, 6=Sábado
-        py_weekday = cur_d.weekday()  # 0=Segunda, 6=Domingo
-        venue_dow = 0 if py_weekday == 6 else (py_weekday + 1)
-        oh = op_hours_map.get(venue_dow)
-        if oh and not oh.is_closed:
-            open_dt = datetime.combine(cur_d, oh.open_time)
-            close_dt = datetime.combine(cur_d, oh.close_time)
-            if close_dt > open_dt:
-                hours_open = (close_dt - open_dt).total_seconds() / 3600.0
-                total_operational_hours += hours_open * target_court_count
-        else:
-            # Fallback padrão 07:00 às 23:00 (16h)
-            total_operational_hours += 16.0 * target_court_count
+        day_slots = generate_operational_hourly_slots(get_venue_day_operating_hours(operating_hours, cur_d), cur_d)
+        total_operational_hours += len(day_slots) * target_court_count
         cur_d += timedelta(days=1)
 
     occupancy_rate = min(100.0, round((total_booked_hours / max(1.0, total_operational_hours)) * 100.0, 1))
@@ -2017,7 +2059,7 @@ async def get_manager_analytics(
             .where(
                 Booking.user_id.in_(distinct_user_ids),
                 Booking.status == "CONFIRMED",
-                Booking.start_time < p_start_utc
+                Booking.start_time < p_start_wall
             )
             .distinct()
         )
@@ -2092,7 +2134,7 @@ async def get_manager_analytics(
 
     for b in period_bookings:
         if b.start_time:
-            b_iso = _as_utc(b.start_time).astimezone(tz).date().isoformat()
+            b_iso = _as_utc(b.start_time).date().isoformat()
             if b_iso in daily_bookings_map:
                 if b.status == "CONFIRMED":
                     daily_bookings_map[b_iso]["confirmed"] += 1
@@ -2195,8 +2237,8 @@ async def get_manager_analytics(
     heatmap_index = {(c["day_of_week"], c["hour"]): idx for idx, c in enumerate(heatmap_matrix)}
     for b in confirmed_bookings:
         if b.start_time and b.end_time:
-            b_local_start = _as_utc(b.start_time).astimezone(tz)
-            b_local_end = _as_utc(b.end_time).astimezone(tz)
+            b_local_start = _as_utc(b.start_time)
+            b_local_end = _as_utc(b.end_time)
             py_w = b_local_start.weekday()
             dow = 0 if py_w == 6 else (py_w + 1)
             start_h = b_local_start.hour
@@ -2222,6 +2264,7 @@ async def get_manager_analytics(
         "venue_id": venue.id,
         "venue_name": venue.name,
         "environment": "SANDBOX" if settings.MERCADOPAGO_SANDBOX else "LIVE",
+        "includes_test_payments": not live_payments and bool(sb_payments),
         "timezone": tz.key if hasattr(tz, "key") else "America/Sao_Paulo",
         "filters_applied": {
             "court_id": court_id,

@@ -65,8 +65,8 @@ async def get_saas_metrics(
 
     churn_rate = round((cancelled_subscriptions / total_subscriptions * 100), 1) if total_subscriptions > 0 else 0.0
 
-    # Crescimento do MRR baseado em assinaturas ativas
-    mrr_growth = round((active_subscriptions / total_subscriptions * 100), 1) if total_subscriptions > 0 else 0.0
+    # Crescimento de MRR exige histórico mensal, que ainda não é armazenado: não é estimado.
+    mrr_growth = None
 
     return {
         "total_subscriptions": total_subscriptions,
@@ -936,7 +936,12 @@ async def create_venue_with_owner(
         organization_id=org.id,
         name=data.name,
         slug=base_slug,
-        description=data.description or f"Estrutura completa para esportes e lazer da {data.name}.",
+        description=data.description,
+        logo_url=data.logo_url,
+        amenities=data.amenities,
+        cancellation_rules=data.cancellation_rules,
+        latitude=data.latitude,
+        longitude=data.longitude,
         phone=data.phone or data.owner_phone,
         address_street=data.address_street,
         address_number=data.address_number,
@@ -945,9 +950,9 @@ async def create_venue_with_owner(
         city=data.city,
         state=data.state,
         postal_code=data.postal_code,
-        cover_image_url=data.cover_image_url or "https://images.unsplash.com/photo-1595435934249-5df7ed86e1c0?auto=format&fit=crop&w=800&q=80",
-        rating_average=5.0,
-        rating_count=1,
+        cover_image_url=data.cover_image_url,
+        rating_average=0,
+        rating_count=0,
         is_active=True,
         is_published=True,
         is_deleted=False
@@ -959,16 +964,17 @@ async def create_venue_with_owner(
     for day in range(7):
         db.add(OperatingHour(venue_id=venue.id, day_of_week=day, open_time=time(7, 0), close_time=time(23, 0)))
 
-    # 7. Contato de WhatsApp Oficial da Arena
-    db.add(WhatsAppContact(
-        venue_id=venue.id,
-        department="Reservas & Atendimento",
-        label="WhatsApp Oficial da Arena",
-        phone_number=data.phone or data.owner_phone or "5592984923316",
-        custom_message=f"Olá! Gostaria de informações sobre horários na {data.name}.",
-        is_primary=True,
-        is_active=True
-    ))
+    # 7. Contato de WhatsApp da arena, somente se informado
+    contact_phone = data.phone or data.owner_phone
+    if contact_phone:
+        db.add(WhatsAppContact(
+            venue_id=venue.id,
+            department="Reservas",
+            label=f"Atendimento {data.name}",
+            phone_number=contact_phone,
+            is_primary=True,
+            is_active=True
+        ))
 
     # 8. Mapeamento de normalização de esportes e superfícies
     sport_map = {
@@ -1043,11 +1049,8 @@ async def create_venue_with_owner(
             sport_types="FOOTBALL",
             surface="SYNTHETIC_GRASS",
             is_indoor=False,
-            default_hourly_rate=Decimal("100.00"),
-            discount_percentage=Decimal("10.00"),
-            promo_badge="PROMO 10% OFF",
-            promo_subtext="Desconto inaugural de 10%",
-            is_active=True
+            default_hourly_rate=Decimal("0.00"),
+            is_active=False  # rascunho: o gestor define preço e modalidade antes de ativar
         )
         db.add(court)
         await db.flush()

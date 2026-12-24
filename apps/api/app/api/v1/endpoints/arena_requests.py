@@ -1,5 +1,5 @@
 import json
-import random
+import secrets
 import re
 import string
 import urllib.parse
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit
 from app.core.security import get_password_hash, require_roles
 from app.models.arena_request import ArenaRequest
 from app.models.organization import Organization, OrganizationMember
@@ -38,8 +39,8 @@ SUPPORT_PHONE_CLEAN = "5592984923316"
 
 def generate_request_number() -> str:
     """Gera um número de protocolo amigável e único: REQ-2026-XXXX"""
-    random_digits = "".join(random.choices(string.digits, k=4))
-    return f"REQ-2026-{random_digits}"
+    digits = "".join(secrets.choice(string.digits) for _ in range(6))
+    return f"REQ-{datetime.now(timezone.utc).year}-{digits}"
 
 
 def generate_whatsapp_message_and_url(req: ArenaRequest, modalities: List[str]) -> tuple[str, str]:
@@ -122,7 +123,12 @@ def map_to_response(req: ArenaRequest) -> ArenaRequestResponse:
     )
 
 
-@router.post("", response_model=ArenaRequestResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ArenaRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("arena-request", 5, 3600))],
+)
 async def submit_arena_request(
     data: ArenaRequestCreate,
     db: AsyncSession = Depends(get_db)
@@ -277,6 +283,21 @@ async def approve_arena_request(
         org_check = await db.execute(select(Organization).where(Organization.document_number == req.document_number))
         org = org_check.scalar_one_or_none()
     
+    # Um documento já cadastrado não dá acesso à organização existente: só quem já é membro prossegue.
+    already_member = False
+    if org:
+        member_check = await db.execute(
+            select(OrganizationMember.id)
+            .join(User, User.id == OrganizationMember.user_id)
+            .where(OrganizationMember.organization_id == org.id, User.email == req.email)
+        )
+        already_member = member_check.first() is not None
+        if not already_member:
+            raise HTTPException(
+                status_code=409,
+                detail=f"O documento informado já pertence à organização '{org.name}'. Confirme a titularidade antes de aprovar."
+            )
+
     if not org:
         org = Organization(
             name=f"{req.arena_name} Gestão Esportiva",
@@ -291,7 +312,7 @@ async def approve_arena_request(
     user_res = await db.execute(select(User).where(User.email == req.email))
     owner_user = user_res.scalar_one_or_none()
     
-    generated_password = data.manager_password or f"Arena@{random.randint(1000, 9999)}"
+    generated_password = data.manager_password or secrets.token_urlsafe(12)
     is_new_user = False
 
     if owner_user:
@@ -312,13 +333,9 @@ async def approve_arena_request(
         db.add(owner_user)
         await db.flush()
 
-    # Vincular na Organização
-    membership = OrganizationMember(
-        organization_id=org.id,
-        user_id=owner_user.id,
-        role="MANAGER"
-    )
-    db.add(membership)
+    # Vincular na Organização (o mesmo dono pode aprovar uma segunda arena)
+    if not already_member:
+        db.add(OrganizationMember(organization_id=org.id, user_id=owner_user.id, role="MANAGER"))
 
     # 4. Assinatura SaaS Inicial com plano e condições contratuais selecionadas
     selected_tier = (data.plan_tier or "PRO").upper()
@@ -361,20 +378,20 @@ async def approve_arena_request(
         organization_id=org.id,
         name=req.arena_name,
         slug=base_slug,
-        description=req.description or f"Complexo esportivo {req.arena_name}. Agende seu horário online no ArenaGo.",
+        description=req.description,
         phone=req.whatsapp,
-        address_street=req.address_street or "Avenida Principal",
-        address_number=req.address_number or "S/N",
+        address_street=req.address_street or "",
+        address_number=req.address_number or "",
         address_complement=req.address_complement,
-        neighborhood=req.neighborhood or "Bairro Central",
+        neighborhood=req.neighborhood or "",
         city=req.city,
         state=req.state,
-        postal_code=req.postal_code or "69000-000",
+        postal_code=req.postal_code or "",
         cover_image_url=None,
         logo_url=None,
-        amenities=json.dumps(["Vestiários", "Wi-Fi"]),
-        cancellation_rules="Cancelamento com reembolso integral até 24h antes do horário agendado.",
-        rating_average=5.0,
+        amenities=None,
+        cancellation_rules=None,
+        rating_average=0,
         rating_count=0,
         is_active=True,
         is_published=False,  # DRAFT: Requer configuração e publicação pelo proprietário via checklist
