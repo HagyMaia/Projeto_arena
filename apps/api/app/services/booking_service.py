@@ -52,6 +52,20 @@ async def enforce_booking_privileges(db: AsyncSession, payload: dict, data: Book
     )
 
 
+async def commission_rate(db: AsyncSession, organization_id: str) -> Decimal:
+    """Comissão ArenaGo vigente (fração), conforme contrato customizado ou plano da organização."""
+    sub = (await db.execute(
+        select(Subscription).where(Subscription.organization_id == organization_id).options(selectinload(Subscription.plan))
+    )).scalar_one_or_none()
+    if not sub:
+        return Decimal("0")
+    if sub.is_custom_contract and sub.custom_commission_percentage is not None:
+        pct = sub.custom_commission_percentage
+    else:
+        pct = sub.plan.commission_percentage if sub.plan and sub.plan.commission_percentage is not None else 0
+    return Decimal(str(pct)) / Decimal("100")
+
+
 async def expire_unpaid_bookings(db: AsyncSession) -> int:
     """
     Identifica reservas pendentes que ultrapassaram a janela de hold (ex: 10 minutos)
@@ -314,6 +328,8 @@ async def create_booking_with_lock(
             payment_status=payment_status,
             sport_type=getattr(data, "sport_type", None) or court.sport_type,
             notes=data.notes,
+            customer_name=((data.customer_name or "").strip() or None) if booking_type in OPERATOR_BOOKING_TYPES else None,
+            customer_phone=((data.customer_phone or "").strip() or None) if booking_type in OPERATOR_BOOKING_TYPES else None,
             expires_at=expires_at
         )
         db.add(new_booking)

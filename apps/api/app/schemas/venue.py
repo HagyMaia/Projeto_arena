@@ -169,7 +169,7 @@ class VenueWithOwnerCreate(BaseModel):
 
     owner_name: str
     owner_email: str
-    owner_password: str
+    owner_password: Optional[str] = None
     owner_phone: Optional[str] = None
     # Quadras iniciais
     courts: Optional[List[CourtCreatePayload]] = []

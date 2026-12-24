@@ -135,6 +135,7 @@ async def get_manager_timeline(
                 .where(
                     Booking.court_id == court.id,
                     Booking.status.in_(["PENDING", "CONFIRMED"]),
+                    or_(Booking.status == "CONFIRMED", Booking.expires_at.is_(None), Booking.expires_at > datetime.now(timezone.utc)),
                     Booking.start_time <= day_end,
                     Booking.end_time >= day_start
                 )
@@ -164,25 +165,33 @@ async def get_manager_timeline(
                 block = next((bk for bk in court_blocks if _as_utc(bk.start_time) < slot_dt_end and _as_utc(bk.end_time) > slot_dt_start), None)
 
                 if booking:
-                    is_hold = booking.status == "PENDING" or booking.payment_status == "PENDING"
+                    is_hold = booking.status == "PENDING"
                     is_paid = booking.payment_status == "PAID"
                     slots.append({
                         "hour": slot_time,
+                        "slot_start": slot_dt_start.isoformat(),
+                        "slot_finish": slot_dt_end.isoformat(),
                         "end_hour": slot_end,
                         "status": "HOLD" if is_hold else "BOOKED",
                         "color": "#D97706" if is_hold else "#0F172A",
                         "booking_id": booking.id,
-                        "customer_name": booking.user.full_name if booking.user else "Cliente Balcão",
-                        "customer_email": booking.user.email if booking.user else None,
+                        "customer_name": booking.customer_name or (booking.user.full_name if booking.user else "Cliente de balcão"),
+                        "customer_phone": booking.customer_phone,
+                        "customer_email": booking.user.email if (booking.user and not booking.customer_name) else None,
+                        "recurrence_id": booking.recurrence_id,
+                        "start_time": _as_utc(booking.start_time).isoformat(),
+                        "end_time": _as_utc(booking.end_time).isoformat(),
                         "booking_type": booking.booking_type,
                         "payment_status": booking.payment_status,
                         "is_paid": is_paid,
-                        "label": f"{slot_time} - {slot_end} • {court.name} -- {'Aguardando Pagamento (Hold)' if is_hold else 'Confirmado'}",
+                        "label": f"{slot_time} - {slot_end} • {court.name} - {'Aguardando pagamento' if is_hold else 'Confirmado'}",
                         "total_amount": float(booking.total_amount)
                     })
                 elif block:
                     slots.append({
                         "hour": slot_time,
+                        "slot_start": slot_dt_start.isoformat(),
+                        "slot_finish": slot_dt_end.isoformat(),
                         "end_hour": slot_end,
                         "status": "BLOCKED",
                         "color": "#DC2626",  # Vermelho para bloqueio/manutenção
@@ -195,6 +204,8 @@ async def get_manager_timeline(
                 else:
                     slots.append({
                         "hour": slot_time,
+                        "slot_start": slot_dt_start.isoformat(),
+                        "slot_finish": slot_dt_end.isoformat(),
                         "end_hour": slot_end,
                         "status": "AVAILABLE",
                         "color": "#059669",  # Verde-esmeralda oficial

@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.core.database import get_db
 from app.models.booking import Booking, CourtBlock
 from app.models.media import MediaAsset
+from app.models.subscription import Plan
 from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
 from app.schemas.booking import SlotAvailability
 from app.services.venue_time import venue_now_wall, venue_today
@@ -371,6 +372,25 @@ async def get_court_slots(
         )
 
     return slots
+
+
+@router.get("/platform/plans")
+async def list_public_plans(db: AsyncSession = Depends(get_db)):
+    """Planos comerciais ativos, exatamente como cadastrados pelo SuperAdmin."""
+    rows = await db.execute(select(Plan).where(Plan.is_active.is_(True)).order_by(Plan.monthly_price.asc()))
+    return [
+        {
+            "tier": p.tier,
+            "name": p.name,
+            "description": p.description,
+            "monthly_price": float(p.monthly_price or 0),
+            "commission_percentage": float(p.commission_percentage or 0),
+            "max_courts": p.max_courts,
+            "trial_days": p.trial_days or 0,
+            "setup_fee": float(p.setup_fee or 0),
+        }
+        for p in rows.scalars()
+    ]
 
 
 @router.get("/platform/whatsapp-contacts", response_model=List[WhatsAppContactResponse])

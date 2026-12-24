@@ -257,6 +257,10 @@ async def create_payment_intent(
 
     if data.payment_method not in ("PIX", "CREDIT_CARD"):
         raise HTTPException(status_code=400, detail="Forma de pagamento online inválida.")
+    if data.payment_method == "CREDIT_CARD" and settings.ENVIRONMENT != "testing" and not settings.CARD_PAYMENTS_ENABLED:
+        raise HTTPException(status_code=400, detail="Pagamento com cartão ainda não está disponível. Utilize Pix.")
+    if data.card_token and (data.card_token.startswith("tok_test_") or data.card_token.isdigit()) and settings.ENVIRONMENT != "testing":
+        raise HTTPException(status_code=400, detail="Token de cartão inválido.")
     if data.payment_method == "CREDIT_CARD" and not data.card_token and settings.ENVIRONMENT != "testing":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -550,6 +554,19 @@ async def create_payment_intent(
         date_formatted=booking.start_time.strftime("%d/%m/%Y"),
         time_range=f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}"
     )
+
+
+@router.get("/venues/{venue_id}/options")
+async def get_venue_payment_options(venue_id: str, db: AsyncSession = Depends(get_db)):
+    """Formas de pagamento online realmente disponíveis na arena. A public key é pública por definição."""
+    account = (await db.execute(
+        select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id)
+    )).scalar_one_or_none()
+    connected = bool(
+        account and account.status == "CONNECTED" and account.encrypted_access_token and not settings.PAYMENTS_SUSPENDED
+    )
+    card = bool(connected and settings.CARD_PAYMENTS_ENABLED and account.public_key)
+    return {"pix": connected, "card": card, "public_key": account.public_key if card else None}
 
 
 @router.post("/webhook")

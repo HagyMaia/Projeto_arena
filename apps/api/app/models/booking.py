@@ -21,6 +21,10 @@ class Booking(Base):
     payment_status = Column(String(30), default="PENDING", nullable=False) # PENDING, PAID, REFUNDED
     sport_type = Column(String(50), nullable=True) # FOOTBALL, SAND_VOLLEYBALL, FOOTVOLLEY
     notes = Column(Text, nullable=True)
+    # Cliente atendido no balcão: user_id aponta para o operador que lançou a reserva
+    customer_name = Column(String(255), nullable=True)
+    customer_phone = Column(String(30), nullable=True)
+    recurrence_id = Column(String(36), nullable=True, index=False)
     expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))

@@ -1,4 +1,5 @@
 import re
+import secrets
 import uuid
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -904,7 +905,7 @@ async def create_venue_with_owner(
             email=data.owner_email,
             full_name=data.owner_name,
             phone=data.owner_phone or data.phone,
-            hashed_password=get_password_hash(data.owner_password),
+            hashed_password=get_password_hash(data.owner_password or secrets.token_urlsafe(32)),
             role="MANAGER"
         )
         db.add(owner_user)

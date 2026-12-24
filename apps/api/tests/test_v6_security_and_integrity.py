@@ -525,3 +525,54 @@ async def test_pg_migration_rollbacks_and_reapplies():
                                ("001_concurrency_and_block_constraints.sql", 2)):
             await raw.execute((MIGRATIONS / name).read_text(encoding="utf-8"))
             assert await raw.fetchval(q) == expected
+
+
+# ------------------------------------------------------------------ operação da arena
+
+async def test_recurring_series_is_all_or_nothing_and_keeps_paid_dates():
+    arena, other, player = await make_arena(), await make_arena(), await make_user()
+    s, e = slot(arena.venue, days=2, hour=19)
+    data = body(arena.court, s, e, weeks=4, customer_name="Turma de Quarta", customer_phone="(92) 90000-0000")
+    url = f"{API}/manager/recurring-bookings"
+    async with client() as c:
+        assert (await c.post(url, headers=auth(player), json=data)).status_code == 403
+        assert (await c.post(url, headers=auth(other.owner), json=data)).status_code == 403
+        week3 = timedelta(weeks=2)
+        block = await c.post(f"{API}/manager/venues/{arena.venue.id}/courts/{arena.court.id}/blocks", headers=auth(arena.owner),
+                             json={"start_time": (s + week3).isoformat(), "end_time": (e + week3).isoformat()})
+        clash = await c.post(url, headers=auth(arena.owner), json=data)
+        assert clash.status_code == 409 and (s + week3).strftime("%d/%m/%Y") in clash.json()["detail"]
+        listing = lambda: c.get(f"{API}/manager/bookings", headers=auth(arena.owner), params={"recurring": True})
+        assert (await listing()).json()["total"] == 0
+        await c.delete(f"{API}/manager/venues/{arena.venue.id}/courts/{arena.court.id}/blocks/{block.json()['id']}", headers=auth(arena.owner))
+        made = await c.post(url, headers=auth(arena.owner), json=data)
+        assert made.status_code == 201 and made.json()["created"] == 4
+        items = (await listing()).json()["items"]
+        assert len(items) == 4 and items[0]["customer_name"] == "Turma de Quarta"
+        await c.post(f"{API}/manager/bookings/{items[-1]['id']}/record-payment", headers=auth(arena.owner), json={})
+        r = await c.post(f"{url}/{made.json()['recurrence_id']}/cancel", headers=auth(arena.owner))
+        assert r.json()["cancelled"] == 3
+        customers = (await c.get(f"{API}/manager/customers", headers=auth(arena.owner))).json()
+        assert [(x["name"], x["bookings_count"], x["paid_total"]) for x in customers] == [("Turma de Quarta", 1, 100.0)]
+        assert (await c.get(f"{API}/manager/customers", headers=auth(other.owner))).json() == []
+
+
+async def test_counter_booking_shows_customer_instead_of_operator():
+    arena = await make_arena()
+    s, e = slot(arena.venue)
+    async with client() as c:
+        await c.post(f"{API}/bookings", headers=auth(arena.owner),
+                     json=body(arena.court, s, e, booking_type="BALCAO_SINGLE", customer_name="Cliente Balcão Real"))
+        t = (await c.get(f"{API}/manager/timeline", headers=auth(arena.owner), params={"target_date": s.date().isoformat()})).json()
+        found = (await c.get(f"{API}/manager/bookings", headers=auth(arena.owner), params={"q": "balcão real"})).json()
+    booked = [x for x in t["timeline"][0]["courts"][0]["slots"] if x["status"] == "BOOKED"]
+    assert [x["customer_name"] for x in booked] == ["Cliente Balcão Real"] and booked[0]["is_paid"] is False
+    assert found["total"] == 1
+
+
+async def test_public_payment_options_hide_card_until_enabled():
+    arena = await make_arena()
+    async with client() as c:
+        assert (await c.get(f"{API}/payments/venues/{arena.venue.id}/options")).json() == {"pix": True, "card": False, "public_key": None}
+        plans = (await c.get(f"{API}/venues/platform/plans")).json()
+    assert {"START", "PRO", "FLEX"} <= {p["tier"] for p in plans}
