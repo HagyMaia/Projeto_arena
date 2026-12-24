@@ -20,4 +20,5 @@ export function middleware(req: NextRequest) {
   return NextResponse.rewrite(new URL(req.nextUrl.pathname + req.nextUrl.search, origin), { request: { headers } });
 }
 
-export const config = { matcher: "/api/:path*" };
+// A Vercel recusa middleware Edge em projetos com "services": precisa ser Node.js.
+export const config = { matcher: "/api/:path*", runtime: "nodejs" };
