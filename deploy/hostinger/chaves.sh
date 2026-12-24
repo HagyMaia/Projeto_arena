@@ -37,9 +37,9 @@ PY
 }
 
 corrigir(){
-  [ $# -gt 0 ] || erro "informe a variável"; local k v copia novo
+  [ $# -gt 0 ] || erro "informe a variável"; local k v copia
   for k in "$@"; do grep -qw -- "$k" <<<"$SEGREDOS" || erro "$k não pode ser alterada por aqui"; [ "$(grep -c "^$k=" "$ENVF")" = 1 ] || erro "$k deveria aparecer uma vez em $ENVF"; done
-  novo=$(mktemp "$ENVF.novo.XXXX"); trap 'rm -f "${novo:?}"' EXIT; cp -p "$ENVF" "$novo"
+  novo=$(mktemp "$ENVF.novo.XXXX"); trap 'rm -f "${novo:-}" "${novo:-}.x"' EXIT; cp -p "$ENVF" "$novo"
   for k in "$@"; do
     read -rsp "Cole o valor de $k da Vercel (não aparece na tela): " v; echo; v=${v%$'\r'}
     [ "$(impressao "$k" "$v")" = "$(esperado "$k")" ] || erro "$k não é igual ao da Vercel. Nada foi gravado"
