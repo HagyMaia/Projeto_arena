@@ -458,7 +458,7 @@ class MercadoPagoService:
             "payer": payer_dict,
             "date_of_expiration": formatted_expiration,
             "external_reference": booking_id,
-            "notification_url": "https://projetoarena.vercel.app/api/v1/payments/webhook"
+            "notification_url": f"{settings.PUBLIC_BASE_URL}/api/v1/payments/webhook"
         }
 
         headers = {
@@ -534,7 +534,7 @@ class MercadoPagoService:
                 "email": payer_email,
             },
             "external_reference": booking_id,
-            "notification_url": "https://projetoarena.vercel.app/api/v1/payments/webhook"
+            "notification_url": f"{settings.PUBLIC_BASE_URL}/api/v1/payments/webhook"
         }
 
         # Em ambientes de produção ou homologação real (fora de testes unitários), invoca o gateway oficial
@@ -705,7 +705,8 @@ class MercadoPagoService:
         cls,
         mp_payment_id: str,
         access_token: Optional[str] = None,
-        amount: Optional[Decimal] = None
+        amount: Optional[Decimal] = None,
+        idempotency_key: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Realiza estorno/reembolso oficial da transação no Mercado Pago.
@@ -730,7 +731,11 @@ class MercadoPagoService:
         if not token:
             raise ValueError("Token da arena obrigatório para estorno financeiro.")
 
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": idempotency_key or f"refund-{mp_payment_id}",
+        }
         payload = {}
         if amount:
             payload["amount"] = float(amount)
