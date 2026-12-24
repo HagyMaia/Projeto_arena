@@ -7,13 +7,18 @@ from sqlalchemy import select, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import get_current_user_payload, get_optional_user_payload
 from app.models.booking import Booking, CourtBlock
+from app.models.payment import PaymentEventLog
 from app.models.user import User
 from app.models.venue import Court, Venue
 from app.schemas.booking import BookingCreate, BookingResponse
-from app.services.booking_service import create_booking_with_lock
+from app.core.rate_limit import rate_limit
+from app.services.booking_service import create_booking_with_lock, enforce_booking_privileges
+from app.services.mercadopago_service import MercadoPagoService, decrypt_token
+from app.services.venue_time import venue_now_wall
 from app.services.email_service import (
     generate_booking_confirmation_html,
     send_booking_confirmation_email,
@@ -67,6 +72,15 @@ async def check_booking_availability(
     # 2. Ajustar timezones caso venham naive
     start_dt = req.start_time if req.start_time.tzinfo else req.start_time.replace(tzinfo=timezone.utc)
     end_dt = req.end_time if req.end_time.tzinfo else req.end_time.replace(tzinfo=timezone.utc)
+
+    if court.venue and start_dt <= venue_now_wall(court.venue):
+        return CheckAvailabilityResponse(
+            available=False,
+            court_id=court.id,
+            court_name=court.name,
+            venue_name=court.venue.name,
+            message="Este horário já passou. Escolha um horário futuro."
+        )
 
     # 3. Verificar sobreposição no banco de dados
     now = datetime.now(timezone.utc)
@@ -124,7 +138,7 @@ async def check_booking_availability(
         )
     )
     block_result = await db.execute(block_query)
-    existing_block = block_result.scalar_one_or_none()
+    existing_block = block_result.scalars().first()
     if existing_block:
         return CheckAvailabilityResponse(
             available=False,
@@ -150,6 +164,7 @@ async def create_booking(
     db: AsyncSession = Depends(get_db)
 ):
     user_id = payload.get("sub")
+    await enforce_booking_privileges(db, payload, booking_in)
     booking = await create_booking_with_lock(db=db, user_id=user_id, data=booking_in)
 
     # Obter dados do usuário para personalização e envio de email
@@ -163,7 +178,7 @@ async def create_booking(
     court = c_res.scalar_one_or_none()
 
     c_name = court.name if court else "Quadra Esportiva"
-    s_type = court.sport_type if court else "Esporte"
+    s_type = booking.sport_type or (court.sport_type if court else "Esporte")
     v_name = court.venue.name if (court and court.venue) else "ArenaGo Partner"
     v_addr = (
         f"{court.venue.address_street}, n. {court.venue.address_number}, {court.venue.neighborhood}, {court.venue.city} - {court.venue.state}"
@@ -172,23 +187,24 @@ async def create_booking(
     )
 
     # Disparo de e-mail de confirmação ao jogador
-    player_email = user.email if user else "jogador@arenago.com.br"
-    player_name = user.full_name if user else "Atleta ArenaGo"
+    # Confirmação só é enviada quando a reserva está de fato confirmada; hold pendente não gera e-mail.
+    player_name = user.full_name if user else "Atleta"
     date_formatted = booking.start_time.strftime("%d/%m")
     time_range = f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}"
     booking_code = f"{booking.id[:8].upper()}"
 
-    await send_booking_confirmation_email(
-        to_email=player_email,
-        player_name=player_name,
-        booking_code=booking_code,
-        venue_name=v_name,
-        court_name=c_name,
-        date_formatted=date_formatted,
-        time_range=time_range,
-        total_amount=float(booking.total_amount),
-        payment_method=booking.payment_method or "PIX"
-    )
+    if user and booking.status == "CONFIRMED":
+        await send_booking_confirmation_email(
+            to_email=user.email,
+            player_name=player_name,
+            booking_code=booking_code,
+            venue_name=v_name,
+            court_name=c_name,
+            date_formatted=date_formatted,
+            time_range=time_range,
+            total_amount=float(booking.total_amount),
+            payment_method=booking.payment_method or "PIX"
+        )
 
     return BookingResponse(
         id=booking.id,
@@ -228,7 +244,7 @@ async def list_my_bookings(
     out = []
     for b in bookings:
         c_name = b.court.name if b.court else None
-        s_type = b.court.sport_type if b.court else None
+        s_type = b.sport_type or (b.court.sport_type if b.court else None)
         v_name = b.court.venue.name if (b.court and b.court.venue) else None
         v_addr = f"{b.court.venue.address_street}, n. {b.court.venue.address_number}, {b.court.venue.neighborhood}, {b.court.venue.city} - {b.court.venue.state}" if (b.court and b.court.venue) else None
         
@@ -265,7 +281,7 @@ async def verify_booking_manager_access(booking: Booking, payload: dict, db: Asy
     user_id = payload.get("sub")
     if role == "SUPERADMIN" or booking.user_id == user_id:
         return
-    if role != "MANAGER":
+    if role not in ("MANAGER", "EMPLOYEE"):
         raise HTTPException(status_code=403, detail="Não autorizado a gerenciar esta reserva.")
 
     c_res = await db.execute(
@@ -310,7 +326,12 @@ async def cancel_booking(
     payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
-    result = await db.execute(select(Booking).where(Booking.id == booking_id))
+    result = await db.execute(
+        select(Booking).where(Booking.id == booking_id).options(
+            selectinload(Booking.payment),
+            selectinload(Booking.court).selectinload(Court.venue).selectinload(Venue.payment_account),
+        )
+    )
     booking = result.scalar_one_or_none()
 
     if not booking:
@@ -320,6 +341,25 @@ async def cancel_booking(
 
     if booking.status in ["CANCELLED", "COMPLETED"]:
         raise HTTPException(status_code=400, detail=f"A reserva já está {booking.status.lower()}.")
+
+    payment = booking.payment
+    if payment and payment.status == "PENDING":
+        # Invalida a cobrança em aberto para que não seja paga depois do cancelamento
+        if payment.mp_payment_id:
+            account = booking.court.venue.payment_account if booking.court and booking.court.venue else None
+            token = decrypt_token(account.encrypted_access_token) if account else None
+            await MercadoPagoService.cancel_payment_on_gateway(payment.mp_payment_id, access_token=token)
+        payment.status = "CANCELLED"
+        booking.payment_status = "CANCELLED"
+    elif payment and payment.status == "PAID":
+        # O reembolso não é automático: segue a política da arena e é executado pelo gestor.
+        db.add(PaymentEventLog(
+            booking_id=booking.id,
+            payment_id=payment.id,
+            event_type="PAID_BOOKING_CANCELLED_REFUND_REVIEW",
+            payload=f"Reserva paga cancelada por {payload.get('sub')}; reembolso aguarda análise da arena.",
+            status="PENDING"
+        ))
 
     booking.status = "CANCELLED"
     await db.commit()
@@ -331,7 +371,7 @@ class ResendEmailRequest(BaseModel):
     recipient_email: Optional[str] = None
 
 
-@router.post("/{booking_id}/send-confirmation-email")
+@router.post("/{booking_id}/send-confirmation-email", dependencies=[Depends(rate_limit("resend-email", 5, 600))])
 async def resend_confirmation_email(
     booking_id: str,
     req: Optional[ResendEmailRequest] = None,
@@ -358,15 +398,20 @@ async def resend_confirmation_email(
     u_res = await db.execute(select(User).where(User.id == booking.user_id))
     user = u_res.scalar_one_or_none()
 
-    target_email = (req.recipient_email if req and req.recipient_email else (user.email if user else "jogador@arenago.com.br")).strip()
-    player_name = user.full_name if user else "Atleta ArenaGo"
-    venue_name = booking.court.venue.name if (booking.court and booking.court.venue) else "Arena Show"
+    if booking.status != "CONFIRMED":
+        raise HTTPException(status_code=400, detail="O comprovante só fica disponível após a confirmação da reserva.")
+
+    target_email = (req.recipient_email if req and req.recipient_email else (user.email if user else "")).strip()
+    if not target_email:
+        raise HTTPException(status_code=400, detail="Informe um e-mail de destino.")
+    player_name = user.full_name if user else "Atleta"
+    venue_name = booking.court.venue.name if (booking.court and booking.court.venue) else "Arena"
     court_name = booking.court.name if booking.court else "Quadra Esportiva"
     date_formatted = booking.start_time.strftime("%d/%m")
     time_range = f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}"
     booking_code = f"{booking.id[:8].upper()}"
 
-    await send_booking_confirmation_email(
+    sent = await send_booking_confirmation_email(
         to_email=target_email,
         player_name=player_name,
         booking_code=booking_code,
@@ -378,6 +423,12 @@ async def resend_confirmation_email(
         payment_method=booking.payment_method or "PIX"
     )
 
+    if not sent and settings.ENVIRONMENT != "testing":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="O envio de e-mail está indisponível no momento. Seu voucher continua disponível no portal."
+        )
+
     return {
         "success": True,
         "message": f"E-mail de confirmação enviado com sucesso para {target_email}",
@@ -388,6 +439,7 @@ async def resend_confirmation_email(
 @router.get("/{booking_id}/email-preview", response_class=HTMLResponse)
 async def preview_booking_email(
     booking_id: str,
+    payload: dict = Depends(get_current_user_payload),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -404,12 +456,14 @@ async def preview_booking_email(
     if not booking:
         raise HTTPException(status_code=404, detail="Agendamento não encontrado.")
 
+    await verify_booking_manager_access(booking, payload, db)
+
     u_res = await db.execute(select(User).where(User.id == booking.user_id))
     user = u_res.scalar_one_or_none()
 
     player_name = user.full_name if user else "Atleta ArenaGo"
-    venue_name = booking.court.venue.name if (booking.court and booking.court.venue) else "ARENA SHOW"
-    court_name = booking.court.name if booking.court else "Quadra de Areia 1"
+    venue_name = booking.court.venue.name if (booking.court and booking.court.venue) else "Arena"
+    court_name = booking.court.name if booking.court else "Quadra"
     date_formatted = booking.start_time.strftime("%d/%m")
     time_range = f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}"
     booking_code = f"{booking.id[:8].upper()}"

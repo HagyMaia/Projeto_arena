@@ -3,18 +3,53 @@ from decimal import Decimal
 from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy import and_, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.redis_client import DistributedLock
 from app.models.booking import Booking, CourtBlock
-from app.models.organization import Organization
+from app.models.organization import Organization, OrganizationMember
 from app.models.payment import Payment, PaymentEventLog
 from app.models.subscription import Plan, Subscription
 from app.models.venue import Court, Venue
 from app.schemas.booking import BookingCreate
 from app.services.mercadopago_service import MercadoPagoService, decrypt_token
+from app.services.operating_hours_service import is_within_operating_hours
 from app.services.realtime_service import RealtimeBroadcaster
+from app.services.venue_time import venue_now_wall
+
+# Tipos que confirmam a quadra sem pagamento online: exclusivos da equipe da arena.
+COUNTER_BOOKING_TYPES = {"BALCAO_SINGLE", "OFFLINE_MANUAL", "IN_PERSON"}
+MONTHLY_BOOKING_TYPES = {"MONTHLY_RECURRING", "RECURRING_MONTHLY"}
+OPERATOR_BOOKING_TYPES = COUNTER_BOOKING_TYPES | MONTHLY_BOOKING_TYPES
+
+
+async def enforce_booking_privileges(db: AsyncSession, payload: dict, data: BookingCreate) -> None:
+    """
+    Impede que um jogador confirme ou quite a própria reserva pelo corpo da requisição.
+    Reservas de balcão, mensalistas e marcação de "pago" exigem vínculo com a arena da quadra.
+    """
+    wants_operator = (
+        data.booking_type in OPERATOR_BOOKING_TYPES
+        or bool(data.is_paid)
+        or bool(data.is_covered_by_monthly_contract)
+    )
+    if not wants_operator or payload.get("role") == "SUPERADMIN":
+        return
+    if payload.get("role") in ("MANAGER", "EMPLOYEE"):
+        member = await db.execute(
+            select(OrganizationMember.id)
+            .join(Venue, Venue.organization_id == OrganizationMember.organization_id)
+            .join(Court, Court.venue_id == Venue.id)
+            .where(Court.id == data.court_id, OrganizationMember.user_id == payload.get("sub"))
+        )
+        if member.first():
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Reservas de balcão, mensalistas e registro de pagamento são exclusivos da equipe da arena.",
+    )
 
 
 async def expire_unpaid_bookings(db: AsyncSession) -> int:
@@ -122,6 +157,10 @@ async def create_booking_with_lock(
     4. Calcula o valor exato no backend (nunca confia no frontend)
     5. Registra a reserva e inicia o hold temporário de pagamento (10 minutos)
     """
+    if data.start_time.tzinfo is None:
+        data.start_time = data.start_time.replace(tzinfo=timezone.utc)
+    if data.end_time.tzinfo is None:
+        data.end_time = data.end_time.replace(tzinfo=timezone.utc)
     if data.start_time >= data.end_time:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -152,12 +191,33 @@ async def create_booking_with_lock(
                 selectinload(Court.venue)
                 .selectinload(Venue.organization)
                 .selectinload(Organization.subscription)
-                .selectinload(Subscription.plan)
+                .selectinload(Subscription.plan),
+                selectinload(Court.venue).selectinload(Venue.operating_hours),
             )
         )
         court = result.scalar_one_or_none()
         if not court:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quadra não encontrada ou inativa.")
+
+        # Reservas online: a arena precisa estar publicada, e o horário ser futuro e de funcionamento.
+        # A equipe da arena pode lançar horários retroativos ou excepcionais no balcão.
+        if data.booking_type not in OPERATOR_BOOKING_TYPES and court.venue:
+            venue = court.venue
+            if not venue.is_active or not venue.is_published or venue.is_deleted:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Esta arena não está recebendo reservas online no momento."
+                )
+            if data.start_time <= venue_now_wall(venue):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Este horário já passou. Escolha um horário futuro."
+                )
+            if not is_within_operating_hours(venue.operating_hours, data.start_time, data.end_time):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="O horário escolhido está fora do funcionamento da arena."
+                )
 
         # 3. Verificar sobreposição no banco de dados (ACID check)
         # Ignora reservas canceladas ou pendentes cujo tempo de hold expirou
@@ -178,7 +238,7 @@ async def create_booking_with_lock(
             )
         )
         existing_result = await db.execute(overlap_query)
-        if existing_result.scalar_one_or_none():
+        if existing_result.scalars().first():
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="A quadra selecionada já possui uma reserva confirmada ou em andamento neste horário."
@@ -194,7 +254,7 @@ async def create_booking_with_lock(
             )
         )
         block_result = await db.execute(block_query)
-        existing_block = block_result.scalar_one_or_none()
+        existing_block = block_result.scalars().first()
         if existing_block:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -213,8 +273,8 @@ async def create_booking_with_lock(
         # - Mensalistas têm horário confirmado, mas cobrança vinculada ao ciclo do contrato mensal (sem duplicidade).
         # - Reservas online têm hold de 10 min e só são PAID após webhook oficial do gateway.
         booking_type = data.booking_type or "ONLINE_SINGLE"
-        is_counter = booking_type in ("BALCAO_SINGLE", "OFFLINE_MANUAL")
-        is_monthly = booking_type == "MONTHLY_RECURRING"
+        is_counter = booking_type in COUNTER_BOOKING_TYPES
+        is_monthly = booking_type in MONTHLY_BOOKING_TYPES
         is_covered_by_plan = bool(getattr(data, "is_covered_by_monthly_contract", False))
         is_explicitly_paid = bool(getattr(data, "is_paid", False))
 
@@ -257,7 +317,15 @@ async def create_booking_with_lock(
             expires_at=expires_at
         )
         db.add(new_booking)
-        await db.flush()
+        try:
+            await db.flush()
+        except IntegrityError:
+            # Última linha de defesa: restrição GiST de exclusão no PostgreSQL
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A quadra selecionada já possui uma reserva confirmada ou em andamento neste horário."
+            )
 
         # 6. Criar registro financeiro correspondente com taxa de comissão dinâmica
         # Evita duplicidade de comissões/receita quando a reserva é coberta por plano mensalista já contratado
