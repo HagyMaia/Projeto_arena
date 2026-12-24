@@ -170,6 +170,65 @@ await Promise.all([
     assert.equal(await page.getByText("RESPOSTA ANTIGA").count(), 0);
   }),
 
+  journey("Atleta edita o perfil, troca a senha e cancela uma reserva", async (page, context) => {
+    const email = `perfil${uid}@example.com`;
+    const post = (path, data, headers) => context.request.post(`${BASE}/api/v1${path}`, { data, headers });
+    assert.equal((await post("/auth/register", { email, full_name: "Nome Antigo", password: "Senha-perfil-1" })).status(), 201);
+    await login(page, email, "Senha-perfil-1");
+    await page.goto(`${BASE}/player`);
+    await page.getByRole("tab", { name: "Meus dados" }).click();
+    await page.getByLabel("Nome completo").fill("Nome Novo");
+    await page.getByLabel("Telefone com DDD").fill("(92) 98888-1234");
+    await page.getByRole("button", { name: "Salvar dados" }).click();
+    await page.getByText("Dados atualizados").waitFor();
+    await page.getByLabel("Senha atual").fill("Senha-perfil-1");
+    await page.getByLabel(/^Nova senha/).fill("Senha-perfil-2");
+    await page.getByRole("button", { name: "Alterar senha" }).click();
+    await page.getByText("Senha alterada").waitFor();
+    await page.reload();
+    await page.getByRole("heading", { name: "Olá, Nome" }).waitFor();
+    const token = await page.evaluate(() => localStorage.getItem("arenago_token"));
+    const venue = await (await context.request.get(`${BASE}/api/v1/venues/arena-edgol`)).json();
+    const day = nextWeek(30 + (Number(uid) % 200));
+    const r = await post("/bookings", { court_id: venue.courts[0].id, start_time: `${day}T18:00:00Z`, end_time: `${day}T19:00:00Z` }, { Authorization: `Bearer ${token}` });
+    assert.equal(r.status(), 201, await r.text());
+    await page.reload();
+    await page.getByRole("button", { name: /18:00 às 19:00/ }).click();
+    await page.getByRole("button", { name: "Cancelar reserva" }).click();
+    await page.getByText("Reserva cancelada.").waitFor();
+    await page.getByRole("tab", { name: "Histórico" }).click();
+    await page.getByRole("button", { name: /18:00 às 19:00/ }).waitFor();
+  }),
+
+  journey("Feriado fecha a arena e é reaberto; funcionário não vê o financeiro", async (page, context) => {
+    const day = nextWeek(400 + (Number(uid) % 300));
+    await manager(page);
+    const token = await page.evaluate(() => localStorage.getItem("arenago_token"));
+    await page.goto(`${BASE}/manager?tab=agenda`);
+    await page.getByRole("button", { name: "Fechar datas" }).click();
+    await page.getByLabel("Primeiro dia").fill(day);
+    await page.getByLabel("Motivo").fill(`Feriado ${uid}`);
+    await page.getByRole("button", { name: "Fechar arena no período" }).click();
+    const row = page.getByRole("listitem").filter({ hasText: `Feriado ${uid}` });
+    await row.waitFor();
+    const schedule = async () => JSON.stringify(await (await context.request.get(`${BASE}/api/v1/venues/beach-arena-itaim/schedule?target_date=${day}`)).json());
+    assert.ok(!(await schedule()).includes('"is_available":true'), "horário livre em dia fechado");
+    await row.getByRole("button", { name: "Reabrir" }).click();
+    await row.waitFor({ state: "detached" });
+    assert.ok((await schedule()).includes('"is_available":true'));
+    const email = `func${uid}@example.com`;
+    const register = await context.request.post(`${BASE}/api/v1/auth/register`, { data: { email, full_name: "Funcionário E2E", password: "Senha-func-1" } });
+    assert.equal(register.status(), 201);
+    const r = await context.request.post(`${BASE}/api/v1/manager/venues/current/employees`, { headers: { Authorization: `Bearer ${token}` }, data: { email, full_name: "Funcionário E2E", role: "EMPLOYEE" } });
+    assert.ok(r.ok(), await r.text());
+    await page.evaluate(() => localStorage.clear());
+    await login(page, email, "Senha-func-1");
+    await page.goto(`${BASE}/manager?tab=financial`);
+    await page.getByRole("navigation", { name: "Módulos" }).getByRole("button", { name: "Agenda" }).waitFor();
+    assert.equal(await page.getByRole("navigation", { name: "Módulos" }).getByRole("button", { name: "Financeiro" }).count(), 0);
+    assert.equal(await page.getByRole("heading", { level: 1, name: "Financeiro" }).count(), 0);
+  }),
+
   journey("Todos os módulos do gestor abrem no celular sem estouro lateral", async (page) => {
     await manager(page);
     for (const tab of ["overview", "agenda", "bookings", "recurring", "customers", "financial", "analytics", "courts", "arena", "team", "integrations", "support"]) {

@@ -1,10 +1,13 @@
 import os
+import secrets
 from typing import List, Union
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-DEFAULT_SECRET_KEY = "arenago_super_jwt_secret_key_change_in_production"
+# Valores que já foram públicos no repositório: recusados em produção.
+PUBLIC_SECRETS = {"arenago_super_jwt_secret_key_change_in_production", "arenago_default_master_encryption_key_32", "arenago_state_secret_32"}
+PUBLIC_PASSWORDS = {"admin123", "arena123", "player123", "ArenaGo@2026", "SenhaForte@2026"}
 
 
 def running_on_vercel() -> bool:
@@ -31,7 +34,7 @@ def get_default_database_url() -> str:
         return url.strip().strip("'").strip('"')
     if os.getenv("ENVIRONMENT") == "testing":
         return "sqlite+aiosqlite:///:memory:"
-    if get_default_environment().lower() in ("production", "prod", "staging"):
+    if running_on_vercel() or get_default_environment().lower() in ("production", "prod", "staging"):
         return ""
     return "sqlite+aiosqlite:///./arenago.db"
 
@@ -43,7 +46,7 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = get_default_environment()
 
-    SECRET_KEY: str = os.getenv("SECRET_KEY", DEFAULT_SECRET_KEY)
+    SECRET_KEY: str = os.getenv("SECRET_KEY") or ("" if running_on_vercel() else secrets.token_urlsafe(48))
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 horas
 
@@ -101,7 +104,8 @@ class Settings(BaseSettings):
 
     @property
     def is_production(self) -> bool:
-        return self.ENVIRONMENT.lower() in ("production", "prod", "staging")
+        # VERCEL_ENV é definido pela plataforma: um ENVIRONMENT errado não desliga as proteções.
+        return self.ENVIRONMENT.lower() in ("production", "prod", "staging") or os.getenv("VERCEL_ENV") == "production"
 
     def validate_production_security(self) -> None:
         """Falha fechada: em produção a API não sobe com segredo público ou sem PostgreSQL."""
@@ -112,12 +116,14 @@ class Settings(BaseSettings):
         problems = []
         if not self.DATABASE_URL or "sqlite" in self.DATABASE_URL.lower():
             problems.append("DATABASE_URL deve apontar para PostgreSQL")
-        if not self.SECRET_KEY or self.SECRET_KEY == DEFAULT_SECRET_KEY:
-            problems.append("SECRET_KEY exclusiva é obrigatória")
+        if self.SECRET_KEY in PUBLIC_SECRETS or len(self.SECRET_KEY) < 32:
+            problems.append("SECRET_KEY exclusiva, com 32 caracteres ou mais, é obrigatória")
+        if not self.ENCRYPTION_KEY:
+            problems.append("ENCRYPTION_KEY é obrigatória")
+        elif self.ENCRYPTION_KEY in PUBLIC_SECRETS | {self.SECRET_KEY}:
+            problems.append("ENCRYPTION_KEY deve ser exclusiva e diferente da SECRET_KEY")
         if problems:
             raise RuntimeError("Configuração de produção inválida: " + "; ".join(problems))
-        if not self.ENCRYPTION_KEY:
-            log.warning("ENCRYPTION_KEY ausente: tokens do gateway derivam de SECRET_KEY.")
         if not self.MERCADOPAGO_WEBHOOK_SECRET:
             log.warning("MERCADOPAGO_WEBHOOK_SECRET ausente: webhooks assinados serão recusados.")
 

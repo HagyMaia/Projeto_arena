@@ -136,7 +136,7 @@ export default function ManagerPage() {
         ) : (
           <div key={venueId}>
             {allowed === "overview" && <Overview venueId={venueId} timezone={timezone} isManager={isManager} go={go} />}
-            {allowed === "agenda" && <Agenda venueId={venueId} timezone={timezone} notify={notify} />}
+            {allowed === "agenda" && <Agenda venueId={venueId} timezone={timezone} notify={notify} canClose={isManager} />}
             {allowed === "bookings" && <Bookings venueId={venueId} notify={notify} />}
             {allowed === "recurring" && <Bookings venueId={venueId} recurring notify={notify} />}
             {allowed === "customers" && <Customers venueId={venueId} />}

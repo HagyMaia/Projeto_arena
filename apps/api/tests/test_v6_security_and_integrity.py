@@ -13,7 +13,7 @@ from sqlalchemy import func, select, text
 
 from app.core.config import Settings, settings
 from app.core.database import AsyncSessionLocal, engine
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, get_password_hash, verify_password
 from app.main import app
 from app.models.booking import Booking, CourtBlock
 from app.models.organization import Organization, OrganizationMember
@@ -38,7 +38,7 @@ async def make_user(role="PLAYER", **kw) -> User:
     async with AsyncSessionLocal() as db:
         user = User(
             email=kw.pop("email", f"{uuid.uuid4().hex[:10]}@test.com"),
-            hashed_password="x", full_name=kw.pop("full_name", "Pessoa Teste"), role=role, **kw,
+            hashed_password=kw.pop("hashed_password", "x"), full_name=kw.pop("full_name", "Pessoa Teste"), role=role, **kw,
         )
         db.add(user)
         await db.commit()
@@ -439,7 +439,7 @@ async def test_booking_email_preview_and_event_stream_are_not_public():
 
 
 def test_production_refuses_insecure_configuration():
-    good = dict(ENVIRONMENT="production", DATABASE_URL="postgresql://h/db", SECRET_KEY="k" * 40)
+    good = dict(ENVIRONMENT="production", DATABASE_URL="postgresql://h/db", SECRET_KEY="k" * 40, ENCRYPTION_KEY="e" * 40)
     Settings(**good).validate_production_security()
     for bad in ({"DATABASE_URL": ""}, {"DATABASE_URL": "sqlite:///x"},
                 {"SECRET_KEY": "arenago_super_jwt_secret_key_change_in_production"}):
@@ -600,3 +600,61 @@ async def test_arena_request_without_document_is_accepted():
         r = await c.post(f"{API}/arena-requests", json=data)
     assert r.status_code == 201
     assert r.json()["request_number"].startswith("REQ-") and r.json()["whatsapp_url"].startswith("https://wa.me/")
+
+
+async def test_player_edits_profile_and_password_change_ends_other_sessions():
+    player = await make_user("PLAYER", hashed_password=get_password_hash("senha-antiga-1"))
+    async with client() as c:
+        login = await c.post(f"{API}/auth/login", data={"username": player.email, "password": "senha-antiga-1"})
+        old = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        r = await c.put(f"{API}/auth/me", headers=old, json={"full_name": "  Novo Nome ", "phone": "(92) 99999-0000", "role": "SUPERADMIN"})
+        assert r.status_code == 200 and r.json()["full_name"] == "Novo Nome" and r.json()["role"] == "PLAYER"
+        assert (await c.put(f"{API}/auth/me", headers=old, json={"full_name": "Nome", "phone": "123"})).status_code == 422
+        wrong = {"current_password": "errada", "new_password": "senha-nova-22"}
+        assert (await c.post(f"{API}/auth/change-password", headers=old, json=wrong)).status_code == 400
+        ok = await c.post(f"{API}/auth/change-password", headers=old, json={**wrong, "current_password": "senha-antiga-1"})
+        assert ok.status_code == 200
+        assert (await c.get(f"{API}/auth/me", headers=old)).status_code == 401
+        assert (await c.get(f"{API}/auth/me", headers={"Authorization": f"Bearer {ok.json()['access_token']}"})).status_code == 200
+
+
+async def test_closure_blocks_every_court_without_touching_bookings():
+    arena, other = await make_arena(), await make_arena()
+    s, e = slot(arena.venue)
+    url = f"{API}/manager/venues/{arena.venue.id}/closures"
+    day = s.date().isoformat()
+    data = {"start_date": day, "end_date": day, "reason": "Feriado"}
+    counter = body(arena.court, s, e, booking_type="BALCAO_SINGLE", customer_name="Cliente")
+    async with client() as c:
+        assert (await c.post(url, headers=auth(other.owner), json=data)).status_code == 403
+        booking = await c.post(f"{API}/bookings", headers=auth(arena.owner), json=counter)
+        assert booking.status_code == 201
+        assert (await c.post(url, headers=auth(arena.owner), json=data)).status_code == 409
+        assert (await c.post(f"{API}/bookings/{booking.json()['id']}/cancel", headers=auth(arena.owner))).status_code == 200
+        assert (await c.post(url, headers=auth(arena.owner), json=data)).status_code == 201
+        assert (await c.post(url, headers=auth(arena.owner), json=data)).status_code == 409
+        assert (await c.post(f"{API}/bookings", headers=auth(arena.owner), json=counter)).status_code == 409
+        assert (await c.get(url, headers=auth(arena.owner))).json() == [{**data, "courts": 1}]
+        assert (await c.delete(url, headers=auth(arena.owner), params={"start_date": day, "end_date": day})).status_code == 200
+        assert (await c.post(f"{API}/bookings", headers=auth(arena.owner), json=counter)).status_code == 201
+
+
+async def test_cancellation_notice_goes_to_athlete_only(monkeypatch):
+    from app.services import email_service
+    sent = []
+
+    async def fake(to, subject, html):
+        sent.append((to, subject, html))
+        return True
+
+    monkeypatch.setattr(email_service, "smtp_configured", lambda: True)
+    monkeypatch.setattr(email_service, "send_html_email", fake)
+    arena, player = await make_arena(), await make_user("PLAYER", full_name="<b>Atleta</b>")
+    s, e = slot(arena.venue)
+    async with client() as c:
+        b = (await c.post(f"{API}/bookings", headers=auth(player), json=body(arena.court, s, e))).json()
+        assert (await c.post(f"{API}/bookings/{b['id']}/cancel", headers=auth(player))).status_code == 200
+        b = (await c.post(f"{API}/bookings", headers=auth(arena.owner), json=body(arena.court, s, e, booking_type="BALCAO_SINGLE", customer_name="Balcão"))).json()
+        await c.post(f"{API}/bookings/{b['id']}/cancel", headers=auth(arena.owner))
+    assert [x[0] for x in sent] == [player.email]
+    assert "<b>Atleta" not in sent[0][2]

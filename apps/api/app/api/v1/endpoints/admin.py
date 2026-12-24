@@ -686,7 +686,7 @@ async def delete_venue_logical(
 
 def forbid_physical_purge() -> None:
     """Estas rotinas apagam reservas e pagamentos sem distinguir teste de real: nunca em produção."""
-    if settings.ENVIRONMENT not in ("development", "testing"):
+    if settings.ENVIRONMENT not in ("development", "testing") or settings.is_production:
         raise HTTPException(403, "Exclusão física de reservas e pagamentos não é permitida neste ambiente. Use o arquivamento.")
 
 

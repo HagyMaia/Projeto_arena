@@ -194,7 +194,7 @@ async def create_booking(
     time_range = f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}"
     booking_code = f"{booking.id[:8].upper()}"
 
-    if user and booking.status == "CONFIRMED":
+    if user and booking.status == "CONFIRMED" and not booking.customer_name:
         await send_booking_confirmation_email(
             to_email=user.email,
             player_name=player_name,

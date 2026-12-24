@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { Notice } from "@/components/ui";
-import { api, User } from "@/lib/api";
+import { api, getStoredToken, setStoredToken, User } from "@/lib/api";
 
 type Msg = { tone: "success" | "danger"; text: string } | null;
 
@@ -31,7 +31,7 @@ export function Profile({ me, onSaved }: { me: User; onSaved: (u: User) => void 
 
   return (
     <div className="grid items-start gap-4 md:grid-cols-2">
-      <form className="card space-y-4 p-6" onSubmit={(e) => send(e, async () => { onSaved(await api.updateMe({ full_name: name, phone })); return "Dados atualizados."; }, setDataMsg)}>
+      <form className="card space-y-4 p-6" onSubmit={(e) => send(e, async () => { const u = await api.updateMe({ full_name: name, phone }); onSaved(u); setStoredToken(getStoredToken() || "", undefined, u.full_name); return "Dados atualizados."; }, setDataMsg)}>
         <h2 className="font-bold">Dados pessoais</h2>
         <label className="block"><span className="label">Nome completo</span><input className="field" required minLength={2} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label className="block"><span className="label">Telefone com DDD</span><input className="field" type="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>

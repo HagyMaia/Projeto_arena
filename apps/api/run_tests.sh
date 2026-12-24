@@ -6,7 +6,7 @@ set -u
 cd "$(dirname "$0")"
 PY=.venv/Scripts/python.exe; [ -x "$PY" ] || PY=.venv/bin/python
 export ENVIRONMENT=testing DATABASE_URL=sqlite+aiosqlite:///:memory:
-out=$(mktemp -d); pids=(); names=()
+out=$(mktemp -d); pids=(); names=(); max=${TEST_JOBS:-3}  # processos simultâneos
 for f in tests/test_*.py; do
   n=$(basename "$f" .py); [ "$n" = test_flow_e2e ] && continue
   if [ "${1:-}" = postgres ]; then
@@ -14,6 +14,7 @@ for f in tests/test_*.py; do
     docker exec arenago-v6-test psql -U t -d postgres -qc "DROP DATABASE IF EXISTS $db" -c "CREATE DATABASE $db" >/dev/null 2>&1
     export TEST_DATABASE_URL="postgresql+asyncpg://t:t@127.0.0.1:55432/$db"
   fi
+  while [ "$(jobs -rp | wc -l)" -ge "$max" ]; do sleep 0.3; done
   "$PY" -m pytest -q --tb=short "$f" >"$out/$n" 2>&1 & pids+=($!); names+=("$n")
 done
 rc=0
