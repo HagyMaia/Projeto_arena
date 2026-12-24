@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import app.models
 from app.api.v1.router import api_router
-from app.core.config import settings
+from app.core.config import running_on_vercel, settings
 from app.core.database import AsyncSessionLocal, Base, engine
 from app.services.seed_service import seed_initial_data, seed_platform_contacts, seed_venues_catalog
 
@@ -22,7 +22,7 @@ async def lifespan(app: FastAPI):
     # Em produção (Vercel Serverless), o banco Neon já está migrado e populado;
     # pular dezenas de queries DDL remotas reduz o cold-start de 25s para <100ms,
     # prevenindo o FUNCTION_INVOCATION_FAILED por timeout da Vercel.
-    if not settings.is_production:
+    if not settings.is_production and not running_on_vercel():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
             try:
@@ -86,15 +86,20 @@ app = FastAPI(
     description="ArenaGo — Sua próxima partida a um clique. Marketplace de Quadras & SaaS para Gestores.",
     version=settings.VERSION,
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc"
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
 # Configuração de CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"https://.*\.vercel\.app|http://localhost:.*|http://127\.0\.0\.1:.*",
+    allow_origin_regex=(
+        r"https://projetoarena(-[a-z0-9-]+)?\.vercel\.app"
+        if settings.is_production
+        else r"https://projetoarena(-[a-z0-9-]+)?\.vercel\.app|http://localhost:\d+|http://127\.0\.0\.1:\d+"
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
