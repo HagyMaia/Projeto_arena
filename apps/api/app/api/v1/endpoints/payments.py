@@ -13,8 +13,10 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.services.plan_service import platform_fee as calculate_platform_fee
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.rate_limit import client_ip, rate_limit
 from app.core.security import get_current_user_payload, require_roles
 from app.models.booking import Booking
 from app.models.organization import OrganizationMember
@@ -22,7 +24,7 @@ from app.models.payment import Payment, PaymentEventLog, VenuePaymentAccount
 from app.models.user import User
 from app.models.venue import Court, Venue
 from app.services.booking_service import acquire_court_advisory_lock, create_booking_with_lock, expire_unpaid_bookings
-from app.services.email_service import send_booking_confirmation_email
+from app.services.email_service import notify_booking_change, send_booking_confirmation_email
 from app.services.mercadopago_service import (
     MercadoPagoService,
     decrypt_token,
@@ -36,6 +38,8 @@ from app.services.mercadopago_service import (
 )
 
 logger = logging.getLogger("arenago.payments")
+from app.services.billing_service import handle_webhook as handle_billing_webhook
+
 router = APIRouter(prefix="/payments", tags=["Pagamentos & Mercado Pago"])
 
 
@@ -45,6 +49,81 @@ def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def apply_official_gateway_fee(payment: Payment, info: dict) -> None:
+    """
+    Grava a tarifa real cobrada pelo Mercado Pago, separada da comissão ArenaGo.
+    Usada por todos os caminhos de confirmação (webhook e polling) para que o líquido
+    não dependa de qual deles chegou primeiro.
+    """
+    fee = Decimal("0.00")
+    fee_details = info.get("fee_details")
+    if fee_details and isinstance(fee_details, list):
+        fee = sum(
+            (Decimal(str(f.get("amount", 0))) for f in fee_details if isinstance(f, dict)),
+            Decimal("0.00")
+        )
+    elif info.get("net_received_amount") is not None:
+        net_received = Decimal(str(info.get("net_received_amount")))
+        gross_amount = Decimal(str(info.get("transaction_amount", payment.amount)))
+        fee = max(Decimal("0.00"), gross_amount - net_received)
+    elif payment.payment_method == "PIX" and payment.live_mode:
+        # Estimativa até a conciliação: tarifa pública do Pix no Mercado Pago (0,99%)
+        fee = round(payment.amount * Decimal("0.0099"), 2)
+    if fee > Decimal("0.00"):
+        payment.gateway_fee = fee
+        payment.net_venue_amount = max(Decimal("0.00"), payment.amount - payment.platform_fee - fee)
+
+
+def gateway_mismatch(info: dict, account: Optional[VenuePaymentAccount]) -> Optional[str]:
+    """Confere recebedor e ambiente (Sandbox/LIVE) da transação oficial."""
+    collector_id = info.get("collector_id")
+    if account and account.mp_user_id and collector_id and str(collector_id) != str(account.mp_user_id):
+        return "RECEIVER_MISMATCH"
+    live_mode = info.get("live_mode")
+    if live_mode is True and settings.MERCADOPAGO_SANDBOX:
+        if not (settings.LIVE_PILOT_ENABLED and account and account.live_mode):
+            return "ENVIRONMENT_MISMATCH"
+    if live_mode is False and not settings.MERCADOPAGO_SANDBOX:
+        return "ENVIRONMENT_MISMATCH"
+    return None
+
+
+async def lock_payment(db: AsyncSession, payment: Payment) -> None:
+    """Trava a linha e relê o status, para que dois operadores não estornem a mesma cobrança."""
+    await db.refresh(payment, attribute_names=["status"], with_for_update=True)
+
+
+async def execute_gateway_refund(db: AsyncSession, payment: Payment, access_token: Optional[str], operator_id: Optional[str]) -> None:
+    """
+    Estorna no Mercado Pago ANTES de qualquer mudança contábil. Se o gateway recusar,
+    nada é marcado como reembolsado e a falha fica registrada para auditoria.
+    Pagamentos presenciais (sem transação no gateway) têm devolução manual pela arena.
+    """
+    if not payment.mp_payment_id:
+        return
+    try:
+        await MercadoPagoService.refund_payment(
+            payment.mp_payment_id,
+            access_token=access_token,
+            amount=payment.amount,
+            idempotency_key=f"refund-{payment.id}",
+        )
+    except Exception as exc:
+        logger.error("Estorno recusado no gateway para pagamento %s: %s", payment.id, type(exc).__name__)
+        db.add(PaymentEventLog(
+            booking_id=payment.booking_id,
+            payment_id=payment.id,
+            event_type="REFUND_FAILED",
+            payload=json.dumps({"operator_id": operator_id, "error": str(exc)[:300]}),
+            status="FAILED"
+        ))
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="O Mercado Pago não confirmou o estorno. Nenhum valor foi marcado como devolvido. Verifique a conexão da conta e tente novamente."
+        )
 
 
 # --- Schemas ---
@@ -59,8 +138,8 @@ class PaymentIntentCreate(BaseModel):
     notes: Optional[str] = None
     payer_cpf: Optional[str] = None
     card_token: Optional[str] = None
-    card_brand: Optional[str] = "visa"
-    card_last_four: Optional[str] = "4242"
+    card_brand: Optional[str] = None
+    card_last_four: Optional[str] = None
 
 
 class PaymentIntentResponse(BaseModel):
@@ -100,7 +179,12 @@ class ConnectMPAccountPayload(BaseModel):
 
 # --- Endpoints ---
 
-@router.post("/create-intent", response_model=PaymentIntentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/create-intent",
+    response_model=PaymentIntentResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("create-intent", 20, 600))],
+)
 async def create_payment_intent(
     data: PaymentIntentCreate,
     payload: dict = Depends(get_current_user_payload),
@@ -174,6 +258,18 @@ async def create_payment_intent(
             detail="O sistema está em modo Produção. Esta arena está conectada com uma conta de teste (Sandbox). É necessário conectar uma conta oficial de Produção."
         )
 
+    if data.payment_method not in ("PIX", "CREDIT_CARD"):
+        raise HTTPException(status_code=400, detail="Forma de pagamento online inválida.")
+    if data.payment_method == "CREDIT_CARD" and settings.ENVIRONMENT != "testing" and not settings.CARD_PAYMENTS_ENABLED:
+        raise HTTPException(status_code=400, detail="Pagamento com cartão ainda não está disponível. Utilize Pix.")
+    if data.card_token and (data.card_token.startswith("tok_test_") or data.card_token.isdigit()) and settings.ENVIRONMENT != "testing":
+        raise HTTPException(status_code=400, detail="Token de cartão inválido.")
+    if data.payment_method == "CREDIT_CARD" and not data.card_token and settings.ENVIRONMENT != "testing":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Dados do cartão não foram validados pelo Mercado Pago. Tente novamente ou utilize Pix."
+        )
+
     # 3. Criar reserva com hold de 10 minutos
     from app.schemas.booking import BookingCreate
 
@@ -225,7 +321,7 @@ async def create_payment_intent(
             court_id=data.court_id,
             start_time=data.start_time,
             end_time=data.end_time,
-            booking_type=data.booking_type or "ONLINE_SINGLE",
+            booking_type="ONLINE_SINGLE",  # cobrança online nunca confirma a quadra antes do pagamento
             sport_type=data.sport_type,
             payment_method=data.payment_method,
             notes=data.notes
@@ -244,12 +340,7 @@ async def create_payment_intent(
     if not payment:
         org = venue.organization if venue else None
         sub = org.subscription if org else None
-        fee_rate = Decimal("0.00")
-        if sub and sub.is_custom_contract and sub.custom_commission_percentage is not None:
-            fee_rate = Decimal(str(sub.custom_commission_percentage)) / Decimal("100")
-        elif sub and sub.plan and sub.plan.commission_percentage is not None:
-            fee_rate = Decimal(str(sub.plan.commission_percentage)) / Decimal("100")
-        calc_platform_fee = round(booking.total_amount * fee_rate, 2) if fee_rate > Decimal("0.00") else Decimal("0.00")
+        calc_platform_fee = calculate_platform_fee(booking.total_amount, sub)
 
         payment = Payment(
             booking_id=booking.id,
@@ -317,9 +408,9 @@ async def create_payment_intent(
                 booking_id=booking.id,
                 description=description,
                 payer_email=payer_email,
-                card_token=data.card_token or "tok_test_card",
-                card_brand=data.card_brand or "visa",
-                card_last_four=data.card_last_four or "4242",
+                card_token=data.card_token or "",
+                card_brand=data.card_brand or "",
+                card_last_four=data.card_last_four or "",
                 idempotency_key=idempotency_key
             )
             payment.mp_payment_id = card_result.get("mp_payment_id")
@@ -463,6 +554,19 @@ async def create_payment_intent(
     )
 
 
+@router.get("/venues/{venue_id}/options")
+async def get_venue_payment_options(venue_id: str, db: AsyncSession = Depends(get_db)):
+    """Formas de pagamento online realmente disponíveis na arena. A public key é pública por definição."""
+    account = (await db.execute(
+        select(VenuePaymentAccount).where(VenuePaymentAccount.venue_id == venue_id)
+    )).scalar_one_or_none()
+    connected = bool(
+        account and account.status == "CONNECTED" and account.encrypted_access_token and not settings.PAYMENTS_SUSPENDED
+    )
+    card = bool(connected and settings.CARD_PAYMENTS_ENABLED and account.public_key)
+    return {"pix": connected, "card": card, "public_key": account.public_key if card else None}
+
+
 @router.post("/webhook")
 async def mercadopago_webhook(
     request: Request,
@@ -485,7 +589,7 @@ async def mercadopago_webhook(
         payload = {}
 
     query_params = dict(request.query_params)
-    logger.info(f"Mercado Pago Webhook recebido: params={query_params}, body={payload}")
+    logger.info("Webhook Mercado Pago recebido: tipo=%s ação=%s", payload.get("type"), payload.get("action"))
 
     # Identificar ID do pagamento notificado
     mp_payment_id = (
@@ -514,7 +618,7 @@ async def mercadopago_webhook(
         event_type="WEBHOOK_RECEIVED",
         payload=json.dumps({"body": payload, "params": query_params}),
         status="SUCCESS",
-        ip_address=request.client.host if request.client else None
+        ip_address=client_ip(request)
     )
     db.add(event_log)
     await db.commit()
@@ -536,20 +640,46 @@ async def mercadopago_webhook(
     payment = res.scalars().first()
 
     if not payment:
+        topic = str(payload.get("type") or query_params.get("type") or query_params.get("topic") or "payment")
+        billed = await handle_billing_webhook(db, topic, str(mp_payment_id))
+        if billed:
+            return billed
         logger.warning(f"Pagamento {mp_payment_id} não encontrado no banco local.")
         return {"status": "not_found", "mp_payment_id": mp_payment_id}
 
     booking = payment.booking
 
     # Idempotência: se já confirmado e pago, retorna sucesso sem duplicar ações
-    if payment.status == "PAID" and booking.status == "CONFIRMED":
-        return {"status": "already_approved", "booking_id": booking.id}
+    already_paid = payment.status == "PAID" and booking.status == "CONFIRMED"
+    if payment.status == "REFUNDED":
+        return {"status": "already_refunded", "booking_id": booking.id}
 
     # 4. Consultar o gateway Mercado Pago diretamente com o token da arena (isolamento multi-tenant)
     venue_token = None
     if booking.court and booking.court.venue and booking.court.venue.payment_account:
         venue_token = decrypt_token(booking.court.venue.payment_account.encrypted_access_token)
     payment_info = await MercadoPagoService.fetch_payment_from_gateway(str(mp_payment_id), access_token=venue_token)
+    if already_paid:
+        # Já confirmado: só um estorno/chargeback oficial altera o estado
+        if payment_info and payment_info.get("status") in ("refunded", "charged_back"):
+            now = datetime.now(timezone.utc)
+            payment.status = "REFUNDED"
+            payment.refunded_at = now
+            payment.refunded_amount = Decimal(str(payment_info.get("transaction_amount_refunded") or payment.amount))
+            booking.status = "CANCELLED"
+            booking.payment_status = "REFUNDED"
+            db.add(PaymentEventLog(
+                booking_id=booking.id,
+                payment_id=payment.id,
+                provider_event_id=str(mp_payment_id),
+                event_type="GATEWAY_REFUND_SYNCED",
+                payload=json.dumps({"gateway_status": payment_info.get("status")}),
+                status="SUCCESS"
+            ))
+            await db.commit()
+            return {"status": "refunded", "booking_id": booking.id}
+        return {"status": "already_approved", "booking_id": booking.id}
+
     if not payment_info:
         logger.warning(f"Webhook: transação {mp_payment_id} não retornou dados oficiais do Mercado Pago.")
         return {"status": "pending_verification", "mp_payment_id": mp_payment_id}
@@ -600,6 +730,10 @@ async def mercadopago_webhook(
 
         # 1. Advisory Lock Transacional por quadra no PostgreSQL para serializar confirmação ACID
         await acquire_court_advisory_lock(db, booking.court_id)
+        await db.refresh(payment, attribute_names=["status"])
+        await db.refresh(booking, attribute_names=["status", "payment_status", "expires_at"])
+        if payment.status == "PAID" and booking.status == "CONFIRMED":
+            return {"status": "already_approved", "booking_id": booking.id}
 
         # 2. Tratar caso de pagamento aprovado após expiração ou cancelamento (Pagamento Tardio)
         now = datetime.now(timezone.utc)
@@ -634,7 +768,7 @@ async def mercadopago_webhook(
             Booking.end_time > booking.start_time
         )
         conflict_res = await db.execute(conflict_stmt)
-        conflict = conflict_res.scalar_one_or_none()
+        conflict = conflict_res.scalars().first()
         if conflict:
             logger.error(f"Conflito de horário detectado: slot já reservado por {conflict.id}. Isolando reserva {booking.id} para reconciliação/estorno.")
             payment.status = "PENDING_RECONCILIATION"
@@ -663,26 +797,7 @@ async def mercadopago_webhook(
         if live_mode is not None:
             payment.live_mode = bool(live_mode)
 
-        # Conciliação exata de taxas oficiais do Mercado Pago
-        gateway_fee = Decimal("0.00")
-        fee_details = payment_info.get("fee_details")
-        if fee_details and isinstance(fee_details, list):
-            gateway_fee = sum(
-                (Decimal(str(f.get("amount", 0))) for f in fee_details if isinstance(f, dict)),
-                Decimal("0.00")
-            )
-        elif payment_info.get("net_received_amount") is not None:
-            net_received = Decimal(str(payment_info.get("net_received_amount")))
-            gross_amount = Decimal(str(payment_info.get("transaction_amount", payment.amount)))
-            gateway_fee = max(Decimal("0.00"), gross_amount - net_received)
-        elif payment.payment_method == "PIX" and payment.live_mode:
-            # Tarifa padrão Mercado Pago para Pix comercial recebido na conta vendedor: 0,99%
-            # R$ 5,00 * 0,99% = R$ 0,0495 -> R$ 0,05
-            gateway_fee = round(payment.amount * Decimal("0.0099"), 2)
-
-        if gateway_fee > Decimal("0.00"):
-            payment.gateway_fee = gateway_fee
-            payment.net_venue_amount = max(Decimal("0.00"), payment.amount - payment.platform_fee - gateway_fee)
+        apply_official_gateway_fee(payment, payment_info)
 
         # Log de auditoria
         approval_log = PaymentEventLog(
@@ -699,24 +814,25 @@ async def mercadopago_webhook(
         # Disparo de e-mail de confirmação ao jogador
         u_res = await db.execute(select(User).where(User.id == booking.user_id))
         user = u_res.scalar_one_or_none()
-        player_email = user.email if user else (payment.payer_email or "jogador@arenago.com.br")
-        player_name = user.full_name if user else (payment.payer_name or "Atleta ArenaGo")
+        player_email = user.email if user else payment.payer_email
+        player_name = user.full_name if user else (payment.payer_name or "Atleta")
 
         court = booking.court
         venue_name = court.venue.name if (court and court.venue) else "Arena Parceira"
         court_name = court.name if court else "Quadra Esportiva"
 
-        await send_booking_confirmation_email(
-            to_email=player_email,
-            player_name=player_name,
-            booking_code=booking.id[:8].upper(),
-            venue_name=venue_name,
-            court_name=court_name,
-            date_formatted=booking.start_time.strftime("%d/%m"),
-            time_range=f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}",
-            total_amount=float(booking.total_amount),
-            payment_method=payment.payment_method
-        )
+        if player_email:
+            await send_booking_confirmation_email(
+                to_email=player_email,
+                player_name=player_name,
+                booking_code=booking.id[:8].upper(),
+                venue_name=venue_name,
+                court_name=court_name,
+                date_formatted=booking.start_time.strftime("%d/%m"),
+                time_range=f"{booking.start_time.strftime('%H:%M')} às {booking.end_time.strftime('%H:%M')}",
+                total_amount=float(booking.total_amount),
+                payment_method=payment.payment_method
+            )
 
         return {"status": "confirmed", "booking_id": booking.id}
 
@@ -779,7 +895,12 @@ async def get_payment_status(
             if info and info.get("status") in ("approved", "accredited"):
                 expected_cents = int(round(Decimal(str(booking.total_amount)) * 100))
                 received_cents = int(round(Decimal(str(info.get("transaction_amount", 0))) * 100))
-                if expected_cents == received_cents:
+                mismatch = gateway_mismatch(info, booking.court.venue.payment_account if booking.court and booking.court.venue else None)
+                if mismatch:
+                    logger.error("Polling: %s para pagamento %s", mismatch, payment.id)
+                    payment.status = mismatch
+                    await db.commit()
+                elif expected_cents == received_cents:
                     # Travar quadra com advisory lock antes de confirmar
                     await acquire_court_advisory_lock(db, booking.court_id)
                     conflict_q = select(Booking).where(
@@ -790,11 +911,22 @@ async def get_payment_status(
                         Booking.end_time > booking.start_time
                     )
                     conflict_res = await db.execute(conflict_q)
-                    if not conflict_res.scalar_one_or_none():
+                    if not conflict_res.scalars().first():
                         booking.status = "CONFIRMED"
                         booking.payment_status = "PAID"
                         payment.status = "PAID"
                         payment.paid_at = now
+                        if info.get("live_mode") is not None:
+                            payment.live_mode = bool(info["live_mode"])
+                        apply_official_gateway_fee(payment, info)
+                        db.add(PaymentEventLog(
+                            booking_id=booking.id,
+                            payment_id=payment.id,
+                            provider_event_id=str(payment.mp_payment_id),
+                            event_type="PAYMENT_APPROVED",
+                            payload=json.dumps({"source": "status_polling"}),
+                            status="SUCCESS"
+                        ))
                         await db.commit()
 
     is_confirmed = (booking.status == "CONFIRMED" and booking.payment_status == "PAID")
@@ -919,6 +1051,7 @@ async def refund_booking_payment(
         await verify_manager_venue_permission(booking.court.venue.id, payload, db)
 
     payment = booking.payment
+    await lock_payment(db, payment)
     if payment.status != "PAID":
         raise HTTPException(status_code=400, detail="Apenas pagamentos confirmados podem ser estornados.")
 
@@ -926,10 +1059,7 @@ async def refund_booking_payment(
     venue_token = None
     if booking.court and booking.court.venue and booking.court.venue.payment_account:
         venue_token = decrypt_token(booking.court.venue.payment_account.encrypted_access_token)
-    try:
-        await MercadoPagoService.refund_payment(payment.mp_payment_id, access_token=venue_token, amount=payment.amount)
-    except Exception as e:
-        logger.error(f"Erro ao estornar no gateway: {e}")
+    await execute_gateway_refund(db, payment, venue_token, payload.get("sub"))
 
     now = datetime.now(timezone.utc)
     payment.status = "REFUNDED"
@@ -947,6 +1077,8 @@ async def refund_booking_payment(
     )
     db.add(log)
     await db.commit()
+    await db.refresh(booking)
+    await notify_booking_change(db, booking, "Reembolso realizado", "O valor pago foi devolvido pelo Mercado Pago. O prazo para aparecer depende do seu banco.")
 
     return {
         "success": True,
@@ -1006,7 +1138,7 @@ async def reconcile_and_approve_late_payment(
             )
         )
     )
-    if conflict_booking.scalar_one_or_none():
+    if conflict_booking.scalars().first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Não é possível confirmar a reserva pois o horário já foi ocupado por outro cliente. Favor emitir o estorno."
@@ -1024,7 +1156,7 @@ async def reconcile_and_approve_late_payment(
             )
         )
     )
-    if conflict_block.scalar_one_or_none():
+    if conflict_block.scalars().first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Não é possível confirmar a reserva pois há um bloqueio administrativo de quadra no mesmo horário. Favor emitir o estorno."
@@ -1073,7 +1205,7 @@ async def reconcile_and_refund_late_payment(
         .where(Payment.id == payment_id)
         .options(
             selectinload(Payment.booking).selectinload(Booking.court).selectinload(Court.venue),
-            selectinload(Payment.venue)
+            selectinload(Payment.venue).selectinload(Venue.payment_account)
         )
     )
     res = await db.execute(stmt)
@@ -1085,6 +1217,7 @@ async def reconcile_and_refund_late_payment(
     if venue_id:
         await verify_manager_venue_permission(venue_id, payload, db)
 
+    await lock_payment(db, payment)
     if payment.status not in ("PENDING_RECONCILIATION", "PAID"):
         raise HTTPException(
             status_code=400,
@@ -1092,11 +1225,9 @@ async def reconcile_and_refund_late_payment(
         )
 
     # Executar reembolso no Mercado Pago
-    if payment.mp_payment_id:
-        try:
-            await MercadoPagoService.refund_payment(payment.mp_payment_id, amount=payment.amount)
-        except Exception as e:
-            logger.error(f"Erro ao estornar pagamento tardio no gateway: {e}")
+    account = payment.venue.payment_account if payment.venue else None
+    venue_token = decrypt_token(account.encrypted_access_token) if account else None
+    await execute_gateway_refund(db, payment, venue_token, payload.get("sub"))
 
     now = datetime.now(timezone.utc)
     payment.status = "REFUNDED"
@@ -1574,8 +1705,8 @@ async def get_manager_financial_overview(
         org_res = await db.execute(
             select(OrganizationMember.organization_id).where(OrganizationMember.user_id == user_id)
         )
-        org_id = org_res.scalar_one_or_none()
-        if not org_id:
+        org_ids = list(org_res.scalars().all())
+        if not org_ids:
             return {
                 "metrics": {
                     "gross_revenue": 0.0,
@@ -1589,7 +1720,7 @@ async def get_manager_financial_overview(
                 "transactions": []
             }
 
-        allowed_v_res = await db.execute(select(Venue.id).where(Venue.organization_id == org_id, Venue.is_deleted == False))
+        allowed_v_res = await db.execute(select(Venue.id).where(Venue.organization_id.in_(org_ids), Venue.is_deleted == False))
         allowed_venue_ids = [row[0] for row in allowed_v_res.fetchall()]
 
         if venue_id and venue_id not in allowed_venue_ids:
@@ -1652,6 +1783,8 @@ async def get_manager_financial_overview(
 
         if is_sim:
             is_sb = True
+        elif not p.mp_payment_id and p.status == "PAID":
+            is_sb = False  # recebido no balcão: dinheiro real, sem transação no gateway
         elif getattr(p, "live_mode", None) is not None:
             # Imutabilidade estrita: prioriza o live_mode original registrado no pagamento
             is_sb = not bool(p.live_mode)
@@ -1704,8 +1837,8 @@ async def get_manager_financial_overview(
             "payment_method": p.payment_method,
             "status": p.status,
             "fee_status": fee_status,
-            "payer_name": p.payer_name or (u.full_name if u else "Jogador"),
-            "payer_email": p.payer_email or (u.email if u else ""),
+            "payer_name": (b.customer_name if b else None) or p.payer_name or (u.full_name if u else "Jogador"),
+            "payer_email": "" if (b and b.customer_name) else (p.payer_email or (u.email if u else "")),
             "court_name": c.name if c else "Quadra",
             "start_time": b.start_time.isoformat() if b else None,
             "end_time": b.end_time.isoformat() if b else None,
@@ -1807,6 +1940,8 @@ async def get_admin_financial_overview(
 
         if is_sim:
             is_sb = True
+        elif not p.mp_payment_id and p.status == "PAID":
+            is_sb = False  # recebido no balcão: dinheiro real, sem transação no gateway
         elif getattr(p, "live_mode", None) is not None:
             # Imutabilidade estrita: prioriza o live_mode original registrado no pagamento
             is_sb = not bool(p.live_mode)

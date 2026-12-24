@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import smtplib
 from email.mime.multipart import MIMEMultipart
@@ -294,27 +295,56 @@ async def send_booking_confirmation_email(
     if len(RECENT_SENT_EMAILS) > 50:
         RECENT_SENT_EMAILS.pop()
 
-    # Se SMTP configurado, tenta envio real
-    if settings.SMTP_HOST and settings.SMTP_USER:
-        try:
-            msg = MIMEMultipart("alternative")
-            msg["Subject"] = subject
-            msg["From"] = f"{settings.EMAILS_FROM_NAME} <{settings.EMAILS_FROM_EMAIL}>"
-            msg["To"] = to_email
+    return await send_html_email(to_email, subject, html_content)
 
-            part = MIMEText(html_content, "html", "utf-8")
-            msg.attach(part)
 
-            server = smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10)
-            server.starttls()
-            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-            server.sendmail(settings.EMAILS_FROM_EMAIL, [to_email], msg.as_string())
-            server.quit()
-            logger.info(f"E-mail de confirmação enviado via SMTP para {to_email}")
-            return True
-        except Exception as e:
-            logger.warning(f"Falha ao enviar e-mail via SMTP ({e}). Gravado em buffer de contingência.")
-            return True
-    else:
-        logger.info(f"[SIMULAÇÃO DE ENVIO] E-mail de confirmação para {to_email} registrado com sucesso.")
+def _deliver(to_email: str, subject: str, html_content: str) -> None:
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = f"{settings.EMAILS_FROM_NAME} <{settings.EMAILS_FROM_EMAIL}>"
+    msg["To"] = to_email
+    msg.attach(MIMEText(html_content, "html", "utf-8"))
+    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+        server.starttls()
+        server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+        server.sendmail(settings.EMAILS_FROM_EMAIL, [to_email], msg.as_string())
+
+
+def smtp_configured() -> bool:
+    return bool(settings.SMTP_HOST and settings.SMTP_USER)
+
+
+async def send_html_email(to_email: str, subject: str, html_content: str) -> bool:
+    """Retorna True somente quando o servidor SMTP aceitou a mensagem."""
+    if not smtp_configured():
+        logger.info("SMTP não configurado: e-mail não enviado.")
+        return False
+    try:
+        await asyncio.to_thread(_deliver, to_email, subject, html_content)
         return True
+    except Exception as exc:
+        logger.warning("Falha no envio de e-mail: %s", type(exc).__name__)
+        return False
+
+
+async def notify_booking_change(db, booking, title: str, message: str) -> bool:
+    """Avisa o atleta sobre cancelamento ou reembolso. Reserva de balcão não tem e-mail do cliente."""
+    if booking.customer_name or not smtp_configured():
+        return False
+    from html import escape
+    from sqlalchemy import select
+    from app.models.user import User
+    from app.models.venue import Court, Venue
+    row = (await db.execute(
+        select(User.email, User.full_name, Venue.name, Court.name).select_from(Court).join(Venue, Venue.id == Court.venue_id)
+        .join(User, User.id == booking.user_id).where(Court.id == booking.court_id)
+    )).first()
+    if not row:
+        return False
+    email, name, venue, court = row
+    when = f"{booking.start_time:%d/%m/%Y}, {booking.start_time:%H:%M} às {booking.end_time:%H:%M}"
+    return await send_html_email(
+        email, f"{title} - AG-{booking.id[:8].upper()}",
+        f"<h2>{escape(title)}</h2><p>Olá, {escape(name)}.</p><p>{escape(venue)}, {escape(court)}<br>{when}</p><p>{escape(message)}</p>"
+        f'<p><a href="{settings.PUBLIC_BASE_URL}/player">Ver minhas reservas</a></p>',
+    )

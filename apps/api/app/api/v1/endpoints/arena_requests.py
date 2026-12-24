@@ -1,5 +1,5 @@
 import json
-import random
+import secrets
 import re
 import string
 import urllib.parse
@@ -14,11 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit
 from app.core.security import get_password_hash, require_roles
 from app.models.arena_request import ArenaRequest
 from app.models.organization import Organization, OrganizationMember
 from app.models.payment import VenuePaymentAccount
-from app.models.subscription import Plan, Subscription
 from app.models.user import User
 from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
 from app.schemas.arena_request import (
@@ -29,6 +29,7 @@ from app.schemas.arena_request import (
     ArenaRequestUpdate,
 )
 from app.services.mercadopago_service import encrypt_token
+from app.services.plan_service import get_plan_for_sale, get_subscription, start_subscription
 
 router = APIRouter(prefix="/arena-requests", tags=["Solicitações de Cadastro de Arenas"])
 
@@ -38,8 +39,8 @@ SUPPORT_PHONE_CLEAN = "5592984923316"
 
 def generate_request_number() -> str:
     """Gera um número de protocolo amigável e único: REQ-2026-XXXX"""
-    random_digits = "".join(random.choices(string.digits, k=4))
-    return f"REQ-2026-{random_digits}"
+    digits = "".join(secrets.choice(string.digits) for _ in range(6))
+    return f"REQ-{datetime.now(timezone.utc).year}-{digits}"
 
 
 def generate_whatsapp_message_and_url(req: ArenaRequest, modalities: List[str]) -> tuple[str, str]:
@@ -111,6 +112,7 @@ def map_to_response(req: ArenaRequest) -> ArenaRequestResponse:
         court_count=req.court_count,
         operating_hours_info=req.operating_hours_info,
         additional_notes=req.additional_notes,
+        requested_plan_tier=req.requested_plan_tier,
         decision_notes=req.decision_notes,
         decided_at=req.decided_at,
         decided_by_user_id=req.decided_by_user_id,
@@ -122,7 +124,12 @@ def map_to_response(req: ArenaRequest) -> ArenaRequestResponse:
     )
 
 
-@router.post("", response_model=ArenaRequestResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ArenaRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("arena-request", 5, 3600))],
+)
 async def submit_arena_request(
     data: ArenaRequestCreate,
     db: AsyncSession = Depends(get_db)
@@ -141,14 +148,20 @@ async def submit_arena_request(
 
     modalities_json = json.dumps(data.sports_modalities, ensure_ascii=False)
 
+    if data.requested_plan_tier:
+        requested_tier = (await get_plan_for_sale(db, data.requested_plan_tier)).tier
+    else:
+        requested_tier = None
+
     new_request = ArenaRequest(
+        requested_plan_tier=requested_tier,
         request_number=req_number,
         status="PENDING",
         responsible_name=data.responsible_name.strip(),
         email=data.email.strip().lower(),
         whatsapp=re.sub(r"[^\d+]", "", data.whatsapp.strip()),
         document_type=data.document_type.upper().strip() if data.document_type else "CNPJ",
-        document_number=re.sub(r"[^\d]", "", data.document_number.strip()) if data.document_number else None,
+        document_number=re.sub(r"[^\d]", "", data.document_number) if data.document_number else "",
         arena_name=data.arena_name.strip(),
         description=data.description.strip() if data.description else None,
         postal_code=data.postal_code.strip() if data.postal_code else None,
@@ -277,6 +290,21 @@ async def approve_arena_request(
         org_check = await db.execute(select(Organization).where(Organization.document_number == req.document_number))
         org = org_check.scalar_one_or_none()
     
+    # Um documento já cadastrado não dá acesso à organização existente: só quem já é membro prossegue.
+    already_member = False
+    if org:
+        member_check = await db.execute(
+            select(OrganizationMember.id)
+            .join(User, User.id == OrganizationMember.user_id)
+            .where(OrganizationMember.organization_id == org.id, User.email == req.email)
+        )
+        already_member = member_check.first() is not None
+        if not already_member:
+            raise HTTPException(
+                status_code=409,
+                detail=f"O documento informado já pertence à organização '{org.name}'. Confirme a titularidade antes de aprovar."
+            )
+
     if not org:
         org = Organization(
             name=f"{req.arena_name} Gestão Esportiva",
@@ -291,7 +319,7 @@ async def approve_arena_request(
     user_res = await db.execute(select(User).where(User.email == req.email))
     owner_user = user_res.scalar_one_or_none()
     
-    generated_password = data.manager_password or f"Arena@{random.randint(1000, 9999)}"
+    generated_password = data.manager_password or secrets.token_urlsafe(12)
     is_new_user = False
 
     if owner_user:
@@ -312,69 +340,36 @@ async def approve_arena_request(
         db.add(owner_user)
         await db.flush()
 
-    # Vincular na Organização
-    membership = OrganizationMember(
-        organization_id=org.id,
-        user_id=owner_user.id,
-        role="MANAGER"
-    )
-    db.add(membership)
+    # Vincular na Organização (o mesmo dono pode aprovar uma segunda arena)
+    if not already_member:
+        db.add(OrganizationMember(organization_id=org.id, user_id=owner_user.id, role="MANAGER"))
 
-    # 4. Assinatura SaaS Inicial com plano e condições contratuais selecionadas
-    selected_tier = (data.plan_tier or "PRO").upper()
-    plan_res = await db.execute(select(Plan).where(Plan.tier == selected_tier).limit(1))
-    plan = plan_res.scalar_one_or_none()
-    if not plan:
-        plan_res = await db.execute(select(Plan).where(Plan.tier == "PRO").limit(1))
-        plan = plan_res.scalar_one_or_none()
-
-    if plan:
-        now_dt = datetime.now(timezone.utc)
-        trial_days = data.trial_days if data.trial_days is not None else (plan.trial_days or 0)
-        trial_end = now_dt + timedelta(days=trial_days) if trial_days > 0 else None
-        period_end = trial_end if trial_end else (now_dt + timedelta(days=30))
-        mrr = data.custom_monthly_price if data.custom_monthly_price is not None else plan.monthly_price
-        is_custom = (data.custom_monthly_price is not None) or (data.custom_commission_percentage is not None)
-
-        # Evitar duplicidade de assinatura para a mesma organização
-        sub_check = await db.execute(select(Subscription).where(Subscription.organization_id == org.id))
-        sub = sub_check.scalar_one_or_none()
-        if not sub:
-            sub = Subscription(
-                organization_id=org.id,
-                plan_id=plan.id,
-                status="ACTIVE",
-                billing_cycle="MONTHLY",
-                current_period_start=now_dt,
-                current_period_end=period_end,
-                trial_end_date=trial_end,
-                mrr_amount=mrr,
-                is_custom_contract=is_custom,
-                custom_monthly_price=data.custom_monthly_price,
-                custom_commission_percentage=data.custom_commission_percentage,
-                custom_max_courts=None
-            )
-            db.add(sub)
+    # 4. Assinatura inicial. Quem já tem assinatura (segunda arena do mesmo dono) mantém o contrato em vigor.
+    sub, offer = await get_subscription(db, org.id), None
+    if not sub:
+        sub, offer = await start_subscription(
+            db, org.id, data.plan_tier or "PRO", data.trial_days,
+            data.custom_monthly_price, data.custom_commission_percentage, payload.get("sub"))
 
     # 5. Criar a Arena no catálogo (Ativa, porém em Rascunho / DRAFT antes de publicação)
     venue = Venue(
         organization_id=org.id,
         name=req.arena_name,
         slug=base_slug,
-        description=req.description or f"Complexo esportivo {req.arena_name}. Agende seu horário online no ArenaGo.",
+        description=req.description,
         phone=req.whatsapp,
-        address_street=req.address_street or "Avenida Principal",
-        address_number=req.address_number or "S/N",
+        address_street=req.address_street or "",
+        address_number=req.address_number or "",
         address_complement=req.address_complement,
-        neighborhood=req.neighborhood or "Bairro Central",
+        neighborhood=req.neighborhood or "",
         city=req.city,
         state=req.state,
-        postal_code=req.postal_code or "69000-000",
+        postal_code=req.postal_code or "",
         cover_image_url=None,
         logo_url=None,
-        amenities=json.dumps(["Vestiários", "Wi-Fi"]),
-        cancellation_rules="Cancelamento com reembolso integral até 24h antes do horário agendado.",
-        rating_average=5.0,
+        amenities=None,
+        cancellation_rules=None,
+        rating_average=0,
         rating_count=0,
         is_active=True,
         is_published=False,  # DRAFT: Requer configuração e publicação pelo proprietário via checklist
@@ -455,7 +450,8 @@ async def approve_arena_request(
         "arena_name": venue.name,
         "manager_email": owner_user.email,
         "manager_name": owner_user.full_name,
-        "plan_tier": plan.tier if plan else "PRO",
+        "plan_tier": sub.plan.tier,
+        "pending_plan_tier": offer.plan_tier if offer else None,
         "temporary_password": generated_password if is_new_user else None,
         "is_published": False,
         "courts_created": 1

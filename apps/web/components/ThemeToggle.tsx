@@ -78,19 +78,19 @@ export function ThemeToggle() {
     <div className="relative" ref={dropdownRef}>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1 sm:gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#0F172A] px-2 sm:px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs"
+        className="flex items-center gap-1 sm:gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 px-2 sm:px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition shadow-xs"
         aria-label="Alternar tema"
         title="Alternar tema visual"
       >
         {currentIcon()}
-        <span className="hidden sm:inline capitalize text-[11px]">
+        <span className="hidden sm:inline capitalize text-xs">
           {theme === "system" ? "Sistema" : theme === "dark" ? "Escuro" : "Claro"}
         </span>
         <ChevronDown className="h-3 w-3 text-slate-400" />
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-1.5 w-36 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] p-1 shadow-lg z-50 text-xs animate-in fade-in zoom-in-95">
+        <div className="absolute right-0 mt-1.5 w-36 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 z-50 text-xs animate-in fade-in zoom-in-95">
           <button
             onClick={() => handleSelectTheme("light")}
             className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition ${

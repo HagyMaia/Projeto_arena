@@ -1,18 +1,14 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { ImageOff } from "lucide-react";
 import { ArenaGoMark } from "@/components/ArenaGoLogo";
+import { cn } from "@/lib/utils";
 
-const BROKEN_IMAGE_MARKERS = [
-  "photo-1529900248673-982855519db1",
-  "photo-1529900241928-1110e54911d9",
-];
+const BROKEN_IMAGE_MARKERS = ["photo-1529900248673-982855519db1", "photo-1529900241928-1110e54911d9"];
 
 export function isKnownBrokenImageUrl(url?: string | null): boolean {
-  if (!url) return false;
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  return BROKEN_IMAGE_MARKERS.some((marker) => trimmed.includes(marker));
+  return Boolean(url && BROKEN_IMAGE_MARKERS.some((marker) => url.includes(marker)));
 }
 
 export interface SafeImageProps {
@@ -22,128 +18,48 @@ export interface SafeImageProps {
   placeholderClassName?: string;
   variant?: "venue" | "court" | "logo" | "banner";
   fallback?: React.ReactNode;
-  fallbackTitle?: string;
-  fallbackSubtitle?: string;
   compact?: boolean;
+  eager?: boolean;
   onStatusChange?: (broken: boolean) => void;
 }
 
-/**
- * Renderiza imagem com tratamento resiliente para URLs ausentes ou indisponíveis (HTTP 404/erro de rede),
- * exibindo `fallback` customizado ou o placeholder institucional ArenaGo quando `variant` for informado.
- */
-export function SafeImage({
-  src,
-  alt,
-  className = "w-full h-full object-cover",
-  placeholderClassName = "",
-  variant,
-  fallback,
-  fallbackTitle,
-  fallbackSubtitle,
-  compact = false,
-  onStatusChange,
-}: SafeImageProps) {
-  const cleanSrc = src?.trim() || "";
-  const preKnownBroken = isKnownBrokenImageUrl(cleanSrc);
-  const [hasError, setHasError] = useState<boolean>(!cleanSrc || preKnownBroken);
+/** Imagem com substituto neutro quando a URL falta ou falha. Nunca simula uma foto que a arena não enviou. */
+export function SafeImage({ src, alt, className = "h-full w-full object-cover", placeholderClassName, variant, fallback, compact, eager, onStatusChange }: SafeImageProps) {
+  const url = src?.trim() || "";
+  const [broken, setBroken] = useState(!url || isKnownBrokenImageUrl(url));
 
   useEffect(() => {
-    const broken = !cleanSrc || isKnownBrokenImageUrl(cleanSrc);
-    setHasError(broken);
-    onStatusChange?.(broken && Boolean(cleanSrc));
+    const isBroken = !url || isKnownBrokenImageUrl(url);
+    setBroken(isBroken);
+    onStatusChange?.(isBroken && Boolean(url));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cleanSrc]);
+  }, [url]);
 
-  if (variant === "banner") {
-    if (!cleanSrc || hasError) {
-      return (
-        <div
-          aria-hidden="true"
-          className={`w-full h-full bg-gradient-to-br from-emerald-950/60 via-[#0F172A] to-slate-900 ${placeholderClassName}`}
-        />
-      );
-    }
-    return (
-      <img
-        src={cleanSrc}
-        alt={alt}
-        className={className}
-        onLoad={() => {
-          setHasError(false);
-          onStatusChange?.(false);
-        }}
-        onError={() => {
-          setHasError(true);
-          onStatusChange?.(true);
-        }}
-      />
-    );
-  }
-
-  if (!cleanSrc || hasError) {
-    if (fallback !== undefined) {
-      return <>{fallback}</>;
-    }
-    if (!variant) {
-      return null;
-    }
-    if (variant === "logo") {
-      return (
-        <div
-          className={`w-full h-full flex items-center justify-center bg-slate-900/95 border border-emerald-500/30 ${placeholderClassName}`}
-          title={alt}
-        >
-          <ArenaGoMark size={compact ? 20 : 32} />
-        </div>
-      );
-    }
-
-    const subtitle =
-      fallbackSubtitle ||
-      (variant === "court" ? "Quadra Oficial" : "Arena Verificada");
-
+  if (broken) {
+    if (fallback !== undefined) return <>{fallback}</>;
+    if (!variant) return null;
     return (
       <div
-        className={`w-full h-full flex flex-col items-center justify-center text-center relative overflow-hidden bg-gradient-to-br from-slate-900 via-emerald-950/75 to-slate-950 p-2 select-none ${placeholderClassName}`}
         role="img"
-        aria-label={alt}
+        aria-label={variant === "logo" ? alt : `${alt}: sem foto`}
+        className={cn("flex h-full w-full flex-col items-center justify-center gap-2 bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400", placeholderClassName)}
       >
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 opacity-15 pointer-events-none"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle at center, rgba(16,185,129,0.35) 1px, transparent 1px)",
-            backgroundSize: "14px 14px",
-          }}
-        />
-        <div className="relative z-10 flex flex-col items-center justify-center gap-1 max-w-full px-1">
-          <ArenaGoMark size={compact ? 24 : 34} />
-          {!compact && fallbackTitle && (
-            <span className="text-[10px] font-black uppercase tracking-wider text-white/90 line-clamp-1">
-              {fallbackTitle}
-            </span>
-          )}
-          <span className="text-[8px] sm:text-[9px] font-bold uppercase tracking-widest text-emerald-400/90">
-            {subtitle}
-          </span>
-        </div>
+        {variant === "logo" ? <ArenaGoMark size={compact ? 20 : 32} /> : <ImageOff className={compact ? "h-4 w-4" : "h-6 w-6"} />}
+        {!compact && variant !== "logo" && variant !== "banner" && <span className="text-xs">Sem foto</span>}
       </div>
     );
   }
 
   return (
+    // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={cleanSrc}
+      src={url}
       alt={alt}
+      loading={eager ? "eager" : "lazy"}
+      decoding="async"
       className={className}
-      onLoad={() => {
-        setHasError(false);
-        onStatusChange?.(false);
-      }}
       onError={() => {
-        setHasError(true);
+        setBroken(true);
         onStatusChange?.(true);
       }}
     />

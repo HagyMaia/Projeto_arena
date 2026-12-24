@@ -55,6 +55,9 @@ effective_url = (
     )
 )
 
+if not effective_url:
+    raise RuntimeError("DATABASE_URL não configurada. Defina a variável de ambiente do PostgreSQL.")
+
 db_url, connect_args = parse_database_url(effective_url)
 
 # Engine assíncrona compatível com PostgreSQL (asyncpg) e SQLite (aiosqlite)

@@ -37,9 +37,9 @@ async def test_v4_commercial_plans_seeded_and_configured():
         assert start.max_courts == 2
         assert start.trial_days == 14
 
-        # 3. PRO: R$ 179,90, 0% comissão, até 5 quadras
+        # 3. PRO: R$ 199,90, 0% comissão, até 5 quadras
         pro = plans["PRO"]
-        assert Decimal(str(pro.monthly_price)) == Decimal("179.90")
+        assert Decimal(str(pro.monthly_price)) == Decimal("199.90")
         assert Decimal(str(pro.commission_percentage)) == Decimal("0.00")
         assert pro.max_courts == 5
 
@@ -55,9 +55,9 @@ async def test_v4_commercial_plans_seeded_and_configured():
         assert Decimal(str(flex.commission_percentage)) == Decimal("6.00")
         assert flex.commercial_modality == "COMMISSION"
 
-        # 6. FUNDADOR: R$ 129,90, 0% comissão, 30 dias de trial
+        # 6. FUNDADOR: R$ 159,90, 0% comissão, 30 dias de trial
         fundador = plans["FUNDADOR"]
-        assert Decimal(str(fundador.monthly_price)) == Decimal("129.90")
+        assert Decimal(str(fundador.monthly_price)) == Decimal("159.90")
         assert Decimal(str(fundador.commission_percentage)) == Decimal("0.00")
         assert fundador.trial_days == 30
 
@@ -317,12 +317,16 @@ async def test_v4_superadmin_plan_and_contract_apis():
             "due_day": 15,
             "status": "ACTIVE"
         }
+        # Piorar preço ou comissão exige proposta aceita pela arena
+        worse = await ac.patch(f"/api/v1/admin/subscriptions/{sub_id}/contract", json=contract_payload, headers=headers)
+        assert worse.status_code == 409
+        contract_payload.update(custom_monthly_price=149.90, custom_commission_percentage=0)
         update_res = await ac.patch(f"/api/v1/admin/subscriptions/{sub_id}/contract", json=contract_payload, headers=headers)
         assert update_res.status_code == 200
         contract_data = update_res.json()
         assert contract_data["is_custom_contract"] is True
-        assert contract_data["custom_monthly_price"] == 249.90
-        assert contract_data["custom_commission_percentage"] == 3.0
+        assert contract_data["custom_monthly_price"] == 149.90
+        assert contract_data["custom_commission_percentage"] == 0
         assert contract_data["custom_max_courts"] == 8
         assert contract_data["due_day"] == 15
 

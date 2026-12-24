@@ -76,3 +76,21 @@ def generate_operational_hourly_slots(operating_hour: Optional[OperatingHour], t
         })
 
     return slots
+
+
+def is_within_operating_hours(operating_hours: List[OperatingHour], start: datetime, end: datetime) -> bool:
+    """
+    Confirma que todo o intervalo cabe nos slots operacionais. O dia anterior também é considerado
+    para arenas que funcionam depois da meia-noite.
+    """
+    open_slots = {
+        slot["start_time"]
+        for day in (start.date() - timedelta(days=1), start.date(), end.date())
+        for slot in generate_operational_hourly_slots(get_venue_day_operating_hours(operating_hours, day), day)
+    }
+    cursor = start.replace(minute=0, second=0, microsecond=0)
+    while cursor < end:
+        if cursor not in open_slots:
+            return False
+        cursor += timedelta(hours=1)
+    return True

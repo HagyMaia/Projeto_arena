@@ -13,6 +13,8 @@ class BookingCreate(BaseModel):
     notes: Optional[str] = None
     booking_type: Optional[str] = "ONLINE_SINGLE"
     is_paid: Optional[bool] = False
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
     is_covered_by_monthly_contract: Optional[bool] = False
 
 

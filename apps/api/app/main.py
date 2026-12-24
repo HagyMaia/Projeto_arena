@@ -1,12 +1,17 @@
 from contextlib import asynccontextmanager
+import asyncio
 import logging
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 import app.models
+from sqlalchemy import select
+
 from app.api.v1.router import api_router
-from app.core.config import settings
+from app.core.config import running_on_vercel, settings
 from app.core.database import AsyncSessionLocal, Base, engine
+from app.models.booking import Booking
+from app.models.subscription import Plan, Subscription, SubscriptionContract, SubscriptionInvoice
 from app.services.seed_service import seed_initial_data, seed_platform_contacts, seed_venues_catalog
 
 logging.basicConfig(level=logging.INFO)
@@ -19,10 +24,8 @@ async def lifespan(app: FastAPI):
     logger.info("Inicializando ArenaGo API...")
 
     # Em ambiente de desenvolvimento local, garante tabelas e dados de teste.
-    # Em produção (Vercel Serverless), o banco Neon já está migrado e populado;
-    # pular dezenas de queries DDL remotas reduz o cold-start de 25s para <100ms,
-    # prevenindo o FUNCTION_INVOCATION_FAILED por timeout da Vercel.
-    if not settings.is_production:
+    # Em produção o esquema só muda por migration e a role da aplicação não tem permissão de DDL.
+    if not settings.is_production and not running_on_vercel():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
             try:
@@ -72,7 +75,7 @@ async def lifespan(app: FastAPI):
             await seed_venues_catalog(session)
             await seed_platform_contacts(session)
     else:
-        logger.info("Produção serverless: inicialização imediata ativa.")
+        logger.info("Produção: esquema e dados não são alterados na inicialização.")
 
 
     yield
@@ -86,15 +89,20 @@ app = FastAPI(
     description="ArenaGo — Sua próxima partida a um clique. Marketplace de Quadras & SaaS para Gestores.",
     version=settings.VERSION,
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc"
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
 # Configuração de CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"https://.*\.vercel\.app|http://localhost:.*|http://127\.0\.0\.1:.*",
+    allow_origin_regex=(
+        r"https://projetoarena(-[a-z0-9-]+)?\.vercel\.app"
+        if settings.is_production
+        else r"https://projetoarena(-[a-z0-9-]+)?\.vercel\.app|http://localhost:\d+|http://127\.0\.0\.1:\d+"
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -113,6 +121,23 @@ async def health_check():
         "slogan": settings.SLOGAN,
         "environment": settings.ENVIRONMENT
     }
+
+
+@app.get(f"{settings.API_V1_STR}/health/ready", tags=["Sistema"])
+async def readiness_check(response: Response):
+    """Pronta só quando o banco responde e tem o esquema desta versão (migrations 005 a 007)."""
+    async def probe():
+        async with AsyncSessionLocal() as session:
+            await session.execute(select(Booking.recurrence_id).limit(1))
+            await session.execute(select(Subscription.contracted_max_courts, Subscription.suspended_at, SubscriptionContract.terms_sha256).join(SubscriptionContract).limit(1))
+            await session.execute(select(SubscriptionInvoice.id, Plan.sale_ends_on).join(Subscription, Subscription.id == SubscriptionInvoice.subscription_id).join(Plan).limit(1))
+    try:
+        await asyncio.wait_for(probe(), timeout=5)
+    except Exception as exc:
+        logger.error("Banco indisponível ou esquema desatualizado: %s", type(exc).__name__)
+        response.status_code = 503
+        return {"status": "unavailable"}
+    return {"status": "ready"}
 
 
 if __name__ == "__main__":

@@ -8,6 +8,13 @@ export interface User {
   role: "SUPERADMIN" | "MANAGER" | "EMPLOYEE" | "PLAYER";
 }
 
+export interface VenueClosure {
+  start_date: string;
+  end_date: string;
+  reason: string;
+  courts: number;
+}
+
 export interface CourtImageItem {
   id: string;
   court_id: string;
@@ -58,6 +65,10 @@ export interface Venue {
   cover_image_url?: string;
   logo_url?: string;
   timezone?: string;
+  phone?: string;
+  postal_code?: string;
+  amenities?: string | null;
+  cancellation_rules?: string | null;
   rating_average?: number;
   rating_count?: number;
   courts: Court[];
@@ -100,6 +111,12 @@ export interface ManagerSlot {
   booking_id?: string | null;
   customer_name?: string | null;
   customer_email?: string | null;
+  customer_phone?: string | null;
+  recurrence_id?: string | null;
+  slot_start?: string;
+  slot_finish?: string;
+  start_time?: string;
+  end_time?: string;
   booking_type?: string | null;
   payment_status?: string | null;
   is_paid?: boolean;
@@ -143,7 +160,75 @@ export interface AdminMetrics {
   active_subscriptions: number;
   monthly_recurring_revenue: number;
   churn_rate_percentage: number;
-  mrr_growth_percentage: number;
+  mrr_growth_percentage: number | null;
+}
+
+export interface SubscriptionContract {
+  id: string;
+  status: "PENDING" | "ACTIVE" | "ENDED" | "DECLINED" | "SUPERSEDED";
+  plan_tier: string;
+  plan_name: string;
+  monthly_price: number;
+  commission_percentage: number;
+  max_courts: number;
+  commitment_months: number;
+  terms_version: string | null;
+  terms_text: string | null;
+  terms_sha256: string | null;
+  accepted_by_name: string | null;
+  accepted_at: string | null;
+  commitment_start: string | null;
+  commitment_end: string | null;
+  committed: boolean;
+  created_at: string;
+  ended_at: string | null;
+  end_reason: string | null;
+  termination_estimate: number | null;
+}
+
+export interface TerminationEstimate {
+  remaining_months: number;
+  remaining_balance: number;
+  estimated_amount: number;
+  exempt: boolean;
+  charge_enabled: false;
+}
+
+export interface SubscriptionInvoice {
+  id: string;
+  number: string;
+  plan_name: string;
+  amount: number;
+  status: "OPEN" | "PAID" | "REFUNDED" | "WAIVED" | "CANCELLED";
+  period_start: string;
+  period_end: string;
+  due_date: string;
+  overdue: boolean;
+  paid_at: string | null;
+  payment_method: string | null;
+  pix_code: string | null;
+  pix_qr_code: string | null;
+  pix_expires_at: string | null;
+}
+
+export interface ManagerInvoices {
+  active: boolean;
+  suspended: boolean;
+  grace_days: number;
+  due_day: number | null;
+  recurring: { available: boolean; status: "PENDING" | "AUTHORIZED" | "PAUSED" | null };
+  invoices: SubscriptionInvoice[];
+  commission: { online: number; counter: number; charged: false };
+}
+
+export interface AdminInvoice extends SubscriptionInvoice {
+  organization_name: string;
+  note: string | null;
+}
+
+export interface ContractHistory {
+  contracts: SubscriptionContract[];
+  termination: Record<"CUSTOMER_REQUEST" | "PLATFORM_FAULT", TerminationEstimate> | null;
 }
 
 export interface AdminPlan {
@@ -158,6 +243,9 @@ export interface AdminPlan {
   setup_fee: number;
   trial_days: number;
   promo_months: number;
+  commitment_months: number;
+  sale_starts_on?: string | null;
+  sale_ends_on?: string | null;
   features?: string | null;
   is_active: boolean;
 }
@@ -183,6 +271,9 @@ export interface AdminSubscription {
   due_day?: number;
   effective_commission_percentage?: number;
   effective_monthly_price?: number;
+  effective_max_courts?: number;
+  contract?: SubscriptionContract | null;
+  offer?: SubscriptionContract | null;
 }
 
 export interface CreateAdminPlanPayload {
@@ -223,7 +314,7 @@ export interface UpdateSubscriptionContractPayload {
   trial_end_date?: string | null;
   due_day?: number;
   status?: string;
-  plan_id?: string;
+  end_reason?: "CUSTOMER_REQUEST" | "PLATFORM_FAULT";
 }
 
 export interface AdminCourt {
@@ -264,6 +355,7 @@ export interface AdminVenue {
   is_active: boolean;
   is_published?: boolean;
   is_deleted?: boolean;
+  payment_connected?: boolean;
   owner_name?: string;
   owner_email?: string;
   owner_phone?: string;
@@ -274,6 +366,7 @@ export interface AdminVenue {
 }
 
 export interface ArenaRequestItem {
+  requested_plan_tier?: string | null;
   id: string;
   request_number: string;
   arena_name: string;
@@ -322,11 +415,10 @@ export interface ArenaRequestCreatePayload {
   operating_hours_info?: string;
   description?: string;
   additional_notes?: string;
+  requested_plan_tier?: string;
 }
 
-export interface ArenaRequestSubmitResponse {
-  request: ArenaRequestItem;
-  whatsapp_number: string;
+export interface ArenaRequestSubmitResponse extends ArenaRequestItem {
   whatsapp_message: string;
   whatsapp_url: string;
 }
@@ -347,7 +439,7 @@ export interface CreateVenueWithOwnerPayload {
   cover_image_url?: string;
   owner_name: string;
   owner_email: string;
-  owner_password: string;
+  owner_password?: string;
   owner_phone?: string;
   courts?: {
     name: string;
@@ -395,6 +487,7 @@ export interface UpdateWhatsAppContactPayload {
 }
 
 export interface ManagerVenue {
+  suspended?: boolean;
   id: string;
   name: string;
   slug: string;
@@ -453,6 +546,8 @@ export interface CurrentManagerVenue {
   slug: string;
   description?: string;
   phone?: string;
+  whatsapp?: string;
+  timezone?: string;
   address_street: string;
   address_number: string;
   address_complement?: string;
@@ -507,19 +602,22 @@ export interface CourtDetail {
 }
 
 export interface ManagerSubscription {
-  id?: string;
-  tier: string;
+  id: string | null;
+  tier: string | null;
   name: string;
-  commercial_modality: string;
+  commercial_modality: string | null;
   monthly_price: number;
-  max_courts: number;
-  active_courts: number;
   commission_percentage: number;
-  status: string;
-  current_period_end?: string;
-  trial_end_date?: string;
-  is_custom_contract?: boolean;
+  max_courts: number;
+  unlimited_courts: boolean;
+  active_courts: number;
   can_add_court: boolean;
+  status: string | null;
+  current_period_end: string | null;
+  trial_end_date: string | null;
+  is_custom_contract: boolean;
+  contract: SubscriptionContract | null;
+  offer: SubscriptionContract | null;
 }
 
 export interface ManagerEmployee {
@@ -564,6 +662,16 @@ export interface ManagerProfile {
   phone?: string;
   avatar_url?: string;
   role: string;
+}
+
+/** Papéis com acesso ao painel operacional. */
+export function isStaffRole(role?: string | null): boolean {
+  return role === "SUPERADMIN" || role === "MANAGER" || role === "EMPLOYEE";
+}
+
+export function homeForRole(role?: string | null): string {
+  if (role === "SUPERADMIN") return "/admin";
+  return isStaffRole(role) ? "/manager" : "/player";
 }
 
 // Token helper
@@ -625,6 +733,17 @@ export function getStoredUser(): { id?: string; role: string; name: string; emai
 }
 
 
+async function download(path: string, filename: string): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error("Não foi possível baixar o arquivo. Tente novamente em instantes.");
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+const forVenue = (venueId?: string) => (venueId ? `?venue_id=${venueId}` : "");
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
@@ -643,19 +762,22 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   });
 
   if (!res.ok) {
-    let errorDetail = `Erro HTTP ${res.status}`;
+    let errorDetail = res.status >= 500 ? "Não foi possível concluir agora. Tente novamente em instantes." : "Não foi possível concluir a solicitação.";
     try {
       const errorJson = await res.json();
       if (typeof errorJson.detail === "string") {
         errorDetail = errorJson.detail;
       } else if (Array.isArray(errorJson.detail)) {
-        errorDetail = errorJson.detail.map((item: any) => item.msg || JSON.stringify(item)).join("; ");
+        const own = errorJson.detail.map((i: any) => String(i.msg || "")).filter((m: string) => m.startsWith("Value error, ")).map((m: string) => m.slice(13));
+        errorDetail = own.join(" ") || "Confira os dados informados e tente novamente.";
       } else if (typeof errorJson.message === "string") {
         errorDetail = errorJson.message;
       } else if (typeof errorJson.error === "string") {
         errorDetail = errorJson.error;
       }
     } catch {}
+    // Sessão expirada ou revogada: remove o token para que a tela peça novo login
+    if (res.status === 401 && token) clearStoredToken();
     const err: any = new Error(errorDetail);
     err.status = res.status;
     err.detail = errorDetail;
@@ -676,6 +798,8 @@ export interface CourtScheduleSlot {
   original_rate: number;
   badge?: string | null;
   has_discount: boolean;
+  is_past?: boolean;
+  is_blocked?: boolean;
 }
 
 export interface CourtSchedule {
@@ -705,6 +829,49 @@ export interface VenueScheduleResponse {
   courts: CourtSchedule[];
 }
 
+export interface PublicPlan {
+  tier: string;
+  name: string;
+  description?: string | null;
+  monthly_price: number;
+  commission_percentage: number;
+  max_courts: number;
+  trial_days: number;
+  setup_fee: number;
+  commitment_months: number;
+  sale_ends_on: string | null;
+}
+
+export interface VenueBooking {
+  id: string;
+  code: string;
+  court_id: string;
+  court_name: string;
+  customer_name: string | null;
+  customer_contact: string | null;
+  start_time: string;
+  end_time: string;
+  sport_type: string | null;
+  booking_type: string;
+  recurrence_id: string | null;
+  status: string;
+  payment_status: string;
+  payment_method: string | null;
+  total_amount: number;
+  notes: string | null;
+}
+
+export interface VenueCustomer {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  origin: "COUNTER" | "ONLINE";
+  bookings_count: number;
+  paid_total: number;
+  last_booking: string;
+}
+
 // API Methods
 export const api = {
   // Auth
@@ -729,6 +896,15 @@ export const api = {
     const data = await res.json();
     setStoredToken(data.access_token, data.role, data.full_name, data.email, data.user_id);
     return data;
+  },
+
+  async updateMe(payload: { full_name: string; phone: string }): Promise<User> {
+    return request<User>("/auth/me", { method: "PUT", body: JSON.stringify(payload) });
+  },
+
+  async changePassword(current_password: string, new_password: string): Promise<void> {
+    const { access_token } = await request<{ access_token: string }>("/auth/change-password", { method: "POST", body: JSON.stringify({ current_password, new_password }) });
+    setStoredToken(access_token);
   },
 
   async getMe(): Promise<User> {
@@ -783,7 +959,10 @@ export const api = {
   },
 
   async getBookingEmailPreview(bookingId: string): Promise<string> {
-    const res = await fetch(`${API_BASE_URL}/bookings/${bookingId}/email-preview`);
+    const token = getStoredToken();
+    const res = await fetch(`${API_BASE_URL}/bookings/${bookingId}/email-preview`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
     if (!res.ok) throw new Error("Falha ao carregar preview do e-mail");
     return res.text();
   },
@@ -794,6 +973,69 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email }),
     });
+  },
+
+  async resetPassword(token: string, password: string) {
+    return request<{ message: string }>("/auth/reset-password", { method: "POST", body: JSON.stringify({ token, password }) });
+  },
+
+  async register(payload: { email: string; password: string; full_name: string; phone?: string }) {
+    return request<User>("/auth/register", { method: "POST", body: JSON.stringify({ ...payload, role: "PLAYER" }) });
+  },
+
+  async getPublicPlans(): Promise<PublicPlan[]> {
+    return request<PublicPlan[]>("/venues/platform/plans");
+  },
+
+  async getVenuePaymentOptions(venueId: string): Promise<{ pix: boolean; card: boolean; public_key: string | null }> {
+    return request(`/payments/venues/${venueId}/options`);
+  },
+
+  // Operação da arena
+  async getVenueBookings(params: { venue_id?: string; start_date?: string; end_date?: string; status?: string; q?: string; recurring?: boolean; limit?: number; offset?: number }): Promise<{ total: number; items: VenueBooking[] }> {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => v !== undefined && v !== "" && qs.set(k, String(v)));
+    return request(`/manager/bookings?${qs}`);
+  },
+
+  async getVenueCustomers(venueId?: string): Promise<VenueCustomer[]> {
+    return request(`/manager/customers${venueId ? `?venue_id=${venueId}` : ""}`);
+  },
+
+  async createCounterBooking(payload: { court_id: string; start_time: string; end_time: string; customer_name: string; customer_phone?: string; payment_method: string; is_paid: boolean; notes?: string }): Promise<Booking> {
+    return request("/bookings", { method: "POST", body: JSON.stringify({ ...payload, booking_type: "BALCAO_SINGLE" }) });
+  },
+
+  async createCourtBlock(venueId: string, courtId: string, payload: { start_time: string; end_time: string; reason?: string }): Promise<{ id: string }> {
+    return request(`/manager/venues/${venueId}/courts/${courtId}/blocks`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async getClosures(venueId: string): Promise<VenueClosure[]> {
+    return request(`/manager/venues/${venueId}/closures`);
+  },
+
+  async createClosure(venueId: string, payload: Omit<VenueClosure, "courts">): Promise<{ courts: number }> {
+    return request(`/manager/venues/${venueId}/closures`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async deleteClosure(venueId: string, c: VenueClosure): Promise<unknown> {
+    return request(`/manager/venues/${venueId}/closures?start_date=${c.start_date}&end_date=${c.end_date}`, { method: "DELETE" });
+  },
+
+  async deleteCourtBlock(venueId: string, courtId: string, blockId: string): Promise<unknown> {
+    return request(`/manager/venues/${venueId}/courts/${courtId}/blocks/${blockId}`, { method: "DELETE" });
+  },
+
+  async recordBookingPayment(bookingId: string, method: string): Promise<unknown> {
+    return request(`/manager/bookings/${bookingId}/record-payment`, { method: "POST", body: JSON.stringify({ payment_method: method }) });
+  },
+
+  async createRecurringBookings(payload: { court_id: string; start_time: string; end_time: string; weeks: number; customer_name: string; customer_phone?: string; notes?: string }): Promise<{ recurrence_id: string; created: number; amount_per_booking: number }> {
+    return request("/manager/recurring-bookings", { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async cancelRecurringBookings(recurrenceId: string): Promise<{ success: boolean; cancelled: number }> {
+    return request(`/manager/recurring-bookings/${recurrenceId}/cancel`, { method: "POST" });
   },
 
   async getCourtSlots(courtId: string, dateStr?: string): Promise<SlotAvailability[]> {
@@ -807,7 +1049,7 @@ export const api = {
     court_id: string;
     start_time: string;
     end_time: string;
-    reason?: string;
+    message?: string;
     is_own_hold?: boolean;
   }> {
     return request<{
@@ -815,7 +1057,7 @@ export const api = {
       court_id: string;
       start_time: string;
       end_time: string;
-      reason?: string;
+      message?: string;
       is_own_hold?: boolean;
     }>("/bookings/check-availability", {
       method: "POST",
@@ -1002,11 +1244,27 @@ export const api = {
     );
   },
 
+  async resetMemberPassword(venueId: string, email: string): Promise<{ email: string; password: string }> {
+    return request<{ email: string; password: string }>(`/admin/venues/${venueId}/member-password`, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  },
+
   async updateVenueOwner(venueId: string, newOwnerEmail: string): Promise<{ success: boolean; message: string }> {
     return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/owner`, {
       method: "PUT",
       body: JSON.stringify({ new_owner_email: newOwnerEmail }),
     });
+  },
+
+  async getSubscriptionContracts(subscriptionId: string): Promise<ContractHistory> {
+    return request<ContractHistory>(`/admin/subscriptions/${subscriptionId}/contracts`);
+  },
+
+  async answerPlanOffer(offerId: string, payload: { accept: boolean; terms_version: string }, venueId?: string): Promise<SubscriptionContract> {
+    const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
+    return request<SubscriptionContract>(`/manager/venues/current/subscription/offers/${offerId}${qs}`, { method: "POST", body: JSON.stringify(payload) });
   },
 
   async updateVenueCommercialPlan(
@@ -1016,12 +1274,17 @@ export const api = {
       custom_monthly_price?: number;
       custom_commission_percentage?: number;
       trial_days?: number;
+      end_reason?: "CUSTOMER_REQUEST" | "PLATFORM_FAULT";
     }
   ): Promise<{ success: boolean; message: string }> {
     return request<{ success: boolean; message: string }>(`/admin/venues/${venueId}/commercial-plan`, {
       method: "PUT",
       body: JSON.stringify(payload),
     });
+  },
+
+  async getFinancialAudit(limit = 100): Promise<{ id: string; event_type: string; status: string; detail: string | null; booking_id: string | null; created_at: string }[]> {
+    return request(`/admin/audit?limit=${limit}`);
   },
 
   // Arena Requests (Público e Super Admin)
@@ -1279,6 +1542,34 @@ export const api = {
     });
   },
 
+  async getManagerInvoices(venueId?: string): Promise<ManagerInvoices> {
+    return request<ManagerInvoices>(`/manager/venues/current/invoices${forVenue(venueId)}`);
+  },
+  async payInvoice(id: string, venueId?: string): Promise<SubscriptionInvoice> {
+    return request<SubscriptionInvoice>(`/manager/venues/current/invoices/${id}/pix${forVenue(venueId)}`, { method: "POST" });
+  },
+  async refreshInvoice(id: string, venueId?: string): Promise<SubscriptionInvoice> {
+    return request<SubscriptionInvoice>(`/manager/venues/current/invoices/${id}/refresh${forVenue(venueId)}`, { method: "POST" });
+  },
+  async startRecurring(venueId?: string): Promise<{ url: string }> {
+    return request<{ url: string }>(`/manager/venues/current/recurring${forVenue(venueId)}`, { method: "POST" });
+  },
+  async stopRecurring(venueId?: string): Promise<{ status: string }> {
+    return request<{ status: string }>(`/manager/venues/current/recurring${forVenue(venueId)}`, { method: "DELETE" });
+  },
+  async exportArenaData(venueId?: string): Promise<void> {
+    return download(`/manager/venues/current/export${forVenue(venueId)}`, "arenago-dados.zip");
+  },
+  async downloadContractReceipt(contractId: string, venueId?: string): Promise<void> {
+    return download(`/manager/venues/current/contracts/${contractId}/receipt${forVenue(venueId)}`, "comprovante-aceite-arenago.html");
+  },
+  async getAdminInvoices(): Promise<{ mode: string; invoices: AdminInvoice[] }> {
+    return request<{ mode: string; invoices: AdminInvoice[] }>("/admin/invoices");
+  },
+  async closeInvoice(id: string, payload: { action: "settle" | "waive"; note: string }): Promise<SubscriptionInvoice> {
+    return request<SubscriptionInvoice>(`/admin/invoices/${id}/close`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
   async getCurrentSubscription(venueId?: string): Promise<ManagerSubscription> {
     const qs = venueId ? `?venue_id=${encodeURIComponent(venueId)}` : "";
     return request<ManagerSubscription>(`/manager/venues/current/subscription${qs}`);
@@ -1442,6 +1733,7 @@ export interface ManagerAnalyticsResponse {
   venue_id: string;
   venue_name: string;
   environment: "LIVE" | "SANDBOX" | string;
+  includes_test_payments?: boolean;
   timezone: string;
   kpis: ManagerAnalyticsKPIs;
   charts: ManagerAnalyticsCharts;

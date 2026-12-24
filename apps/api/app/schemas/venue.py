@@ -169,7 +169,7 @@ class VenueWithOwnerCreate(BaseModel):
 
     owner_name: str
     owner_email: str
-    owner_password: str
+    owner_password: Optional[str] = None
     owner_phone: Optional[str] = None
     # Quadras iniciais
     courts: Optional[List[CourtCreatePayload]] = []
@@ -179,6 +179,7 @@ class VenueUpdatePayload(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     phone: Optional[str] = None
+    whatsapp: Optional[str] = None
     address_street: Optional[str] = None
     address_number: Optional[str] = None
     address_complement: Optional[str] = None
@@ -211,6 +212,8 @@ class CourtScheduleSlot(BaseModel):
     time_label: str
     is_available: bool
     is_booked: bool
+    is_past: bool = False
+    is_blocked: bool = False
     hourly_rate: Decimal
     original_rate: Decimal
     badge: Optional[str] = None

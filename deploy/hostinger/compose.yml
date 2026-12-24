@@ -1,0 +1,28 @@
+# Só o backend. O banco (arenago-db) e a rede arenago_internal já existem e não são gerenciados aqui.
+name: arenago-api
+services:
+  api:
+    image: arenago-api:${TAG:?informe a versão}
+    container_name: arenago-api
+    restart: unless-stopped
+    env_file: [api.env]
+    environment:
+      ENVIRONMENT: production
+    ports:
+      - "127.0.0.1:${PORTA:-8010}:8000"
+    networks: [interna, saida]
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: 1.0
+    pids_limit: 128
+    stop_grace_period: 25s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+networks:
+  interna: { external: true, name: arenago_internal }
+  saida: { name: arenago_api_saida } # internet: Mercado Pago, Google e SMTP

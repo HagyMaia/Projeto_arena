@@ -255,7 +255,7 @@ class TestMercadoPagoOAuthP0(unittest.IsolatedAsyncioTestCase):
 
         # 2. State expirado
         expired_state = f"{self.venue_a_id}:{self.manager_a_id}:1600000000:nonce123"
-        secret = settings.ENCRYPTION_KEY or settings.SECRET_KEY or "arenago_state_secret_32"
+        secret = settings.ENCRYPTION_KEY or settings.SECRET_KEY
         sig = hmac.new(secret.encode("utf-8"), expired_state.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
         full_expired = f"{expired_state}:{sig}"
 

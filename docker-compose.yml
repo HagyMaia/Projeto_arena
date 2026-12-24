@@ -39,11 +39,12 @@ services:
       context: ./apps/api
       dockerfile: Dockerfile
     container_name: arenago-api
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     restart: always
     environment:
       DATABASE_URL: postgresql+asyncpg://arenago_user:arenago_secret_password@postgres:5432/arenago_db
       REDIS_URL: redis://redis:6379/0
-      SECRET_KEY: arenago_super_jwt_secret_key_change_in_production
+      SECRET_KEY: ${SECRET_KEY:-somente-desenvolvimento-local}
       ENVIRONMENT: development
       CORS_ORIGINS: http://localhost:3000,http://localhost:8000
     ports:

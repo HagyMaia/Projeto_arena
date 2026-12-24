@@ -1,5 +1,6 @@
 "use client";
 
+import { PlanPanel } from "@/components/manager/PlanPanel";
 import React, { useEffect, useState, useRef } from "react";
 import {
   Building,
@@ -98,19 +99,53 @@ type SettingsTab =
 export interface MinhaArenaSettingsProps {
   venueId?: string;
   onVenueUpdated?: () => void;
+  /** Seções exibidas neste módulo do painel. */
+  tabs: SettingsTab[];
+  /** Mostra a situação de publicação e o checklist. */
+  showStatus?: boolean;
+  /** Abre outro módulo do painel (usado pelo checklist). */
+  onNavigate?: (module: string) => void;
 }
 
-export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaArenaSettingsProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+const TAB_LABELS: Record<SettingsTab, string> = {
+  general: "Dados gerais",
+  visual: "Logo e fotos",
+  courts: "Quadras",
+  hours: "Horários",
+  pricing: "Preços e descontos",
+  rules: "Cancelamento",
+  contact: "Endereço",
+  payments: "Pagamentos",
+  employees: "Equipe",
+  plan: "Plano",
+};
+const MODULE_OF: Record<SettingsTab, string> = {
+  general: "arena", visual: "arena", rules: "arena", contact: "arena",
+  courts: "courts", hours: "courts", pricing: "courts",
+  employees: "team", payments: "integrations", plan: "integrations",
+};
+const TIMEZONES = [
+  ["America/Sao_Paulo", "Brasília"], ["America/Manaus", "Amazonas, Roraima e Rondônia"], ["America/Cuiaba", "Mato Grosso"],
+  ["America/Campo_Grande", "Mato Grosso do Sul"], ["America/Rio_Branco", "Acre"], ["America/Noronha", "Fernando de Noronha"],
+];
+
+export default function MinhaArenaSettings({ venueId, onVenueUpdated, tabs, showStatus, onNavigate }: MinhaArenaSettingsProps) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(tabs[0]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [coverBroken, setCoverBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
+  // Links dos e-mails de cobrança abrem direto no plano
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (tabs.includes("plan") && (q.has("fatura") || q.has("plano"))) setActiveTab("plan");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Arena & Checklist State
   const [venue, setVenue] = useState<CurrentManagerVenue | null>(null);
   const [checklist, setChecklist] = useState<PublicationChecklist | null>(null);
-  const [checklistExpanded, setChecklistExpanded] = useState(false);
   const [togglingPublish, setTogglingPublish] = useState(false);
 
   // Tabs Data State
@@ -125,6 +160,8 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
     name: "",
     description: "",
     phone: "",
+    whatsapp: "",
+    timezone: "",
     amenities: [] as string[],
     cancellation_rules: ""
   });
@@ -136,8 +173,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
     neighborhood: "",
     city: "",
     state: "",
-    postal_code: "",
-    phone: ""
+    postal_code: ""
   });
 
   // Modal State for Court
@@ -178,7 +214,6 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
   const [uploadingImage, setUploadingImage] = useState<string | null>(null);
   const [uploadingGallery, setUploadingGallery] = useState(false);
   const [galleryImages, setGalleryImages] = useState<MediaAssetResponse[]>([]);
-  const [previewMode, setPreviewMode] = useState<"marketplace" | "header" | "voucher">("marketplace");
 
   // Court Photos Modal State
   const [isCourtPhotosModalOpen, setIsCourtPhotosModalOpen] = useState(false);
@@ -190,6 +225,17 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
   const showNotification = (type: "success" | "error", text: string) => {
     setFeedback({ type, text });
     setTimeout(() => setFeedback(null), 6000);
+  };
+
+  const planChanged = (message?: string) => {
+    if (message) {
+      showNotification("success", message);
+      loadAllData();
+      return;
+    }
+    // Fatura paga: atualiza sem recarregar a tela inteira
+    api.getCurrentSubscription(venueId || undefined).then(setSubscription).catch(() => undefined);
+    onVenueUpdated?.();
   };
 
   const loadAllData = async () => {
@@ -213,6 +259,8 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
           name: vData.name || "",
           description: vData.description || "",
           phone: vData.phone || "",
+          whatsapp: vData.whatsapp || "",
+          timezone: vData.timezone || "",
           amenities: amenList,
           cancellation_rules: vData.cancellation_rules || ""
         });
@@ -224,8 +272,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
           neighborhood: vData.neighborhood || "",
           city: vData.city || "",
           state: vData.state || "",
-          postal_code: vData.postal_code || "",
-          phone: vData.phone || ""
+          postal_code: vData.postal_code || ""
         });
 
         // Load Gallery
@@ -258,8 +305,11 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
     setSaving(true);
     try {
       await api.updateCurrentManagerVenue({
-        name: generalForm.name,
+        name: generalForm.name.trim(),
         description: generalForm.description,
+        phone: generalForm.phone.trim(),
+        whatsapp: generalForm.whatsapp.trim(),
+        timezone: generalForm.timezone || undefined,
         amenities: generalForm.amenities.join(", "),
         cancellation_rules: generalForm.cancellation_rules
       }, venueId || venue?.id);
@@ -468,7 +518,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
             : prev
         );
       }
-      showNotification("success", `Upload da imagem realizado com sucesso! Otimizado em WebP.`);
+      showNotification("success", `Upload da imagem realizado com sucesso!`);
       await loadAllData();
       onVenueUpdated?.();
     } catch (err: any) {
@@ -557,7 +607,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
       for (let i = 0; i < files.length; i++) {
         await api.uploadMediaAsset(files[i], "COURT", venue.id, selectedCourtForPhotos.id);
       }
-      showNotification("success", "Fotos da quadra enviadas e otimizadas em WebP!");
+      showNotification("success", "Fotos da quadra enviadas.");
       const photos = await api.listCourtImages(selectedCourtForPhotos.id);
       setCourtPhotos(photos || []);
       loadAllData();
@@ -692,8 +742,8 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
   if (loading && !venue) {
     return (
-      <div className="py-20 flex flex-col items-center justify-center text-slate-400 gap-3">
-        <RefreshCw className="w-8 h-8 animate-spin text-emerald-500" />
+      <div className="py-20 flex flex-col items-center justify-center text-slate-600 dark:text-slate-400 gap-3">
+        <RefreshCw className="w-8 h-8 animate-spin text-emerald-800 dark:text-emerald-500" />
         <p className="text-sm font-bold">Carregando configurações da arena...</p>
       </div>
     );
@@ -701,24 +751,23 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
   const completedChecklistCount = checklist?.items.filter((i) => i.completed).length || 0;
   const totalChecklistCount = checklist?.items.length || 9;
-  const checklistPercentage = Math.round((completedChecklistCount / totalChecklistCount) * 100);
 
   return (
     <div className="space-y-6">
       {/* Feedback Toast */}
       {feedback && (
         <div
-          className={`p-4 rounded-2xl flex items-center justify-between text-xs font-bold transition shadow-lg ${
+          className={`p-4 rounded-2xl flex items-center justify-between text-xs font-bold transition ${
             feedback.type === "success"
-              ? "bg-emerald-950/80 text-emerald-200 border border-emerald-800"
-              : "bg-rose-950/80 text-rose-200 border border-rose-800"
+              ? "bg-emerald-50 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800"
+              : "bg-rose-50 dark:bg-rose-950/80 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800"
           }`}
         >
           <div className="flex items-center gap-2">
             {feedback.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
             ) : (
-              <AlertCircle className="w-4 h-4 text-rose-400" />
+              <AlertCircle className="w-4 h-4 text-rose-800 dark:text-rose-400" />
             )}
             <span>{feedback.text}</span>
           </div>
@@ -728,317 +777,107 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
         </div>
       )}
 
-      {/* Arena Overview Header & Publication Status */}
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
-            <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
-              <SafeImage
-                src={venue?.logo_url}
-                alt={venue?.name || "Logo da Arena"}
-                className="w-full h-full object-cover"
-                fallback={<ArenaGoMark size={36} />}
-              />
-            </div>
-
+      {showStatus && (
+        <section className="card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-xl md:text-2xl font-black text-white">{venue?.name || "Minha Arena"}</h1>
-                <span
-                  className={`text-[10px] font-black px-2.5 py-1 rounded-full uppercase tracking-wider ${
-                    venue?.is_published
-                      ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-                      : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                  }`}
-                >
-                  {venue?.is_published ? "● Publicada no Marketplace" : "● Modo Rascunho (DRAFT)"}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                {venue?.city ? `${venue.city}, ${venue.state}` : "Endereço não configurado"} • {courts.length} quadras cadastradas
-              </p>
+              <h2 className="font-bold">{venue?.is_published ? "Arena publicada" : "Arena não publicada"}</h2>
+              <p className="muted text-sm">{completedChecklistCount} de {totalChecklistCount} itens concluídos</p>
             </div>
-          </div>
-
-          {/* Action Buttons: Preview & Publish */}
-          <div className="flex flex-wrap items-center gap-3">
-            {venue?.slug && (
-              <a
-                href={`/schedule?venue=${venue.slug}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition flex items-center gap-2"
-                title="Visualizar a página pública da arena no marketplace"
-              >
-                <ExternalLink className="w-4 h-4 text-emerald-400" />
-                <span>Visualizar minha arena</span>
-              </a>
-            )}
-
-            <button
-              onClick={handleTogglePublish}
-              disabled={togglingPublish}
-              className={`px-5 py-2.5 rounded-xl font-bold text-xs transition flex items-center gap-2 shadow-lg disabled:opacity-50 ${
-                venue?.is_published
-                  ? "bg-amber-600/90 hover:bg-amber-600 text-white shadow-amber-600/20"
-                  : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/20"
-              }`}
-            >
-              {togglingPublish ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : venue?.is_published ? (
-                <AlertTriangle className="w-4 h-4" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4" />
-              )}
-              <span>{venue?.is_published ? "Pausar Publicação" : "Publicar Arena"}</span>
+            <button onClick={handleTogglePublish} disabled={togglingPublish} className={venue?.is_published ? "btn-secondary" : "btn-primary"}>
+              {togglingPublish ? "Aguarde" : venue?.is_published ? "Pausar publicação" : "Publicar arena"}
             </button>
           </div>
-        </div>
-
-        {/* Publication Checklist Banner */}
-        <div className="mt-6 pt-5 border-t border-slate-800">
-          <div className="flex items-center justify-between cursor-pointer" onClick={() => setChecklistExpanded(!checklistExpanded)}>
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-black text-xs">
-                {completedChecklistCount}/{totalChecklistCount}
-              </div>
-              <div>
-                <p className="text-xs font-bold text-white flex items-center gap-2">
-                  <span>Checklist de Publicação</span>
-                  <span className="text-[10px] text-slate-400 font-normal">({checklistPercentage}% concluído)</span>
-                </p>
-                <p className="text-[11px] text-slate-400">
-                  {checklist?.is_ready
-                    ? "Sua arena cumpre todos os requisitos operacionais para receber reservas!"
-                    : "Complete os requisitos essenciais para disponibilizar reservas online."}
-                </p>
-              </div>
-            </div>
-
-            <button className="text-slate-400 hover:text-white p-1 transition">
-              {checklistExpanded ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
-            </button>
-          </div>
-
-          {/* Progress Bar */}
-          <div className="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
-            <div
-              className={`h-full transition-all duration-500 ${
-                checklist?.is_ready ? "bg-emerald-500" : "bg-gradient-to-r from-amber-500 to-emerald-500"
-              }`}
-              style={{ width: `${checklistPercentage}%` }}
-            />
-          </div>
-
-          {/* Checklist Details (Accordion) */}
-          {checklistExpanded && checklist && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4 pt-4 border-t border-slate-800/60 animate-in fade-in">
-              {checklist.items.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => {
-                    setActiveTab(item.action_tab as SettingsTab);
-                  }}
-                  className={`p-3 rounded-xl border transition cursor-pointer flex items-start gap-2.5 ${
-                    item.completed
-                      ? "bg-slate-800/40 border-slate-800 hover:border-slate-700"
-                      : "bg-amber-950/20 border-amber-800/40 hover:border-amber-600/60"
-                  }`}
-                >
-                  <div className="mt-0.5 shrink-0">
-                    {item.completed ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 text-amber-400" />
-                    )}
-                  </div>
-                  <div>
-                    <p className={`text-xs font-bold ${item.completed ? "text-slate-300" : "text-amber-200"}`}>
-                      {item.title}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">{item.description}</p>
-                  </div>
-                </div>
+          {checklist && completedChecklistCount < totalChecklistCount && (
+            <ul className="mt-4 grid gap-2 border-t border-slate-200 pt-4 dark:border-slate-800 md:grid-cols-2">
+              {checklist.items.filter((i) => !i.completed).map((item) => (
+                <li key={item.id}>
+                  <button
+                    className="flex items-start gap-2.5 text-left text-sm"
+                    onClick={() => {
+                      const tab = item.action_tab as SettingsTab;
+                      if (tabs.includes(tab)) setActiveTab(tab);
+                      else if (MODULE_OF[tab]) onNavigate?.(MODULE_OF[tab]);
+                    }}
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <span><span className="font-semibold">{item.title}</span><span className="muted block text-xs">{item.description}</span></span>
+                  </button>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
+        </section>
+      )}
+
+      {tabs.length > 1 && (
+        <div role="tablist" className="flex gap-2 overflow-x-auto pb-1">
+          {tabs.map((t) => (
+            <button key={t} role="tab" aria-selected={activeTab === t} onClick={() => setActiveTab(t)} className={`chip ${activeTab === t ? "chip-active" : ""}`}>{TAB_LABELS[t]}{t === "plan" && subscription?.offer && ": proposta para aceitar"}</button>
+          ))}
         </div>
-      </div>
-
-      {/* 10 Organized Settings Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 border-b border-slate-800 text-xs font-bold scrollbar-none">
-        <button
-          onClick={() => setActiveTab("general")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "general"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <Building className="w-3.5 h-3.5" />
-          <span>1. Dados gerais</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("visual")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "visual"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <ImageIcon className="w-3.5 h-3.5" />
-          <span>2. Identidade visual</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("courts")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "courts"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>3. Quadras ({courts.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("hours")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "hours"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <Clock className="w-3.5 h-3.5" />
-          <span>4. Horários</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("pricing")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "pricing"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <DollarSign className="w-3.5 h-3.5" />
-          <span>5. Preços & Promoções</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("rules")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "rules"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>6. Regras de agendamento</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("contact")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "contact"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <MapPin className="w-3.5 h-3.5" />
-          <span>7. Contato & Localização</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("payments")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "payments"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <CreditCard className="w-3.5 h-3.5" />
-          <span>8. Pagamentos</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("employees")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "employees"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>9. Funcionários ({employees.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("plan")}
-          className={`px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5 shrink-0 ${
-            activeTab === "plan"
-              ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-              : "text-slate-400 hover:text-white hover:bg-slate-800/50"
-          }`}
-        >
-          <Award className="w-3.5 h-3.5" />
-          <span>10. Plano Contratado</span>
-        </button>
-      </div>
+      )}
 
       {/* TAB 1: DADOS GERAIS */}
       {activeTab === "general" && (
-        <form onSubmit={handleSaveGeneral} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="border-b border-slate-800 pb-4">
-            <h2 className="text-base font-bold text-white">Dados Gerais do Estabelecimento</h2>
-            <p className="text-xs text-slate-400 mt-1">
+        <form onSubmit={handleSaveGeneral} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Dados Gerais do Estabelecimento</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
               Configure as informações básicas que os clientes verão ao buscar sua arena.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">Nome Comercial da Arena *</label>
+              <label className="label">Nome Comercial da Arena *</label>
               <input
                 type="text"
                 required
                 value={generalForm.name}
                 onChange={(e) => setGeneralForm({ ...generalForm, name: e.target.value })}
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                className="field"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">Telefone de Contato</label>
+              <label className="label">Telefone de Contato</label>
               <input
                 type="text"
                 value={generalForm.phone}
                 onChange={(e) => setGeneralForm({ ...generalForm, phone: e.target.value })}
-                placeholder="(11) 99999-9999"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+placeholder="(00) 0000-0000"
+                className="field"
               />
+            </div>
+            <div>
+              <label className="label" htmlFor="arena-whatsapp">WhatsApp de atendimento</label>
+              <input id="arena-whatsapp" type="tel" className="field" value={generalForm.whatsapp} onChange={(e) => setGeneralForm({ ...generalForm, whatsapp: e.target.value })} placeholder="(00) 00000-0000" />
+            </div>
+            <div>
+              <label className="label" htmlFor="arena-fuso">Fuso horário</label>
+              <select id="arena-fuso" className="field" value={generalForm.timezone} onChange={(e) => setGeneralForm({ ...generalForm, timezone: e.target.value })}>
+                {generalForm.timezone && !TIMEZONES.some(([v]) => v === generalForm.timezone) && <option value={generalForm.timezone}>{generalForm.timezone}</option>}
+                {TIMEZONES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-300 mb-1.5">Descrição Informativa da Arena *</label>
+            <label className="label">Descrição Informativa da Arena *</label>
             <textarea
               rows={4}
               required
               value={generalForm.description}
               onChange={(e) => setGeneralForm({ ...generalForm, description: e.target.value })}
               placeholder="Descreva a estrutura da sua arena, comodidades, ambiente familiar, diferenciais..."
-              className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              className="field"
             />
           </div>
 
           {/* Amenities / Comodidades */}
           <div>
-            <label className="block text-xs font-bold text-slate-300 mb-2">Comodidades & Estrutura Oferecida</label>
+            <label className="label">Comodidades & Estrutura Oferecida</label>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
               {COMMON_AMENITIES.map((amenity) => {
                 const isSelected = generalForm.amenities.includes(amenity);
@@ -1061,23 +900,23 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     }}
                     className={`p-2.5 rounded-xl border text-xs font-medium text-left flex items-center justify-between transition ${
                       isSelected
-                        ? "bg-emerald-500/10 border-emerald-500 text-emerald-300"
-                        : "bg-slate-850 border-slate-800 text-slate-400 hover:border-slate-700"
+                        ? "bg-emerald-500/10 border-emerald-500 text-emerald-800 dark:text-emerald-300"
+                        : "bg-slate-50 dark:bg-slate-850 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-200 dark:hover:border-slate-700"
                     }`}
                   >
                     <span>{amenity}</span>
-                    {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                    {isSelected && <Check className="w-3.5 h-3.5 text-emerald-800 dark:text-emerald-400 shrink-0" />}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="flex justify-end pt-4 border-t border-slate-800">
+          <div className="flex justify-end pt-4 border-t border-slate-200 dark:border-slate-800">
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+              className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               <span>{saving ? "Salvando..." : "Salvar Alterações"}</span>
@@ -1088,40 +927,40 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
       {/* TAB 2: IDENTIDADE VISUAL & IMAGENS */}
       {activeTab === "visual" && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-8">
-          <div className="border-b border-slate-800 pb-4">
-            <h2 className="text-base font-bold text-white">Identidade Visual & Fotos da Arena</h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Personalize a identidade da sua arena. Todas as fotos são salvas no banco Neon PostgreSQL e servidas em formato otimizado WebP com cache de alta performance.
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-8">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Identidade Visual & Fotos da Arena</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+              Estas imagens aparecem na busca, na página da arena e no painel.
             </p>
           </div>
 
           {/* Cards de Logo e Capa */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Logo Upload Card */}
-            <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 flex flex-col justify-between">
+            <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Logo da Empresa / Arena</h3>
+                  <h3 className="text-xs font-bold text-slate-700 dark:text-slate-300">Logo da Empresa / Arena</h3>
                   {venue?.logo_url && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center gap-1">
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 flex items-center gap-1">
                       <Check className="w-3 h-3" /> Configurado
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-400 mb-4">
+                <p className="text-xs text-slate-600 dark:text-slate-400 mb-4">
                   Exibido no cabeçalho do painel, marketplace, página pública, checkout e comprovantes. Formato quadrado recomendado (500x500px).
                 </p>
 
-                <div className="w-28 h-28 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center mb-4 relative group">
+                <div className="w-28 h-28 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center mb-4 relative group">
                   <SafeImage
                     src={venue?.logo_url}
                     alt="Logo da Arena"
                     className="w-full h-full object-cover"
                     fallback={
-                      <div className="flex flex-col items-center text-slate-500">
+                      <div className="flex flex-col items-center text-slate-600 dark:text-slate-400">
                         <Building className="w-10 h-10 mb-1" />
-                        <span className="text-[10px]">Sem logo</span>
+                        <span className="text-xs">Sem logo</span>
                       </div>
                     }
                   />
@@ -1145,16 +984,16 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     type="button"
                     onClick={() => logoInputRef.current?.click()}
                     disabled={uploadingImage === "LOGO"}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition flex items-center justify-center gap-2"
+                    className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-bold text-xs border border-slate-200 dark:border-slate-700 transition flex items-center justify-center gap-2"
                   >
-                    <Upload className="w-4 h-4 text-emerald-400" />
+                    <Upload className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
                     <span>{uploadingImage === "LOGO" ? "Otimizando..." : venue?.logo_url ? "Substituir Logo" : "Carregar Logo"}</span>
                   </button>
                   {venue?.logo_url && (
                     <button
                       type="button"
                       onClick={handleDeleteLogo}
-                      className="px-3 py-2.5 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 font-bold text-xs border border-rose-800/40 transition flex items-center gap-1.5"
+                      className="px-3 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-50 dark:hover:bg-rose-900/60 text-rose-800 dark:text-rose-300 font-bold text-xs border border-rose-200 dark:border-rose-800/40 transition flex items-center gap-1.5"
                       title="Excluir logo"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1166,31 +1005,29 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
             </div>
 
             {/* Cover Photo Upload Card */}
-            <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 flex flex-col justify-between">
+            <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-xs font-bold text-slate-300 uppercase tracking-wider">Foto de Capa Principal</h3>
+                  <h3 className="text-xs font-bold text-slate-700 dark:text-slate-300">Foto de Capa Principal</h3>
                   {venue?.cover_image_url && !coverBroken ? (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center gap-1">
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 flex items-center gap-1">
                       <Check className="w-3 h-3" /> Configurada
                     </span>
                   ) : venue?.cover_image_url && coverBroken ? (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 flex items-center gap-1">
-                      <AlertCircle className="w-3 h-3" /> Indisponível (404)
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                      <AlertCircle className="w-3 h-3" /> Indisponível
                     </span>
                   ) : null}
                 </div>
-                <p className="text-[11px] text-slate-400 mb-4">
+                <p className="text-xs text-slate-600 dark:text-slate-400 mb-4">
                   Destaque no marketplace e no topo da página pública da arena. Proporção recomendada 16:9 (1920x1080px).
                 </p>
 
-                <div className="w-full h-28 rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900 overflow-hidden flex items-center justify-center mb-4 relative">
+                <div className="w-full h-28 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden flex items-center justify-center mb-4 relative">
                   <SafeImage
                     src={venue?.cover_image_url}
                     alt="Capa da Arena"
                     variant="venue"
-                    fallbackTitle={venue?.name || "ArenaGo"}
-                    fallbackSubtitle={coverBroken ? "Imagem indisponível — substitua abaixo" : "Sem foto de capa"}
                     onStatusChange={setCoverBroken}
                     className="w-full h-full object-cover"
                   />
@@ -1214,16 +1051,16 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     type="button"
                     onClick={() => coverInputRef.current?.click()}
                     disabled={uploadingImage === "COVER"}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs border border-slate-700 transition flex items-center justify-center gap-2"
+                    className="flex-1 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-bold text-xs border border-slate-200 dark:border-slate-700 transition flex items-center justify-center gap-2"
                   >
-                    <Upload className="w-4 h-4 text-emerald-400" />
+                    <Upload className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
                     <span>{uploadingImage === "COVER" ? "Otimizando..." : venue?.cover_image_url ? "Substituir Capa" : "Carregar Foto de Capa"}</span>
                   </button>
                   {venue?.cover_image_url && (
                     <button
                       type="button"
                       onClick={handleDeleteCover}
-                      className="px-3 py-2.5 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 font-bold text-xs border border-rose-800/40 transition flex items-center gap-1.5"
+                      className="px-3 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-50 dark:hover:bg-rose-900/60 text-rose-800 dark:text-rose-300 font-bold text-xs border border-rose-200 dark:border-rose-800/40 transition flex items-center gap-1.5"
                       title="Excluir capa"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1236,17 +1073,17 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
           </div>
 
           {/* Galeria de Fotos da Arena */}
-          <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
                   <span>Galeria de Fotos do Complexo</span>
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                     {galleryImages.length} {galleryImages.length === 1 ? "foto" : "fotos"}
                   </span>
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                   Fotos das áreas comuns, vestiários, bar, churrasqueira e estrutura da arena.
                 </p>
               </div>
@@ -1268,7 +1105,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                   type="button"
                   onClick={() => galleryInputRef.current?.click()}
                   disabled={uploadingGallery}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
                 >
                   <ImagePlus className="w-4 h-4" />
                   <span>{uploadingGallery ? "Enviando Fotos..." : "Adicionar à Galeria"}</span>
@@ -1277,15 +1114,15 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
             </div>
 
             {galleryImages.length === 0 ? (
-              <div className="p-8 text-center border border-dashed border-slate-800 rounded-2xl bg-slate-900/50">
-                <ImageIcon className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-                <p className="text-xs text-slate-400 font-medium">Nenhuma foto adicionada à galeria até o momento.</p>
-                <p className="text-[11px] text-slate-500 mt-1">Carregue fotos para encantar os jogadores na página do seu complexo esportivo.</p>
+              <div className="p-8 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900/50">
+                <ImageIcon className="w-8 h-8 text-slate-600 dark:text-slate-400 mx-auto mb-2" />
+                <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">Nenhuma foto adicionada à galeria até o momento.</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">Carregue fotos para encantar os jogadores na página do seu complexo esportivo.</p>
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
                 {galleryImages.map((img) => (
-                  <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-800 bg-slate-900 aspect-square">
+                  <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 aspect-square">
                     <SafeImage
                       src={img.url}
                       alt="Foto da Galeria"
@@ -1296,7 +1133,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     <button
                       type="button"
                       onClick={() => handleDeleteGalleryItem(img.id)}
-                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/70 hover:bg-rose-600 text-white opacity-0 group-hover:opacity-100 transition shadow-md"
+                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/70 hover:bg-rose-800 text-white opacity-0 group-hover:opacity-100 transition"
                       title="Excluir da galeria"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1307,213 +1144,24 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
             )}
           </div>
 
-          {/* Pré-Visualização em Tempo Real */}
-          <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-emerald-400" />
-                  <span>Pré-Visualização ao Vivo da Identidade Visual</span>
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Veja como sua logo e capa aparecem para os clientes e no painel administrativo.
-                </p>
-              </div>
-
-              {/* Preview Mode Switcher */}
-              <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode("marketplace")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    previewMode === "marketplace" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  Marketplace
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode("header")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    previewMode === "header" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  Header do Painel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewMode("voucher")}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    previewMode === "voucher" ? "bg-emerald-600 text-white shadow-xs" : "text-slate-400 hover:text-white"
-                  }`}
-                >
-                  Voucher
-                </button>
-              </div>
-            </div>
-
-            {/* PREVIEW: Marketplace */}
-            {previewMode === "marketplace" && (
-              <div className="max-w-md mx-auto rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 shadow-xl">
-                <div className="relative h-44 bg-slate-800 overflow-hidden">
-                  <SafeImage
-                    src={venue?.cover_image_url}
-                    alt="Capa"
-                    className="w-full h-full object-cover"
-                    fallback={
-                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#0F172A] to-emerald-950/60 text-emerald-300">
-                        <ArenaGoMark size={40} />
-                        <span className="text-[10px] font-bold uppercase tracking-wider mt-1.5">Sem foto de capa</span>
-                      </div>
-                    }
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-transparent to-black/30" />
-                  {/* Arena Logo Badge */}
-                  <div className="absolute -bottom-4 left-4 w-14 h-14 rounded-xl border-2 border-slate-900 bg-slate-850 shadow-lg overflow-hidden flex items-center justify-center">
-                    <SafeImage
-                      src={venue?.logo_url}
-                      alt="Logo"
-                      className="w-full h-full object-cover"
-                      fallback={<Building className="w-6 h-6 text-slate-500" />}
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-6 p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-base font-black text-white">{venue?.name || "Minha Arena"}</h4>
-                    <span className="flex items-center gap-1 text-xs font-bold text-amber-400 bg-amber-400/10 px-2 py-0.5 rounded-md border border-amber-400/20">
-                      <Star className="w-3.5 h-3.5 fill-amber-400" /> 4.9
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400">
-                    {venue?.city || "Sua Cidade"} • {venue?.neighborhood || "Bairro Central"}
-                  </p>
-                  <div className="flex items-center gap-1.5 pt-1">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
-                      Futebol Society
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
-                      Vôlei de Areia
-                    </span>
-                  </div>
-                  <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs">
-                    <span className="text-slate-400">A partir de <strong className="text-emerald-400 font-black">R$ 90/h</strong></span>
-                    <span className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px]">Ver Horários</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* PREVIEW: Header */}
-            {previewMode === "header" && (
-              <div className="border border-slate-800 rounded-2xl p-4 bg-slate-950 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  {/* Platform Brand */}
-                  <div className="flex items-center gap-2 pr-4 border-r border-slate-800">
-                    <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center font-black text-white text-sm shadow-md shadow-emerald-600/30">
-                      AG
-                    </div>
-                    <span className="font-black text-sm tracking-tight text-white">
-                      Arena<span className="text-emerald-400">Go</span>
-                    </span>
-                  </div>
-
-                  {/* Managed Arena Logo & Name */}
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg overflow-hidden border border-slate-700 bg-slate-900 flex items-center justify-center">
-                      <SafeImage
-                        src={venue?.logo_url}
-                        alt="Logo"
-                        className="w-full h-full object-cover"
-                        fallback={<Building className="w-4 h-4 text-slate-500" />}
-                      />
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-white leading-tight">{venue?.name || "Minha Arena"}</p>
-                      <p className="text-[10px] text-emerald-400 font-medium">Painel Gerencial Conectado</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-bold">
-                    Arena Ativa
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* PREVIEW: Voucher */}
-            {previewMode === "voucher" && (
-              <div className="max-w-sm mx-auto border border-slate-800 rounded-3xl p-5 bg-gradient-to-b from-slate-850 to-slate-900 shadow-xl space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-9 h-9 rounded-xl overflow-hidden border border-slate-700 bg-slate-900 flex items-center justify-center">
-                      <SafeImage
-                        src={venue?.logo_url}
-                        alt="Logo"
-                        className="w-full h-full object-cover"
-                        fallback={<Building className="w-4 h-4 text-slate-500" />}
-                      />
-                    </div>
-                    <div>
-                      <p className="text-xs font-black text-white">{venue?.name || "Minha Arena"}</p>
-                      <p className="text-[10px] text-slate-400">Comprovante de Reserva</p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-black tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full uppercase">
-                    Confirmada
-                  </span>
-                </div>
-
-                <div className="space-y-1.5 text-xs text-slate-300">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Quadra:</span>
-                    <span className="font-bold text-white">Quadra 01 - Society</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Modalidade:</span>
-                    <span className="font-bold text-emerald-400">⚽ Futebol</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Horário:</span>
-                    <span className="font-bold text-white">Hoje • 19:00 - 20:00</span>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-dashed border-slate-700 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="text-[10px] text-slate-400">Código do Voucher</p>
-                    <p className="font-mono font-bold text-emerald-400">#AG-84920</p>
-                  </div>
-                  <div className="w-12 h-12 bg-white rounded-lg p-1 flex items-center justify-center">
-                    <div className="w-full h-full border-2 border-slate-900 border-dashed rounded flex items-center justify-center text-[8px] font-black text-slate-900">
-                      QR
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
       )}
 
       {/* TAB 3: QUADRAS */}
       {activeTab === "courts" && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
             <div>
-              <h2 className="text-base font-bold text-white">Gestão de Quadras & Espaços</h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Limite do plano: {courts.length} de {subscription?.max_courts || 2} quadras ativas. Cadastre imagens reais, modalidades e tarifas.
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Gestão de Quadras & Espaços</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                {subscription && (subscription.unlimited_courts ? "Seu plano não limita quadras." : `Quadras ativas: ${subscription.active_courts} de ${subscription.max_courts} do plano.`)} Cadastre imagens reais, modalidades e tarifas.
               </p>
             </div>
 
             <button
               onClick={() => handleOpenCourtModal()}
-              disabled={Boolean(subscription && courts.length >= subscription.max_courts)}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+              disabled={subscription?.can_add_court === false}
+              className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
               <span>Adicionar Quadra</span>
@@ -1529,38 +1177,38 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
               return (
                 <div
                   key={court.id}
-                  className="bg-slate-850 border border-slate-800 rounded-2xl overflow-hidden hover:border-slate-700 transition flex flex-col justify-between group shadow-sm"
+                  className="bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden hover:border-slate-200 dark:hover:border-slate-700 transition flex flex-col justify-between group shadow-sm"
                 >
                   {/* Court Header & Photo */}
                   <div>
                     {/* Court Image or Neutral Placeholder */}
-                    <div className="relative h-40 bg-slate-900 overflow-hidden border-b border-slate-800">
+                    <div className="relative h-40 bg-white dark:bg-slate-900 overflow-hidden border-b border-slate-200 dark:border-slate-800">
                       <SafeImage
                         src={primaryPhoto}
                         alt={court.name}
                         className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
                         fallback={
-                          <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-gradient-to-br from-slate-900 to-slate-950 relative">
-                            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-1.5">
+                          <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-white dark:bg-slate-900 relative">
+                            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-800 dark:text-emerald-400 mb-1.5">
                               <Layers className="w-6 h-6" />
                             </div>
-                            <span className="text-xs font-semibold text-slate-400">Sem foto cadastrada</span>
-                            <span className="text-[10px] text-slate-500">Adicione fotos para atrair clientes</span>
+                            <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Sem foto cadastrada</span>
+                            <span className="text-xs text-slate-600 dark:text-slate-400">Adicione fotos para atrair clientes</span>
                           </div>
                         }
                       />
 
                       {/* Photo Badge */}
                       {primaryPhoto && (
-                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-emerald-600/90 text-white text-[10px] font-bold shadow-xs">
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-emerald-600/90 text-slate-900 dark:text-white text-xs font-bold shadow-xs">
                           Foto Principal
                         </span>
                       )}
 
                       {/* Status Badge */}
                       <span
-                        className={`absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-xs shadow-xs ${
-                          court.is_active ? "bg-emerald-500/80 text-white" : "bg-slate-900/80 text-slate-300"
+                        className={`absolute top-2 right-2 text-xs font-bold px-2 py-0.5 rounded-full backdrop-blur-xs shadow-xs ${
+                          court.is_active ? "bg-emerald-500/80 text-slate-900 dark:text-white" : "bg-white dark:bg-slate-900/80 text-slate-700 dark:text-slate-300"
                         }`}
                       >
                         {court.is_active ? "Ativa" : "Inativa"}
@@ -1569,32 +1217,32 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
                     <div className="p-4 space-y-3">
                       <div>
-                        <h3 className="text-sm font-black text-white">{court.name}</h3>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">{court.name}</h3>
                         {/* Sports Badges */}
                         <div className="flex flex-wrap gap-1.5 mt-2">
                           {sportsList.map((st) => (
                             <span
                               key={st}
-                              className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/25"
+                              className="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border border-emerald-500/25"
                             >
-                              {st === "FOOTBALL" ? "⚽ Futebol" : st === "SAND_VOLLEYBALL" ? "🏐 Vôlei de Areia" : st === "FOOTVOLLEY" ? "🏖️ Futevôlei" : translateSportType(st)}
+                              {st === "FOOTBALL" ? "Futebol" : st === "SAND_VOLLEYBALL" ? "Vôlei de Areia" : st === "FOOTVOLLEY" ? "Futevôlei" : translateSportType(st)}
                             </span>
                           ))}
                         </div>
                       </div>
 
-                      <div className="space-y-1 text-xs text-slate-400 pt-1 border-t border-slate-800">
+                      <div className="space-y-1 text-xs text-slate-600 dark:text-slate-400 pt-1 border-t border-slate-200 dark:border-slate-800">
                         <p className="flex justify-between">
                           <span>Superfície:</span>
-                          <span className="text-slate-200 font-semibold">{translateSurface(court.surface)}</span>
+                          <span className="text-slate-700 dark:text-slate-200 font-semibold">{translateSurface(court.surface)}</span>
                         </p>
                         <p className="flex justify-between">
                           <span>Cobertura:</span>
-                          <span className="text-slate-200 font-semibold">{court.is_indoor ? "Coberta" : "Ao ar livre"}</span>
+                          <span className="text-slate-700 dark:text-slate-200 font-semibold">{court.is_indoor ? "Coberta" : "Ao ar livre"}</span>
                         </p>
                         <p className="flex justify-between">
                           <span>Tarifa base:</span>
-                          <span className="text-emerald-400 font-black">{formatCurrency(court.default_hourly_rate)} /h</span>
+                          <span className="text-emerald-800 dark:text-emerald-400 font-bold">{formatCurrency(court.default_hourly_rate)} /h</span>
                         </p>
                       </div>
                     </div>
@@ -1606,25 +1254,25 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     <button
                       type="button"
                       onClick={() => handleOpenCourtPhotosModal(court)}
-                      className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 text-xs font-bold border border-slate-700/80 transition flex items-center justify-center gap-2"
+                      className="w-full py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200 dark:border-slate-700/80 transition flex items-center justify-center gap-2"
                     >
-                      <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                      <ImageIcon className="w-3.5 h-3.5 text-emerald-800 dark:text-emerald-400" />
                       <span>Fotos da Quadra ({photosCount})</span>
                     </button>
 
-                    <div className="flex items-center gap-2 pt-2 border-t border-slate-800">
+                    <div className="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                       <button
                         onClick={() => handleOpenCourtModal(court)}
-                        className="w-1/2 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition flex items-center justify-center gap-1.5"
+                        className="w-1/2 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center justify-center gap-1.5"
                       >
-                        <Edit2 className="w-3.5 h-3.5 text-slate-400" />
+                        <Edit2 className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
                         <span>Editar</span>
                       </button>
                       <button
                         onClick={() => handleDeleteCourt(court.id, court.name)}
-                        className="w-1/2 py-2 rounded-xl bg-rose-950/30 hover:bg-rose-900/50 text-rose-300 text-xs font-bold border border-rose-800/40 transition flex items-center justify-center gap-1.5"
+                        className="w-1/2 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-50 dark:hover:bg-rose-900/50 text-rose-800 dark:text-rose-300 text-xs font-bold border border-rose-200 dark:border-rose-800/40 transition flex items-center justify-center gap-1.5"
                       >
-                        <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                        <Trash2 className="w-3.5 h-3.5 text-rose-800 dark:text-rose-400" />
                         <span>Excluir</span>
                       </button>
                     </div>
@@ -1638,11 +1286,11 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
       {/* TAB 4: HORÁRIOS DE FUNCIONAMENTO */}
       {activeTab === "hours" && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
             <div>
-              <h2 className="text-base font-bold text-white">Horários Semanais de Funcionamento</h2>
-              <p className="text-xs text-slate-400 mt-1">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Horários Semanais de Funcionamento</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                 Configure os períodos de funcionamento para cada dia da semana.
               </p>
             </div>
@@ -1650,7 +1298,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
             <button
               onClick={handleSaveHours}
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+              className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               <span>{saving ? "Salvando..." : "Salvar Horários"}</span>
@@ -1670,17 +1318,17 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                 <div
                   key={idx}
                   className={`p-4 rounded-2xl border transition flex flex-col md:flex-row md:items-center justify-between gap-4 ${
-                    item.is_closed ? "bg-slate-950/40 border-slate-800/60 opacity-60" : "bg-slate-850 border-slate-800"
+                    item.is_closed ? "bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800/60 opacity-60" : "bg-slate-50 dark:bg-slate-850 border-slate-200 dark:border-slate-800"
                   }`}
                 >
-                  <div className="w-36 font-bold text-xs text-white flex items-center gap-2">
-                    <Clock className="w-4 h-4 text-emerald-400" />
+                  <div className="w-36 font-bold text-xs text-slate-900 dark:text-white flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
                     <span>{dayName}</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="text-slate-400">Abre às:</span>
+                      <span className="text-slate-600 dark:text-slate-400">Abre às:</span>
                       <input
                         type="time"
                         disabled={item.is_closed}
@@ -1695,12 +1343,12 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                           }
                           setOperatingHours(updated);
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:ring-1 focus:ring-emerald-500"
+                        className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:ring-1 focus:ring-emerald-500"
                       />
                     </div>
 
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="text-slate-400">Fecha às:</span>
+                      <span className="text-slate-600 dark:text-slate-400">Fecha às:</span>
                       <input
                         type="time"
                         disabled={item.is_closed}
@@ -1715,11 +1363,11 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                           }
                           setOperatingHours(updated);
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:ring-1 focus:ring-emerald-500"
+                        className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:ring-1 focus:ring-emerald-500"
                       />
                     </div>
 
-                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer ml-2">
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer ml-2">
                       <input
                         type="checkbox"
                         checked={item.is_closed}
@@ -1733,7 +1381,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                           }
                           setOperatingHours(updated);
                         }}
-                        className="rounded border-slate-700 text-emerald-500 focus:ring-0"
+                        className="rounded border-slate-200 dark:border-slate-700 text-emerald-800 dark:text-emerald-500 focus:ring-0"
                       />
                       <span>Fechado</span>
                     </label>
@@ -1742,7 +1390,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                   <button
                     type="button"
                     onClick={() => copyHoursToAll(idx)}
-                    className="text-[11px] text-slate-400 hover:text-emerald-400 underline font-medium"
+                    className="text-xs text-slate-600 dark:text-slate-400 hover:text-emerald-800 dark:hover:text-emerald-400 underline font-medium"
                   >
                     Copiar para todos
                   </button>
@@ -1755,25 +1403,25 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
       {/* TAB 5: PREÇOS & PROMOÇÕES */}
       {activeTab === "pricing" && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="border-b border-slate-800 pb-4">
-            <h2 className="text-base font-bold text-white">Preços, Descontos & Promoções</h2>
-            <p className="text-xs text-slate-400 mt-1">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Preços, Descontos & Promoções</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
               Configure as tarifas horárias de cada quadra e crie selos promocionais atraentes.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {courts.map((court) => (
-              <div key={court.id} className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-4">
+              <div key={court.id} className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-black text-white">{court.name}</h3>
-                  <span className="text-xs font-bold text-emerald-400">{formatCurrency(court.default_hourly_rate)}/h</span>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">{court.name}</h3>
+                  <span className="text-xs font-bold text-emerald-800 dark:text-emerald-400">{formatCurrency(court.default_hourly_rate)}/h</span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div>
-                    <label className="block text-slate-400 mb-1">Tarifa Horária (R$)</label>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">Tarifa Horária (R$)</label>
                     <input
                       type="number"
                       value={court.default_hourly_rate}
@@ -1781,12 +1429,12 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                         const val = parseFloat(e.target.value) || 0;
                         setCourts(courts.map((c) => (c.id === court.id ? { ...c, default_hourly_rate: val } : c)));
                       }}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                      className="field"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-slate-400 mb-1">Desconto (%)</label>
+                    <label className="block text-slate-600 dark:text-slate-400 mb-1">Desconto (%)</label>
                     <input
                       type="number"
                       value={court.discount_percentage || 0}
@@ -1794,13 +1442,13 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                         const val = parseFloat(e.target.value) || 0;
                         setCourts(courts.map((c) => (c.id === court.id ? { ...c, discount_percentage: val } : c)));
                       }}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"
+                      className="field"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Selo Promocional (Ex: PROMO DA SEMANA)</label>
+                  <label className="label">Selo Promocional (Ex: PROMO DA SEMANA)</label>
                   <input
                     type="text"
                     value={court.promo_badge || ""}
@@ -1808,7 +1456,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     onChange={(e) => {
                       setCourts(courts.map((c) => (c.id === court.id ? { ...c, promo_badge: e.target.value } : c)));
                     }}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs"
+                    className="field"
                   />
                 </div>
 
@@ -1828,7 +1476,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                       setSaving(false);
                     }
                   }}
-                  className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 font-bold text-xs border border-slate-700 transition"
+                  className="w-full py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-emerald-800 dark:text-emerald-400 font-bold text-xs border border-slate-200 dark:border-slate-700 transition"
                 >
                   Salvar Preços desta Quadra
                 </button>
@@ -1840,16 +1488,16 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
       {/* TAB 6: REGRAS DE AGENDAMENTO */}
       {activeTab === "rules" && (
-        <form onSubmit={handleSaveRules} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="border-b border-slate-800 pb-4">
-            <h2 className="text-base font-bold text-white">Regras de Agendamento & Cancelamento</h2>
-            <p className="text-xs text-slate-400 mt-1">
+        <form onSubmit={handleSaveRules} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Regras de Agendamento & Cancelamento</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
               Políticas claras protegem a receita da arena e evitam cancelamentos abusivos de última hora.
             </p>
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-300 mb-1.5">
+            <label className="label">
               Política de Cancelamento e Reembolso *
             </label>
             <textarea
@@ -1858,26 +1506,15 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
               value={generalForm.cancellation_rules}
               onChange={(e) => setGeneralForm({ ...generalForm, cancellation_rules: e.target.value })}
               placeholder="Exemplo: Cancelamento gratuito com até 4 horas de antecedência. Em caso de no-show ou cancelamento em cima da hora, não haverá reembolso."
-              className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+              className="field"
             />
           </div>
 
-          <div className="p-4 rounded-2xl bg-slate-850 border border-slate-800 flex items-start gap-3">
-            <Info className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-            <div className="text-xs text-slate-400 space-y-1">
-              <p className="font-bold text-slate-200">Recomendação ArenaGo para Cancelamentos</p>
-              <p>
-                Sugerimos permitir remarcações automáticas em até 24 horas antes do início da partida. Para reservas de
-                mensalistas, estabeleça cláusulas fixas no início de cada mês.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex justify-end pt-4 border-t border-slate-800">
+          <div className="flex justify-end pt-4 border-t border-slate-200 dark:border-slate-800">
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+              className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               <span>{saving ? "Salvando..." : "Salvar Política de Cancelamento"}</span>
@@ -1888,108 +1525,108 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
       {/* TAB 7: CONTATO & LOCALIZAÇÃO */}
       {activeTab === "contact" && (
-        <form onSubmit={handleSaveContact} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="border-b border-slate-800 pb-4">
-            <h2 className="text-base font-bold text-white">Endereço & Canais de Atendimento</h2>
-            <p className="text-xs text-slate-400 mt-1">
+        <form onSubmit={handleSaveContact} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Endereço & Canais de Atendimento</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
               Informações geográficas e contatos essenciais para que os clientes cheguem até o local.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="md:col-span-2">
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">Logradouro / Rua *</label>
+              <label className="label">Logradouro / Rua *</label>
               <input
                 type="text"
                 required
                 value={contactForm.address_street}
                 onChange={(e) => setContactForm({ ...contactForm, address_street: e.target.value })}
                 placeholder="Rua das Palmeiras"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500"
+                className="field"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">Número *</label>
+              <label className="label">Número *</label>
               <input
                 type="text"
                 required
                 value={contactForm.address_number}
                 onChange={(e) => setContactForm({ ...contactForm, address_number: e.target.value })}
                 placeholder="1000"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500"
+                className="field"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">Complemento</label>
+              <label className="label">Complemento</label>
               <input
                 type="text"
                 value={contactForm.address_complement}
                 onChange={(e) => setContactForm({ ...contactForm, address_complement: e.target.value })}
                 placeholder="Galpão 2, Bloco B"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500"
+                className="field"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">Bairro *</label>
+              <label className="label">Bairro *</label>
               <input
                 type="text"
                 required
                 value={contactForm.neighborhood}
                 onChange={(e) => setContactForm({ ...contactForm, neighborhood: e.target.value })}
                 placeholder="Jardins"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500"
+                className="field"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">CEP *</label>
+              <label className="label">CEP *</label>
               <input
                 type="text"
                 required
                 value={contactForm.postal_code}
                 onChange={(e) => setContactForm({ ...contactForm, postal_code: e.target.value })}
                 placeholder="01400-000"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500"
+                className="field"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">Cidade *</label>
+              <label className="label">Cidade *</label>
               <input
                 type="text"
                 required
                 value={contactForm.city}
                 onChange={(e) => setContactForm({ ...contactForm, city: e.target.value })}
                 placeholder="São Paulo"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500"
+                className="field"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">Estado (UF) *</label>
+              <label className="label">Estado (UF) *</label>
               <input
                 type="text"
                 required
                 value={contactForm.state}
                 onChange={(e) => setContactForm({ ...contactForm, state: e.target.value })}
                 placeholder="SP"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-850 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-emerald-500"
+                className="field"
               />
             </div>
           </div>
 
-          <div className="flex justify-end pt-4 border-t border-slate-800">
+          <div className="flex justify-end pt-4 border-t border-slate-200 dark:border-slate-800">
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+              className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               <span>{saving ? "Salvando..." : "Salvar Endereço & Contato"}</span>
@@ -2000,59 +1637,59 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
       {/* TAB 8: PAGAMENTOS & INTEGRAÇÕES */}
       {activeTab === "payments" && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="border-b border-slate-800 pb-4">
-            <h2 className="text-base font-bold text-white">Pagamentos & Integrações Financeiras</h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Habilite recebimentos automatizados via PIX e cartão direto na sua conta do Mercado Pago.
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">Pagamentos & Integrações Financeiras</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+              Receba os pagamentos das reservas na conta Mercado Pago da arena.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Mercado Pago OAuth Status */}
-            <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-4">
+            <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <CreditCard className="w-5 h-5 text-sky-400" />
-                  <h3 className="text-sm font-bold text-white">Mercado Pago Connect</h3>
+                  <CreditCard className="w-5 h-5 text-slate-600 dark:text-slate-400" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Mercado Pago Connect</h3>
                 </div>
                 <span
-                  className={`text-[10px] font-black px-2.5 py-0.5 rounded-full ${
+                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
                     paymentAccount?.connected
-                      ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
-                      : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                      ? "bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border border-emerald-500/40"
+                      : "bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40"
                   }`}
                 >
                   {paymentAccount?.connected ? "● Conectado & Operante" : "● Não Conectado"}
                 </span>
               </div>
 
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 {paymentAccount?.connected
                   ? `Conta vinculada: ${paymentAccount.account_email || "Mercado Pago"}. Split automático de tarifas ativo.`
-                  : "Conecte sua conta do Mercado Pago para receber pagamentos online instantâneos via PIX e Cartão."}
+                  : "Conecte sua conta do Mercado Pago para receber pagamentos online via Pix."}
               </p>
 
               {paymentAccount?.connected ? (
                 <div className="space-y-3">
-                  <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 space-y-1">
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 space-y-1">
                     <p>
-                      <span className="text-slate-500">Titular:</span> {paymentAccount.account_name || "Arena Parceira"}
+                      <span className="text-slate-600 dark:text-slate-400">Titular:</span> {paymentAccount.account_name || "Arena Parceira"}
                     </p>
                     <p>
-                      <span className="text-slate-500">Modo:</span> {paymentAccount.live_mode ? "Produção (Live)" : "Sandbox"}
+                      <span className="text-slate-600 dark:text-slate-400">Modo:</span> {paymentAccount.live_mode ? "Produção (Live)" : "Sandbox"}
                     </p>
                     <p>
-                      <span className="text-slate-500">Recebimento Direto:</span> 100% repassado à arena
+                      <span className="text-slate-600 dark:text-slate-400">Recebimento Direto:</span> 100% repassado à arena
                     </p>
                   </div>
 
                   {paymentAccount.live_mode && paymentAccount.sandbox_mode && (
-                    <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-300 flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-800 dark:text-amber-400 shrink-0 mt-0.5" />
                       <div className="space-y-1">
-                        <strong className="text-amber-200">Aviso de Modo (Live em Sandbox):</strong>
-                        <p className="text-[11px] leading-relaxed text-slate-400">
+                        <strong className="text-amber-800 dark:text-amber-200">Aviso de Modo (Live em Sandbox):</strong>
+                        <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                           Esta conta está em <strong>PRODUÇÃO (LIVE)</strong>, mas o sistema está operando em modo Sandbox. Cobranças financeiras reais estão bloqueadas. Para simular transações, desconecte e autorize uma conta Vendedor de teste criada no Mercado Pago Developers.
                         </p>
                       </div>
@@ -2063,7 +1700,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     type="button"
                     onClick={handleDisconnectMercadoPago}
                     disabled={disconnectingPayment}
-                    className="w-full py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 font-bold text-xs border border-red-500/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="w-full py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-800 dark:text-rose-400 font-bold text-xs border border-rose-500/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{disconnectingPayment ? "Desconectando..." : "Desconectar Mercado Pago"}</span>
@@ -2075,7 +1712,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     <button
                       type="button"
                       onClick={handleConnectMercadoPago}
-                      className="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow-md shadow-sky-600/20 transition flex items-center justify-center gap-2 cursor-pointer"
+                      className="btn-primary flex-1"
                     >
                       <CreditCard className="w-4 h-4" />
                       <span>Conectar Mercado Pago</span>
@@ -2083,21 +1720,21 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     <button
                       type="button"
                       onClick={handleCopyAuthUrl}
-                      className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 transition flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-200 dark:border-slate-700 transition flex items-center justify-center gap-1.5 cursor-pointer"
                       title="Copiar link para abrir em aba anônima (ideal para Contas de Teste)"
                     >
-                      <Copy className="w-3.5 h-3.5 text-sky-400" />
+                      <Copy className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
                       <span>{copiedAuthUrl ? "Copiado!" : "Copiar Link (Aba Anônima)"}</span>
                     </button>
                   </div>
 
                   {paymentAccount?.sandbox_mode && (
-                    <div className="bg-sky-500/10 border border-sky-500/20 rounded-xl p-3 text-xs text-sky-300 space-y-1">
-                      <div className="flex items-center gap-1.5 font-bold text-sky-200">
-                        <Info className="w-3.5 h-3.5 text-sky-400" />
+                    <div className="bg-slate-100 dark:bg-slate-500/10 border border-slate-500/20 rounded-xl p-3 text-xs text-slate-700 dark:text-slate-300 space-y-1">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                        <Info className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
                         <span>Ambiente de Testes (Sandbox Ativo)</span>
                       </div>
-                      <p className="text-[11px] leading-relaxed text-slate-400">
+                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                         Para vincular a <strong>Conta de Teste (Vendedor)</strong>, copie o link acima e abra-o em uma <strong>janela anônima</strong>. Isso evita que sua conta pessoal do Mercado Pago seja vinculada automaticamente.
                       </p>
                     </div>
@@ -2107,25 +1744,25 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
             </div>
 
             {/* In-Person Payment Status */}
-            <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-4">
+            <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <DollarSign className="w-5 h-5 text-emerald-400" />
-                  <h3 className="text-sm font-bold text-white">Recebimento Presencial (Balcão)</h3>
+                  <DollarSign className="w-5 h-5 text-emerald-800 dark:text-emerald-400" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Recebimento Presencial (Balcão)</h3>
                 </div>
-                <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border border-emerald-500/40">
                   ● Habilitado por Padrão
                 </span>
               </div>
 
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Sua arena está sempre autorizada a realizar cobranças presenciais (dinheiro, máquina de cartão própria ou
                 chave PIX do estabelecimento) diretamente pelo painel operacional de reservas.
               </p>
 
-              <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300">
-                <p className="text-emerald-400 font-bold mb-0.5">Autonomia Completa</p>
-                <p className="text-[11px] text-slate-400">
+              <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
+                <p className="text-emerald-800 dark:text-emerald-400 font-bold mb-0.5">Autonomia Completa</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   A ausência de pagamentos digitais não impede a abertura da arena nem a marcação de horários de mensalistas.
                 </p>
               </div>
@@ -2136,18 +1773,18 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
       {/* TAB 9: FUNCIONÁRIOS & PERMISSÕES */}
       {activeTab === "employees" && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
             <div>
-              <h2 className="text-base font-bold text-white">Equipe & Controle de Permissões</h2>
-              <p className="text-xs text-slate-400 mt-1">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Equipe & Controle de Permissões</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
                 Adicione operadores para registrar reservas e pagamentos presenciais.
               </p>
             </div>
 
             <button
               onClick={() => setIsEmployeeModalOpen(true)}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2"
+              className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2"
             >
               <Plus className="w-4 h-4" />
               <span>Adicionar Colaborador</span>
@@ -2158,27 +1795,27 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
             {employees.map((emp) => (
               <div
                 key={emp.id}
-                className="p-4 rounded-2xl bg-slate-850 border border-slate-800 flex flex-col justify-between"
+                className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 flex flex-col justify-between"
               >
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-bold text-white">{emp.full_name}</span>
+                    <span className="text-sm font-bold text-slate-900 dark:text-white">{emp.full_name}</span>
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        emp.role === "MANAGER" ? "bg-purple-500/20 text-purple-300" : "bg-emerald-500/20 text-emerald-300"
+                      className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                        emp.role === "MANAGER" ? "bg-slate-100 dark:bg-slate-500/20 text-slate-700 dark:text-slate-300" : "bg-emerald-500/20 text-emerald-800 dark:text-emerald-300"
                       }`}
                     >
                       {emp.role === "MANAGER" ? "Gestor" : "Operador"}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400">{emp.email}</p>
-                  {emp.phone && <p className="text-xs text-slate-500 mt-0.5">{emp.phone}</p>}
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{emp.email}</p>
+                  {emp.phone && <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{emp.phone}</p>}
                 </div>
 
-                <div className="pt-3 mt-4 border-t border-slate-800 flex justify-end">
+                <div className="pt-3 mt-4 border-t border-slate-200 dark:border-slate-800 flex justify-end">
                   <button
                     onClick={() => handleRemoveEmployee(emp.user_id, emp.full_name)}
-                    className="text-xs text-rose-400 hover:text-rose-300 flex items-center gap-1 font-semibold"
+                    className="text-xs text-rose-800 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 flex items-center gap-1 font-semibold"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Desvincular</span>
@@ -2191,62 +1828,23 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
       )}
 
       {/* TAB 10: PLANO CONTRATADO */}
-      {activeTab === "plan" && (
-        <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="border-b border-slate-800 pb-4">
-            <h2 className="text-base font-bold text-white">Assinatura Comercial & Limites SaaS</h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Condições contratuais negociadas e autorizadas pelo Admin Master.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-5 rounded-2xl bg-emerald-950/20 border border-emerald-800/40 space-y-2">
-              <span className="text-[10px] uppercase tracking-wider font-black text-emerald-400">Plano Atual</span>
-              <p className="text-2xl font-black text-white">{subscription?.name || "Plano Start"}</p>
-              <p className="text-xs text-emerald-300">
-                {subscription?.status === "TRIAL" ? "Período Gratuito de Avaliação" : "Assinatura Comercial Ativa"}
-              </p>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-2">
-              <span className="text-[10px] uppercase tracking-wider font-black text-slate-400">Capacidade de Quadras</span>
-              <p className="text-2xl font-black text-white">
-                {courts.length} / {subscription?.max_courts || 2}
-              </p>
-              <p className="text-xs text-slate-400">
-                {subscription && courts.length < subscription.max_courts
-                  ? `Você ainda pode cadastrar mais ${subscription.max_courts - courts.length} quadras.`
-                  : "Limite máximo de quadras atingido para este plano."}
-              </p>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-slate-850 border border-slate-800 space-y-2">
-              <span className="text-[10px] uppercase tracking-wider font-black text-slate-400">Comissão de Plataforma</span>
-              <p className="text-2xl font-black text-white">
-                {subscription?.commission_percentage ? `${subscription.commission_percentage}%` : "0% (Isento)"}
-              </p>
-              <p className="text-xs text-slate-400">Valor mensal: {formatCurrency(subscription?.monthly_price)}</p>
-            </div>
-          </div>
-        </div>
-      )}
+      {activeTab === "plan" && <PlanPanel subscription={subscription} venueId={venueId} onChanged={planChanged} />}
 
       {/* MODAL: CRIAR OU EDITAR QUADRA */}
       {isCourtModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveCourt}
-            className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-bold text-white">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {editingCourt ? `Editar ${editingCourt.name}` : "Cadastrar Nova Quadra"}
               </h3>
               <button
                 type="button"
                 onClick={() => setIsCourtModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2254,30 +1852,30 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Nome da Quadra *</label>
+                <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Nome da Quadra *</label>
                 <input
                   type="text"
                   required
                   value={courtFormData.name}
                   onChange={(e) => setCourtFormData({ ...courtFormData, name: e.target.value })}
                   placeholder="Ex: Quadra 01 - Areia Central"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                  className="field"
                 />
               </div>
 
               {/* Modalidades Exclusivas: Futebol, Vôlei de Areia, Futevôlei */}
               <div>
-                <label className="block text-slate-300 font-bold mb-1.5">
+                <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1.5">
                   Modalidades Esportivas Permitidas nesta Quadra *
                 </label>
-                <p className="text-[11px] text-slate-400 mb-2">
+                <p className="text-xs text-slate-600 dark:text-slate-400 mb-2">
                   Selecione uma ou mais modalidades disponíveis nesta quadra. Os jogadores poderão escolher entre elas no checkout.
                 </p>
                 {editingCourt &&
                   (courtFormData.sport_types || []).some(
                     (s) => !STANDARD_SPORT_OPTIONS.some((opt) => opt.value === s)
                   ) && (
-                    <p className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded-lg px-2.5 py-1.5 mb-2">
+                    <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-lg px-2.5 py-1.5 mb-2">
                       Modalidade histórica preservada:{" "}
                       <strong>
                         {(courtFormData.sport_types || []).map((s) => translateSportType(s)).join(", ")}
@@ -2312,12 +1910,12 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                         }}
                         className={`p-3 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 ${
                           isSelected
-                            ? "bg-emerald-500/15 border-emerald-500 text-white ring-1 ring-emerald-500/30"
-                            : "bg-slate-850 border-slate-700 text-slate-400 hover:border-slate-600"
+                            ? "bg-emerald-500/15 border-emerald-500 text-slate-900 dark:text-white ring-1 ring-emerald-500/30"
+                            : "bg-slate-50 dark:bg-slate-850 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-600"
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-xl">{opt.icon}</span>
+                          
                           {isSelected ? (
                             <span className="w-4 h-4 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center">
                               <Check className="w-3 h-3 stroke-[3]" />
@@ -2326,7 +1924,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                             <span className="w-4 h-4 rounded-full border border-slate-600" />
                           )}
                         </div>
-                        <span className={`text-xs font-bold ${isSelected ? "text-emerald-300" : "text-slate-300"}`}>
+                        <span className={`text-xs font-bold ${isSelected ? "text-emerald-800 dark:text-emerald-300" : "text-slate-700 dark:text-slate-300"}`}>
                           {opt.label}
                         </span>
                       </button>
@@ -2337,11 +1935,11 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Tipo de Superfície *</label>
+                  <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Tipo de Superfície *</label>
                   <select
                     value={courtFormData.surface}
                     onChange={(e) => setCourtFormData({ ...courtFormData, surface: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                    className="field"
                   >
                     {SURFACE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -2352,30 +1950,30 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Capacidade de Jogadores</label>
+                  <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Capacidade de Jogadores</label>
                   <input
                     type="number"
                     value={courtFormData.capacity}
                     onChange={(e) => setCourtFormData({ ...courtFormData, capacity: parseInt(e.target.value) || 4 })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                    className="field"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Dimensões (Opcional)</label>
+                <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Dimensões (Opcional)</label>
                 <input
                   type="text"
                   value={courtFormData.dimensions}
                   onChange={(e) => setCourtFormData({ ...courtFormData, dimensions: e.target.value })}
                   placeholder="Ex: 40m x 20m"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                  className="field"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Tarifa Horária Padrão (R$) *</label>
+                  <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Tarifa Horária Padrão (R$) *</label>
                   <input
                     type="number"
                     required
@@ -2384,12 +1982,12 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     onChange={(e) =>
                       setCourtFormData({ ...courtFormData, default_hourly_rate: parseFloat(e.target.value) || 0 })
                     }
-                    className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                    className="field"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1">Desconto (%)</label>
+                  <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Desconto (%)</label>
                   <input
                     type="number"
                     step="0.1"
@@ -2397,7 +1995,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     onChange={(e) =>
                       setCourtFormData({ ...courtFormData, discount_percentage: parseFloat(e.target.value) || 0 })
                     }
-                    className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                    className="field"
                   />
                 </div>
               </div>
@@ -2408,9 +2006,9 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     type="checkbox"
                     checked={courtFormData.is_indoor}
                     onChange={(e) => setCourtFormData({ ...courtFormData, is_indoor: e.target.checked })}
-                    className="rounded border-slate-700 text-emerald-500"
+                    className="rounded border-slate-200 dark:border-slate-700 text-emerald-800 dark:text-emerald-500"
                   />
-                  <span className="text-slate-300">Quadra Coberta</span>
+                  <span className="text-slate-700 dark:text-slate-300">Quadra Coberta</span>
                 </label>
 
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -2418,25 +2016,25 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                     type="checkbox"
                     checked={courtFormData.is_active}
                     onChange={(e) => setCourtFormData({ ...courtFormData, is_active: e.target.checked })}
-                    className="rounded border-slate-700 text-emerald-500"
+                    className="rounded border-slate-200 dark:border-slate-700 text-emerald-800 dark:text-emerald-500"
                   />
-                  <span className="text-slate-300">Quadra Ativa para Reservas</span>
+                  <span className="text-slate-700 dark:text-slate-300">Quadra Ativa para Reservas</span>
                 </label>
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-4 border-t border-slate-800">
+            <div className="flex justify-end gap-2 pt-4 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setIsCourtModalOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs hover:bg-slate-750"
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-750"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 disabled:opacity-50"
+                className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs disabled:opacity-50"
               >
                 {saving ? "Salvando..." : editingCourt ? "Atualizar Quadra" : "Adicionar Quadra"}
               </button>
@@ -2448,31 +2046,31 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
       {/* MODAL: GESTÃO DE FOTOS DA QUADRA */}
       {isCourtPhotosModalOpen && selectedCourtForPhotos && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
                   <span>Fotos da Quadra: {selectedCourtForPhotos.name}</span>
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                   Faça upload de fotos reais, defina a foto principal e ordene a exibição.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsCourtPhotosModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Actions: Upload Photos */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-850 border border-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800">
               <div>
-                <p className="text-xs font-bold text-white">Adicionar Novas Imagens</p>
-                <p className="text-[11px] text-slate-400">JPG, PNG ou WebP. As imagens são otimizadas e salvas no banco Neon.</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">Adicionar Novas Imagens</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">JPG, PNG ou WebP.</p>
               </div>
               <div>
                 <input
@@ -2491,7 +2089,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                   type="button"
                   onClick={() => courtPhotoInputRef.current?.click()}
                   disabled={uploadingCourtPhotos}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
                 >
                   <Upload className="w-4 h-4" />
                   <span>{uploadingCourtPhotos ? "Otimizando..." : "Carregar Fotos"}</span>
@@ -2501,16 +2099,16 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
             {/* Photos List / Grid */}
             {loadingCourtPhotos ? (
-              <div className="py-12 text-center text-xs text-slate-400">Carregando fotos da quadra...</div>
+              <div className="py-12 text-center text-xs text-slate-600 dark:text-slate-400">Carregando fotos da quadra...</div>
             ) : courtPhotos.length === 0 ? (
-              <div className="p-8 text-center border border-dashed border-slate-800 rounded-2xl bg-slate-850/50">
-                <ImageIcon className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-                <p className="text-xs text-slate-400 font-medium">Esta quadra ainda não possui fotos cadastradas.</p>
-                <p className="text-[11px] text-slate-500 mt-1">Carregue fotos reais para destacar a qualidade do piso, iluminação e espaço.</p>
+              <div className="p-8 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50 dark:bg-slate-850/50">
+                <ImageIcon className="w-8 h-8 text-slate-600 dark:text-slate-400 mx-auto mb-2" />
+                <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">Esta quadra ainda não possui fotos cadastradas.</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">Carregue fotos reais para destacar a qualidade do piso, iluminação e espaço.</p>
               </div>
             ) : (
               <div className="space-y-3">
-                <p className="text-xs font-bold text-slate-300">
+                <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
                   Fotos Cadastradas ({courtPhotos.length}) — A primeira foto ou a marcada como Principal será o destaque:
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2519,15 +2117,15 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                       key={photo.id}
                       className={`relative p-3 rounded-2xl border transition flex items-center gap-3 ${
                         photo.is_primary
-                          ? "bg-emerald-950/20 border-emerald-500/50 shadow-xs"
-                          : "bg-slate-850 border-slate-800 hover:border-slate-700"
+                          ? "bg-emerald-50 dark:bg-emerald-950/20 border-emerald-500/50 shadow-xs"
+                          : "bg-slate-50 dark:bg-slate-850 border-slate-200 dark:border-slate-800 hover:border-slate-200 dark:hover:border-slate-700"
                       }`}
                     >
                       {/* Image Thumbnail */}
-                      <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-800 bg-slate-900 shrink-0">
+                      <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
                         <SafeImage src={photo.image_url} alt="Foto da Quadra" variant="court" compact className="w-full h-full object-cover" />
                         {photo.is_primary && (
-                          <span className="absolute bottom-1 left-1 right-1 py-0.5 rounded text-[9px] font-black bg-emerald-600 text-white text-center">
+                          <span className="absolute bottom-1 left-1 right-1 py-0.5 rounded text-xs font-bold bg-emerald-700 text-white text-center">
                             Principal
                           </span>
                         )}
@@ -2536,16 +2134,16 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                       {/* Photo Controls */}
                       <div className="flex-1 min-w-0 space-y-1.5 text-xs">
                         <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-mono text-slate-400">Posição #{idx + 1}</span>
+                          <span className="text-xs text-slate-600 dark:text-slate-400">Posição #{idx + 1}</span>
                           {photo.is_primary ? (
-                            <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1">
+                            <span className="text-xs font-bold text-emerald-800 dark:text-emerald-400 flex items-center gap-1">
                               <Star className="w-3 h-3 fill-emerald-400" /> Principal
                             </span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => handleSetPrimaryCourtPhoto(photo.id)}
-                              className="text-[10px] font-bold text-slate-400 hover:text-emerald-400 transition"
+                              className="text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-emerald-800 dark:hover:text-emerald-400 transition"
                             >
                               Tornar Principal
                             </button>
@@ -2558,7 +2156,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                             type="button"
                             disabled={idx === 0}
                             onClick={() => handleReorderCourtPhoto(photo.id, "up")}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
                             title="Mover para cima"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
@@ -2567,7 +2165,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                             type="button"
                             disabled={idx === courtPhotos.length - 1}
                             onClick={() => handleReorderCourtPhoto(photo.id, "down")}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
                             title="Mover para baixo"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
@@ -2576,7 +2174,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                           <button
                             type="button"
                             onClick={() => handleDeleteCourtPhoto(photo.id)}
-                            className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 transition"
+                            className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-50 dark:hover:bg-rose-900/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/40 transition"
                             title="Excluir foto"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -2589,11 +2187,11 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
               </div>
             )}
 
-            <div className="flex justify-end pt-3 border-t border-slate-800">
+            <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setIsCourtPhotosModalOpen(false)}
-                className="px-5 py-2 rounded-xl bg-slate-800 text-white font-bold text-xs hover:bg-slate-750"
+                className="px-5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-750"
               >
                 Concluir
               </button>
@@ -2607,14 +2205,14 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveEmployee}
-            className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 animate-in fade-in zoom-in-95"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="text-sm font-bold text-white">Adicionar Colaborador à Arena</h3>
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Adicionar Colaborador à Arena</h3>
               <button
                 type="button"
                 onClick={() => setIsEmployeeModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2622,46 +2220,46 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Nome Completo *</label>
+                <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Nome Completo *</label>
                 <input
                   type="text"
                   required
                   value={employeeFormData.full_name}
                   onChange={(e) => setEmployeeFormData({ ...employeeFormData, full_name: e.target.value })}
                   placeholder="Ex: Carlos Oliveira"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                  className="field"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">E-mail do Colaborador *</label>
+                <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">E-mail do Colaborador *</label>
                 <input
                   type="email"
                   required
                   value={employeeFormData.email}
                   onChange={(e) => setEmployeeFormData({ ...employeeFormData, email: e.target.value })}
                   placeholder="carlos@exemplo.com"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                  className="field"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Telefone / WhatsApp</label>
+                <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Telefone / WhatsApp</label>
                 <input
                   type="text"
                   value={employeeFormData.phone}
                   onChange={(e) => setEmployeeFormData({ ...employeeFormData, phone: e.target.value })}
                   placeholder="(11) 98888-7777"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                  className="field"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-300 font-bold mb-1">Nível de Permissão</label>
+                <label className="block text-slate-700 dark:text-slate-300 font-bold mb-1">Nível de Permissão</label>
                 <select
                   value={employeeFormData.role}
                   onChange={(e) => setEmployeeFormData({ ...employeeFormData, role: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-850 border border-slate-700 text-white"
+                  className="field"
                 >
                   <option value="EMPLOYEE">Operador (Acesso a agendamentos e balcão)</option>
                   <option value="MANAGER">Gestor (Acesso a configurações e finanças)</option>
@@ -2669,18 +2267,18 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-4 border-t border-slate-800">
+            <div className="flex justify-end gap-2 pt-4 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setIsEmployeeModalOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs hover:bg-slate-750"
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-750"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 disabled:opacity-50"
+                className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs disabled:opacity-50"
               >
                 {saving ? "Adicionando..." : "Adicionar Colaborador"}
               </button>
@@ -2692,31 +2290,31 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
       {/* MODAL: GESTÃO DE FOTOS DA QUADRA */}
       {isCourtPhotosModalOpen && selectedCourtForPhotos && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
                   <span>Fotos da Quadra: {selectedCourtForPhotos.name}</span>
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                   Faça upload de fotos reais, defina a foto principal e ordene a exibição.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsCourtPhotosModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Actions: Upload Photos */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-850 border border-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800">
               <div>
-                <p className="text-xs font-bold text-white">Adicionar Novas Imagens</p>
-                <p className="text-[11px] text-slate-400">JPG, PNG ou WebP. As imagens são otimizadas e salvas no banco Neon.</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white">Adicionar Novas Imagens</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400">JPG, PNG ou WebP.</p>
               </div>
               <div>
                 <input
@@ -2735,7 +2333,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                   type="button"
                   onClick={() => courtPhotoInputRef.current?.click()}
                   disabled={uploadingCourtPhotos}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition flex items-center gap-2 disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition flex items-center gap-2 disabled:opacity-50"
                 >
                   <Upload className="w-4 h-4" />
                   <span>{uploadingCourtPhotos ? "Otimizando..." : "Carregar Fotos"}</span>
@@ -2745,16 +2343,16 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
 
             {/* Photos List / Grid */}
             {loadingCourtPhotos ? (
-              <div className="py-12 text-center text-xs text-slate-400">Carregando fotos da quadra...</div>
+              <div className="py-12 text-center text-xs text-slate-600 dark:text-slate-400">Carregando fotos da quadra...</div>
             ) : courtPhotos.length === 0 ? (
-              <div className="p-8 text-center border border-dashed border-slate-800 rounded-2xl bg-slate-850/50">
-                <ImageIcon className="w-8 h-8 text-slate-600 mx-auto mb-2" />
-                <p className="text-xs text-slate-400 font-medium">Esta quadra ainda não possui fotos cadastradas.</p>
-                <p className="text-[11px] text-slate-500 mt-1">Carregue fotos reais para destacar a qualidade do piso, iluminação e espaço.</p>
+              <div className="p-8 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50 dark:bg-slate-850/50">
+                <ImageIcon className="w-8 h-8 text-slate-600 dark:text-slate-400 mx-auto mb-2" />
+                <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">Esta quadra ainda não possui fotos cadastradas.</p>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">Carregue fotos reais para destacar a qualidade do piso, iluminação e espaço.</p>
               </div>
             ) : (
               <div className="space-y-3">
-                <p className="text-xs font-bold text-slate-300">
+                <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
                   Fotos Cadastradas ({courtPhotos.length}) — A primeira foto ou a marcada como Principal será o destaque:
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2763,15 +2361,15 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                       key={photo.id}
                       className={`relative p-3 rounded-2xl border transition flex items-center gap-3 ${
                         photo.is_primary
-                          ? "bg-emerald-950/20 border-emerald-500/50 shadow-xs"
-                          : "bg-slate-850 border-slate-800 hover:border-slate-700"
+                          ? "bg-emerald-50 dark:bg-emerald-950/20 border-emerald-500/50 shadow-xs"
+                          : "bg-slate-50 dark:bg-slate-850 border-slate-200 dark:border-slate-800 hover:border-slate-200 dark:hover:border-slate-700"
                       }`}
                     >
                       {/* Image Thumbnail */}
-                      <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-800 bg-slate-900 shrink-0">
+                      <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
                         <SafeImage src={photo.image_url} alt="Foto da Quadra" variant="court" compact className="w-full h-full object-cover" />
                         {photo.is_primary && (
-                          <span className="absolute bottom-1 left-1 right-1 py-0.5 rounded text-[9px] font-black bg-emerald-600 text-white text-center">
+                          <span className="absolute bottom-1 left-1 right-1 py-0.5 rounded text-xs font-bold bg-emerald-700 text-white text-center">
                             Principal
                           </span>
                         )}
@@ -2780,16 +2378,16 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                       {/* Photo Controls */}
                       <div className="flex-1 min-w-0 space-y-1.5 text-xs">
                         <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-mono text-slate-400">Posição #{idx + 1}</span>
+                          <span className="text-xs text-slate-600 dark:text-slate-400">Posição #{idx + 1}</span>
                           {photo.is_primary ? (
-                            <span className="text-[10px] font-bold text-emerald-400 flex items-center gap-1">
+                            <span className="text-xs font-bold text-emerald-800 dark:text-emerald-400 flex items-center gap-1">
                               <Star className="w-3 h-3 fill-emerald-400" /> Principal
                             </span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => handleSetPrimaryCourtPhoto(photo.id)}
-                              className="text-[10px] font-bold text-slate-400 hover:text-emerald-400 transition"
+                              className="text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-emerald-800 dark:hover:text-emerald-400 transition"
                             >
                               Tornar Principal
                             </button>
@@ -2802,7 +2400,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                             type="button"
                             disabled={idx === 0}
                             onClick={() => handleReorderCourtPhoto(photo.id, "up")}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
                             title="Mover para cima"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
@@ -2811,7 +2409,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                             type="button"
                             disabled={idx === courtPhotos.length - 1}
                             onClick={() => handleReorderCourtPhoto(photo.id, "down")}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
+                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300 disabled:opacity-30 disabled:pointer-events-none"
                             title="Mover para baixo"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
@@ -2820,7 +2418,7 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
                           <button
                             type="button"
                             onClick={() => handleDeleteCourtPhoto(photo.id)}
-                            className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 transition"
+                            className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-50 dark:hover:bg-rose-900/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/40 transition"
                             title="Excluir foto"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -2833,11 +2431,11 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated }: MinhaAre
               </div>
             )}
 
-            <div className="flex justify-end pt-3 border-t border-slate-800">
+            <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setIsCourtPhotosModalOpen(false)}
-                className="px-5 py-2 rounded-xl bg-slate-800 text-white font-bold text-xs hover:bg-slate-750"
+                className="px-5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-750"
               >
                 Concluir
               </button>

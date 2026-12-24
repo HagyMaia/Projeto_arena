@@ -36,6 +36,7 @@ class ArenaRequest(Base):
     court_count = Column(Integer, default=1, nullable=False)
     operating_hours_info = Column(String(255), nullable=True)
     additional_notes = Column(Text, nullable=True)
+    requested_plan_tier = Column(String(50), nullable=True)  # interesse informado; o contrato nasce na aprovação
 
     # Decisão e Auditoria Super Admin
     decision_notes = Column(Text, nullable=True)

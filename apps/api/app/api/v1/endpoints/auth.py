@@ -8,16 +8,28 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import PUBLIC_PASSWORDS, settings
 from app.core.database import get_db
 from app.core.security import create_access_token, get_current_user_payload, get_password_hash, verify_password
 from app.models.user import User
 from app.schemas.user import Token, UserCreate, UserResponse
 
+from jose import JWTError, jwt
+from typing import Optional
+from pydantic import Field
+from sqlalchemy import func
+from app.core.rate_limit import rate_limit
+from app.services.email_service import send_html_email, smtp_configured
+
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("register", 10, 3600))],
+)
 async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
     # Checar se email já existe
     existing = await db.execute(select(User).where(User.email == user_in.email))
@@ -40,7 +52,7 @@ async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
     return user
 
 
-@router.post("/login", response_model=Token)
+@router.post("/login", response_model=Token, dependencies=[Depends(rate_limit("login", 10, 300))])
 async def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db)
@@ -58,10 +70,17 @@ async def login(
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Usuário inativo.")
 
+    if settings.is_production and form_data.password in PUBLIC_PASSWORDS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Esta senha não é mais aceita por segurança. Fale com o suporte para definir uma nova."
+        )
+
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     token = create_access_token(
         subject=user.id,
         role=user.role,
+        password_hash=user.hashed_password,
         expires_delta=access_token_expires
     )
 
@@ -87,6 +106,52 @@ async def get_me(
     if not user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado.")
     return user
+
+
+class ProfileUpdate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=255)
+    phone: Optional[str] = Field(None, max_length=30)
+
+
+@router.put("/me", response_model=UserResponse)
+async def update_me(
+    data: ProfileUpdate,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """O próprio usuário altera nome e telefone. E-mail e papel não mudam por aqui."""
+    name, digits = data.full_name.strip(), "".join(c for c in data.phone or "" if c.isdigit())
+    if len(name) < 2:
+        raise HTTPException(status_code=422, detail="Informe seu nome.")
+    if digits and not 10 <= len(digits) <= 13:
+        raise HTTPException(status_code=422, detail="Informe o telefone com DDD.")
+    user = await db.get(User, payload["sub"])
+    user.full_name, user.phone = name, (data.phone or "").strip() or None
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=72)
+
+
+@router.post("/change-password", dependencies=[Depends(rate_limit("change-password", 10, 900))])
+async def change_password(
+    data: PasswordChange,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """Encerra as outras sessões e devolve um novo token para a atual."""
+    user = await db.get(User, payload["sub"])
+    if not verify_password(data.current_password, user.hashed_password):
+        raise HTTPException(status_code=400, detail="A senha atual não confere.")
+    if data.new_password in PUBLIC_PASSWORDS:
+        raise HTTPException(status_code=422, detail="Escolha outra senha.")
+    user.hashed_password = get_password_hash(data.new_password)
+    await db.commit()
+    return {"access_token": create_access_token(subject=user.id, role=user.role, password_hash=user.hashed_password)}
 
 
 class GoogleLoginRequest(BaseModel):
@@ -290,6 +355,7 @@ async def google_login(payload: GoogleLoginRequest, db: AsyncSession = Depends(g
     token = create_access_token(
         subject=user.id,
         role=user.role,
+        password_hash=user.hashed_password,
         expires_delta=access_token_expires
     )
     return {
@@ -308,9 +374,61 @@ class ForgotPasswordRequest(BaseModel):
     email: str
 
 
-@router.post("/forgot-password")
-async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(User).where(User.email == req.email))
-    user = result.scalar_one_or_none()
-    return {"message": "Se o e-mail informado estiver cadastrado, o link de recuperação foi enviado."}
+class ResetPasswordRequest(BaseModel):
+    token: str
+    password: str = Field(min_length=8, max_length=72)
 
+
+RESET_TOKEN_MINUTES = 30
+
+
+def _reset_secret(user: User) -> str:
+    # O hash atual entra na chave: o link deixa de valer assim que a senha muda (uso único).
+    return f"{settings.SECRET_KEY}:reset:{user.hashed_password}"
+
+
+def create_password_reset_token(user: User) -> str:
+    expires = datetime.now(timezone.utc) + timedelta(minutes=RESET_TOKEN_MINUTES)
+    return jwt.encode({"sub": user.id, "exp": expires, "purpose": "password_reset"}, _reset_secret(user), algorithm=settings.ALGORITHM)
+
+
+@router.post("/forgot-password", dependencies=[Depends(rate_limit("forgot-password", 5, 900))])
+async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+    if not smtp_configured() and settings.ENVIRONMENT != "testing":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="A recuperação por e-mail está indisponível. Entre com Google ou fale com o suporte."
+        )
+    result = await db.execute(select(User).where(func.lower(User.email) == req.email.strip().lower()))
+    user = result.scalars().first()
+    if user and user.is_active:
+        link = f"{settings.PUBLIC_BASE_URL}/redefinir-senha?token={create_password_reset_token(user)}"
+        await send_html_email(
+            user.email,
+            "Redefinição de senha - ArenaGo",
+            f"<p>Recebemos um pedido para redefinir sua senha no ArenaGo.</p>"
+            f"<p><a href=\"{link}\">Criar nova senha</a></p>"
+            f"<p>O link vale por {RESET_TOKEN_MINUTES} minutos. Se você não fez o pedido, ignore este e-mail.</p>",
+        )
+    return {"message": "Se o e-mail informado estiver cadastrado, enviaremos o link de redefinição."}
+
+
+@router.post("/reset-password", dependencies=[Depends(rate_limit("reset-password", 10, 900))])
+async def reset_password(req: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
+    invalid = HTTPException(status_code=400, detail="Link inválido ou expirado. Solicite um novo.")
+    try:
+        user_id = jwt.get_unverified_claims(req.token).get("sub")
+    except JWTError:
+        raise invalid
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if not user or not user.is_active:
+        raise invalid
+    try:
+        claims = jwt.decode(req.token, _reset_secret(user), algorithms=[settings.ALGORITHM])
+    except JWTError:
+        raise invalid
+    if claims.get("purpose") != "password_reset":
+        raise invalid
+    user.hashed_password = get_password_hash(req.password)
+    await db.commit()
+    return {"message": "Senha redefinida. Você já pode entrar."}

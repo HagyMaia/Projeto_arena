@@ -2,15 +2,17 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.models.booking import Booking, CourtBlock
 from app.models.media import MediaAsset
+from app.models.subscription import Plan
 from app.models.venue import Court, OperatingHour, Venue, WhatsAppContact
 from app.schemas.booking import SlotAvailability
+from app.services.venue_time import venue_now_wall, venue_today
 from app.services.operating_hours_service import (
     generate_operational_hourly_slots,
     get_venue_day_operating_hours,
@@ -24,6 +26,8 @@ from app.schemas.venue import (
     WhatsAppContactResponse,
     parse_court_sport_types,
 )
+
+from app.services.plan_service import get_subscription, is_suspended, on_sale
 
 router = APIRouter(prefix="/venues", tags=["Marketplace de Arenas & Quadras"])
 
@@ -97,7 +101,7 @@ async def get_venue_schedule(
     Retorna a grade horária completa da arena e de todas as suas quadras
     para a data informada, sincronizada em tempo real com o banco de dados.
     """
-    target_date = target_date or date or datetime.now(timezone.utc).date()
+    target_date = target_date or date
 
     query = select(Venue).where(
         (Venue.id == id_or_slug) | (Venue.slug == id_or_slug)
@@ -113,8 +117,11 @@ async def get_venue_schedule(
     if not venue.is_published:
         raise HTTPException(status_code=404, detail="Esta arena está em modo rascunho e não está publicada no marketplace.")
 
+    target_date = target_date or venue_today(venue)
+    now_wall = venue_now_wall(venue)
+    now_utc = datetime.now(timezone.utc)
     day_start = datetime.combine(target_date, time(0, 0), tzinfo=timezone.utc)
-    day_end = datetime.combine(target_date, time(23, 59, 59), tzinfo=timezone.utc)
+    day_end = datetime.combine(target_date + timedelta(days=1), time(23, 59, 59), tzinfo=timezone.utc)
 
     # Buscar reservas e bloqueios ativos de todas as quadras da arena para o dia
     court_ids = [c.id for c in venue.courts if c.is_active]
@@ -125,6 +132,7 @@ async def get_venue_schedule(
             select(Booking).where(
                 Booking.court_id.in_(court_ids),
                 Booking.status.in_(["PENDING", "CONFIRMED"]),
+                or_(Booking.status == "CONFIRMED", Booking.expires_at.is_(None), Booking.expires_at > now_utc),
                 Booking.start_time <= day_end,
                 Booking.end_time >= day_start
             )
@@ -140,6 +148,7 @@ async def get_venue_schedule(
         )
         all_blocks = blocks_res.scalars().all()
 
+    suspended = is_suspended(await get_subscription(db, venue.organization_id))
     courts_schedule = []
     address_str = f"{venue.address_street}, n. {venue.address_number}, {venue.neighborhood}, {venue.city} - {venue.state}"
 
@@ -169,7 +178,8 @@ async def get_venue_schedule(
             # Checagem real de sobreposição de intervalo para reservas e bloqueios
             is_booked = any(_as_utc(b.start_time) < slot_end and _as_utc(b.end_time) > slot_start for b in court_bookings)
             is_blocked = any(_as_utc(bk.start_time) < slot_end and _as_utc(bk.end_time) > slot_start for bk in court_blocks)
-            is_unavailable = is_booked or is_blocked
+            is_past = slot_start <= now_wall
+            is_unavailable = is_booked or is_blocked or is_past or suspended
 
             # Dinâmica de preços: aplica desconto personalizado do admin se houver, ou regras padrão
             current_rate = base_rate
@@ -178,13 +188,11 @@ async def get_venue_schedule(
             has_discount = False
 
             if is_blocked:
-                badge = "MANUTENÇÃO"
+                badge = "Bloqueado"
             elif has_custom_discount:
                 current_rate = custom_rate
                 has_discount = True
                 badge = court.promo_badge or f"-{int(discount_pct)}%"
-            elif 18 <= hour <= 21:
-                badge = "🔥"
 
             slots.append(
                 CourtScheduleSlot(
@@ -193,7 +201,9 @@ async def get_venue_schedule(
                     end_time=slot_end,
                     time_label=time_label,
                     is_available=not is_unavailable,
-                    is_booked=is_unavailable,
+                    is_booked=is_booked or is_blocked,
+                    is_past=is_past,
+                    is_blocked=is_blocked,
                     hourly_rate=current_rate,
                     original_rate=original_rate,
                     badge=badge,
@@ -306,7 +316,7 @@ async def get_court_slots(
     date: Optional[date] = Query(None, description="Alias para target_date"),
     db: AsyncSession = Depends(get_db)
 ):
-    target_date = target_date or date or datetime.now(timezone.utc).date()
+    target_date = target_date or date
 
     court_res = await db.execute(
         select(Court)
@@ -317,13 +327,17 @@ async def get_court_slots(
     if not court:
         raise HTTPException(status_code=404, detail="Quadra não encontrada.")
 
+    target_date = target_date or venue_today(court.venue)
+    now_wall = venue_now_wall(court.venue)
+    now_utc = datetime.now(timezone.utc)
     day_start = datetime.combine(target_date, time(0, 0), tzinfo=timezone.utc)
-    day_end = datetime.combine(target_date, time(23, 59, 59), tzinfo=timezone.utc)
+    day_end = datetime.combine(target_date + timedelta(days=1), time(23, 59, 59), tzinfo=timezone.utc)
 
     bookings_res = await db.execute(
         select(Booking).where(
             Booking.court_id == court_id,
             Booking.status.in_(["PENDING", "CONFIRMED"]),
+            or_(Booking.status == "CONFIRMED", Booking.expires_at.is_(None), Booking.expires_at > now_utc),
             Booking.start_time <= day_end,
             Booking.end_time >= day_start
         )
@@ -339,6 +353,7 @@ async def get_court_slots(
     )
     court_blocks = blocks_res.scalars().all()
 
+    suspended = is_suspended(await get_subscription(db, court.venue.organization_id))
     op_hour = get_venue_day_operating_hours(court.venue.operating_hours, target_date) if (court.venue and court.venue.operating_hours) else None
     operational_slots = generate_operational_hourly_slots(op_hour, target_date)
 
@@ -349,7 +364,7 @@ async def get_court_slots(
 
         is_booked = any(_as_utc(b.start_time) < slot_end and _as_utc(b.end_time) > slot_start for b in booked_slots)
         is_blocked = any(_as_utc(bk.start_time) < slot_end and _as_utc(bk.end_time) > slot_start for bk in court_blocks)
-        is_avail = not (is_booked or is_blocked)
+        is_avail = not (suspended or is_booked or is_blocked or slot_start <= now_wall)
 
         slots.append(
             SlotAvailability(
@@ -361,6 +376,27 @@ async def get_court_slots(
         )
 
     return slots
+
+
+@router.get("/platform/plans")
+async def list_public_plans(db: AsyncSession = Depends(get_db)):
+    """Planos comerciais ativos, exatamente como cadastrados pelo SuperAdmin."""
+    rows = await db.execute(select(Plan).where(Plan.is_active.is_(True)).order_by(Plan.monthly_price.asc()))
+    return [
+        {
+            "tier": p.tier,
+            "name": p.name,
+            "description": p.description,
+            "monthly_price": float(p.monthly_price or 0),
+            "commission_percentage": float(p.commission_percentage or 0),
+            "max_courts": p.max_courts,
+            "trial_days": p.trial_days or 0,
+            "setup_fee": float(p.setup_fee or 0),
+            "commitment_months": p.commitment_months or 0,
+            "sale_ends_on": p.sale_ends_on.isoformat() if p.sale_ends_on else None,
+        }
+        for p in rows.scalars() if on_sale(p)
+    ]
 
 
 @router.get("/platform/whatsapp-contacts", response_model=List[WhatsAppContactResponse])
