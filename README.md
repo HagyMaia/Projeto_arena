@@ -5,6 +5,7 @@ Reserva de quadras para atletas e gestão completa para arenas.
 | Área | Rota | Para quem |
 |---|---|---|
 | Marketplace e reserva | `/`, `/schedule`, `/checkout` | Público |
+| Página institucional e planos | `/sobre` | Público |
 | Minhas reservas | `/player` | Atleta |
 | Painel da arena | `/manager` | Gestor e funcionário |
 | Administração | `/admin` | SuperAdmin |
@@ -44,6 +45,7 @@ Siga [docs/CHECKLIST_GO_LIVE_V6.md](docs/CHECKLIST_GO_LIVE_V6.md). A API não in
 
 ## Documentação
 
+- [Rotação de credenciais](docs/seguranca/ROTACAO_DE_CREDENCIAIS.md)
 - [Auditoria V6](docs/AUDITORIA_V6.md)
 - [Design System V6](docs/DESIGN_SYSTEM_V6.md)
 - [Matriz de homologação V6](docs/MATRIZ_HOMOLOGACAO_V6.md)

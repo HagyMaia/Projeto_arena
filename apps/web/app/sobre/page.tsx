@@ -56,7 +56,7 @@ export default function SobrePage() {
   return (
     <>
       <section className="relative overflow-hidden bg-emerald-900 text-white">
-        <svg aria-hidden viewBox="0 0 800 500" fill="none" stroke="currentColor" strokeWidth="2" className="pointer-events-none absolute -right-24 -top-10 h-[120%] text-emerald-700/50">
+        <svg aria-hidden viewBox="0 0 800 500" fill="none" stroke="currentColor" strokeWidth="2" className="pointer-events-none absolute -right-24 -top-10 hidden h-[120%] lg:block text-emerald-700/50">
           <rect x="40" y="40" width="720" height="420" /><path d="M400 40v420M40 160h110v180H40M760 160H650v180h110" /><circle cx="400" cy="250" r="70" />
         </svg>
         <div className="container-page relative grid items-center gap-12 pb-16 pt-14 lg:grid-cols-[1fr_1.15fr] lg:py-24">

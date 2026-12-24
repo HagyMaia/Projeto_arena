@@ -6,6 +6,7 @@ Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy asyn
 
 - Testes da API: `cd apps/api && ./run_tests.sh` (SQLite) e `./run_tests.sh postgres` (PostgreSQL local, ver `docs/MATRIZ_HOMOLOGACAO_V6.md`). SQLite não substitui PostgreSQL.
 - Frontend: `npx tsc --noEmit`, `npx next lint`, `npx next build` em `apps/web`.
+- Migration 005: `migrations/homologar_005.sh` valida backup, aplicação e rollback em banco descartável.
 - E2E: `apps/web/e2e/critical.mjs`, só contra ambiente local.
 
 ## Convenções que causam erro se ignoradas
@@ -17,6 +18,8 @@ Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy asyn
 - Não apague fisicamente registro com histórico financeiro: arquive.
 - Sem dados fictícios, valores de preenchimento ou mensagem de sucesso em `catch`.
 - Mudança de esquema exige migration com rollback, aplicada antes do deploy.
+- Nunca crie valor padrão para segredo: sem `DATABASE_URL`, `SECRET_KEY` e `ENCRYPTION_KEY`, a API publicada não inicia.
+- `/` é o marketplace e `/sobre` é a página institucional. Só anuncie em `/sobre` o que já funciona. As telas ficam em `apps/web/public/produto`, sempre com dados de demonstração.
 - Tela que recarrega por filtro usa `lib/useLatest.ts`.
 
 ## Limites

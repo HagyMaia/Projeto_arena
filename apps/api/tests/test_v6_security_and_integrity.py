@@ -658,3 +658,48 @@ async def test_cancellation_notice_goes_to_athlete_only(monkeypatch):
         await c.post(f"{API}/bookings/{b['id']}/cancel", headers=auth(arena.owner))
     assert [x[0] for x in sent] == [player.email]
     assert "<b>Atleta" not in sent[0][2]
+
+
+async def test_logo_cover_and_court_images_persist_and_are_isolated():
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (2400, 1600), "green").save(buf, "PNG")
+    png = buf.getvalue()
+    arena, other, player = await make_arena(), await make_arena(), await make_user()
+    async with AsyncSessionLocal() as db:  # gestor da outra arena é só funcionário nesta
+        db.add(OrganizationMember(organization_id=arena.org_id, user_id=other.owner.id, role="EMPLOYEE"))
+        await db.commit()
+
+    async with client() as c:
+        async def send(user, kind, content=png, mime="image/png", **extra):
+            return await c.post(f"{API}/media/upload", headers=auth(user), files={"file": ("a.png", content, mime)},
+                                data={"asset_type": kind, "venue_id": arena.venue.id, **extra})
+
+        assert (await send(player, "LOGO")).status_code == 403
+        assert (await send(other.owner, "LOGO")).status_code == 403
+        assert (await send(arena.owner, "LOGO", b"nao e imagem")).status_code == 400
+        assert (await send(arena.owner, "LOGO", mime="image/svg+xml")).status_code == 400
+        assert (await send(arena.owner, "LOGO", b"0" * (5 * 1024 * 1024 + 1))).status_code == 400
+        assert (await send(arena.owner, "COURT", court_id=other.court.id)).status_code == 404
+
+        logo, cover = await send(arena.owner, "LOGO"), await send(arena.owner, "COVER")
+        photos = [await send(arena.owner, "COURT", court_id=arena.court.id) for _ in range(2)]
+        assert [r.status_code for r in (logo, cover, *photos)] == [200] * 4
+
+        public = (await c.get(f"{API}/venues/{arena.venue.slug}")).json()
+        assert public["logo_url"] == logo.json()["url"] and public["cover_image_url"] == cover.json()["url"]
+        served = await c.get(cover.json()["url"])
+        assert served.headers["content-type"] == "image/webp"
+        assert Image.open(io.BytesIO(served.content)).width <= 1920
+
+        images = f"{API}/media/courts/{arena.court.id}/images"
+        listed = (await c.get(images)).json()
+        assert [i["is_primary"] for i in listed] == [True, False]
+        second = listed[1]["id"]
+        assert (await c.put(f"{images}/{second}/primary", headers=auth(other.owner))).status_code == 403
+        assert (await c.put(f"{images}/{second}/primary", headers=auth(arena.owner))).status_code == 200
+        assert (await c.get(images)).json()[0]["id"] == second
+        assert (await c.delete(f"{images}/{second}", headers=auth(arena.owner))).status_code == 200
+        left = (await c.get(images)).json()
+        assert len(left) == 1 and left[0]["is_primary"]

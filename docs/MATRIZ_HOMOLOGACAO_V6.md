@@ -6,12 +6,14 @@ Executada em 24/12/2026, em ambiente local, com bancos descartáveis.
 
 | Verificação | Resultado |
 |---|---|
-| API em SQLite | 99 aprovados, 6 ignorados (exigem PostgreSQL) |
-| API em PostgreSQL 16 | 105 aprovados, incluindo concorrência |
+| API em SQLite | 113 aprovados, 6 ignorados (exigem PostgreSQL) |
+| API em PostgreSQL 16 | 119 aprovados, incluindo concorrência, restrição GiST, travas e isolamento entre arenas |
+| Hotfix isolado | 76 aprovados em SQLite e 76 em PostgreSQL 16; build aprovado |
+| Backup, migration 005 e rollback | aprovados em PostgreSQL 16 com `migrations/homologar_005.sh`: 17 tabelas idênticas após restaurar e após reverter |
 | TypeScript | sem erros |
 | Lint | sem erros, 3 avisos em `app/admin/page.tsx` |
 | Build de produção | aprovado |
-| E2E de jornadas críticas | 8 de 8 |
+| E2E de jornadas críticas | 10 de 10 |
 | Páginas públicas em 320, 375, 768, 1024, 1440 e 1920 px | 54 combinações, sem estouro lateral |
 | Módulos do gestor em 320 px | 12 módulos, sem estouro lateral |
 
@@ -26,6 +28,8 @@ Executada em 24/12/2026, em ambiente local, com bancos descartáveis.
 | Resposta atrasada da agenda | resposta retardada de propósito |
 | Módulos do gestor no celular | API e PostgreSQL locais |
 | SuperAdmin e bloqueio de acesso do atleta | API e PostgreSQL locais |
+| Perfil, troca de senha e cancelamento pelo atleta | API e PostgreSQL locais |
+| Feriado fecha e reabre a arena; funcionário sem financeiro | API e PostgreSQL locais |
 | Cadastro de atleta e de arena, senha errada, redirecionamento externo | CEP simulado |
 
 ## Não homologado
@@ -36,7 +40,7 @@ Executada em 24/12/2026, em ambiente local, com bancos descartáveis.
 | Login com Google e envio de e-mail reais | exige credenciais |
 | Cartão | desligado até homologar a tokenização oficial |
 | Migration 005 em cópia do banco de produção | exige acesso ao Neon |
-| Cancelamento pelo atleta e acesso do funcionário, pela tela | cobertos por testes de API, não por E2E |
+| Upload de logo, capa e fotos, pela tela | coberto por teste de API, não por E2E |
 | Leitor de tela e aparelhos físicos | não executados |
 
 ## Como repetir
@@ -47,5 +51,7 @@ cd apps/api && ./run_tests.sh && ./run_tests.sh postgres
 # E2E: API na porta 8001, frontend compilado na 3200 e o pacote playwright disponível
 BASE_URL=http://127.0.0.1:3200 node apps/web/e2e/critical.mjs
 ```
+
+Página institucional: [claro e escuro](references/v6/sobre-desktop.jpg), [celular](references/v6/sobre-celular.jpg).
 
 Antes e depois: [computador claro](references/v6/v6-desktop-claro.jpg), [computador escuro](references/v6/v6-desktop-escuro.jpg), [celular claro](references/v6/v6-celular-claro.jpg), [celular escuro](references/v6/v6-celular-escuro.jpg).

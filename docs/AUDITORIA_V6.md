@@ -20,6 +20,15 @@ P0 impede operação, segurança ou dinheiro correto. P1 prejudica uso comercial
 | P1 | Cliente do balcão aparecia com o nome do gestor no financeiro | Nome lido do usuário que registrou | Usa o cliente informado na reserva |
 | P1 | Horários passados, fora do funcionamento e após meia-noite | Regras só na tela e relógio do servidor | Validação no servidor, no fuso da arena |
 | P1 | Estouro lateral em indicadores e financeiro | Tabelas sem contenção | Sem estouro de 320 px a 1440 px nas telas verificadas |
+| P0 | API aceitava chave de sessão pública quando a variável faltava | Valor padrão no código | Produção exige chaves exclusivas; senhas que já foram públicas são recusadas |
+| P1 | Trocar a senha não encerrava outras sessões | Token sem vínculo com a senha | Sessões anteriores são encerradas |
+| P1 | Reserva de balcão enviava e-mail de confirmação ao operador | Destinatário era quem registrou | Sem envio no balcão |
+| P1 | Apagar a foto principal deixava a quadra sem foto principal | Consulta antes de gravar a exclusão | A próxima foto assume |
+| P1 | Gestor de uma arena que fosse funcionário em outra podia trocar as imagens dela | Vínculo verificado sem o papel | Funcionário não altera imagens |
+
+## Incluído na V6
+
+Página institucional em `/sobre`, perfil e troca de senha do atleta, fechamento de datas para feriados e aviso de cancelamento ou reembolso por e-mail (depende de SMTP).
 
 ## Simulações e valores fictícios removidos
 
@@ -37,8 +46,10 @@ Avaliações, mapa e galeria de aplicativo inexistentes; crescimento e indicador
 
 ## Achados que dependem do proprietário
 
-1. **Senhas do Neon seguem no histórico do Git, em repositório público.** Remover do código não basta: é preciso trocá-las. Há também textos no formato `APP_USR-` e `TEST-`; não foi verificado se são válidos.
-2. Conferir se existem em produção as contas de demonstração e as senhas padrão citadas em versões antigas.
+1. **Senhas do Neon seguem no histórico do Git, em repositório público.** Remover do código não basta: é preciso trocá-las. Os textos `APP_USR-` e `TEST-` do histórico são exemplos de teste, sem o formato de credenciais reais.
+2. Conferir contas de demonstração e senhas padrão em produção com `apps/api/scripts/auditoria_seguranca.py`.
+
+Procedimento: [ROTACAO_DE_CREDENCIAIS.md](seguranca/ROTACAO_DE_CREDENCIAIS.md).
 
 ## Limites desta auditoria
 

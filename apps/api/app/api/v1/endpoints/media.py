@@ -37,6 +37,7 @@ async def verify_venue_access(venue_id: str, payload: dict, db: AsyncSession) ->
     mem_stmt = select(OrganizationMember).where(
         OrganizationMember.organization_id == venue.organization_id,
         OrganizationMember.user_id == user_id,
+        OrganizationMember.role != "EMPLOYEE",
     )
     mem_res = await db.execute(mem_stmt)
     if not mem_res.scalar_one_or_none():
@@ -396,6 +397,7 @@ async def delete_court_image(
 
     # Se a imagem excluída era a primária, promover a próxima imagem da quadra
     if was_primary:
+        await db.flush()  # sem isso a consulta ainda devolve a foto excluída
         next_res = await db.execute(
             select(CourtImage)
             .where(CourtImage.court_id == court_id)
