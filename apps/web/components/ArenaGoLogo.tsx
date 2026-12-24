@@ -24,7 +24,7 @@ export interface ArenaGoLogoProps {
    * Tema de contraste da superfície onde o logo é renderizado:
    * - "auto": Adapta automaticamente conforme classes dark/light (fundo claro no light, escuro no dark)
    * - "dark": Para fundos escuros (texto branco / esmeralda brilhante)
-   * - "light": Para fundos claros (texto azul-marinho #0F172A / esmeralda)
+   * - "light": Para fundos claros (texto azul-marinho #101714 / esmeralda)
    */
   theme?: "auto" | "light" | "dark";
   /**
@@ -50,10 +50,10 @@ export interface ArenaGoLogoProps {
 }
 
 const SIZE_CONFIGS = {
-  xs: { iconSize: 24, iconClass: "w-6 h-6", fontSize: "text-base", badgeSize: "text-[9px] px-1 py-0.5", subSize: "text-[9px]" },
-  sm: { iconSize: 32, iconClass: "w-8 h-8", fontSize: "text-lg", badgeSize: "text-[9px] px-1.5 py-0.5", subSize: "text-[10px]" },
-  md: { iconSize: 40, iconClass: "w-8 h-8 sm:w-10 sm:h-10", fontSize: "text-lg sm:text-xl", badgeSize: "text-[9px] sm:text-[10px] px-1.5 sm:px-2 py-0.5", subSize: "text-[11px]" },
-  lg: { iconSize: 48, iconClass: "w-10 h-10 sm:w-12 sm:h-12", fontSize: "text-2xl", badgeSize: "text-[11px] px-2 py-0.5", subSize: "text-xs" },
+  xs: { iconSize: 24, iconClass: "w-6 h-6", fontSize: "text-base", badgeSize: "text-xs px-1 py-0.5", subSize: "text-xs" },
+  sm: { iconSize: 32, iconClass: "w-8 h-8", fontSize: "text-lg", badgeSize: "text-xs px-1.5 py-0.5", subSize: "text-xs" },
+  md: { iconSize: 40, iconClass: "w-8 h-8 sm:w-10 sm:h-10", fontSize: "text-lg sm:text-xl", badgeSize: "text-xs sm:text-xs px-1.5 sm:px-2 py-0.5", subSize: "text-xs" },
+  lg: { iconSize: 48, iconClass: "w-10 h-10 sm:w-12 sm:h-12", fontSize: "text-2xl", badgeSize: "text-xs px-2 py-0.5", subSize: "text-xs" },
   xl: { iconSize: 60, iconClass: "w-14 h-14 sm:w-[60px] sm:h-[60px]", fontSize: "text-3xl", badgeSize: "text-xs px-2.5 py-1", subSize: "text-xs sm:text-sm" },
 };
 
@@ -61,7 +61,7 @@ const SIZE_CONFIGS = {
  * Ícone Vetorial Oficial ArenaGo
  * Simboliza um complexo esportivo / arena arquitetônica integrada
  * com o dinamismo vetorial de "Go" (movimento, linhas de quadra e esportes).
- * Cores oficiais da marca: Verde-esmeralda (#059669 / #10B981), Azul-marinho (#0F172A) e Branco (#FFFFFF).
+ * Cores oficiais da marca: Verde-esmeralda (#059669 / #10B981), Azul-marinho (#101714) e Branco (#FFFFFF).
  */
 export function ArenaGoMark({ size = 40, className = "" }: { size?: number; className?: string }) {
   const radius = Math.round(size * 0.28);
@@ -91,8 +91,8 @@ export function ArenaGoMark({ size = 40, className = "" }: { size?: number; clas
 
         {/* Gradiente de fundo do escudo */}
         <linearGradient id="arenago-base-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#0F172A" />
-          <stop offset="100%" stopColor="#1E293B" />
+          <stop offset="0%" stopColor="#101714" />
+          <stop offset="100%" stopColor="#26302C" />
         </linearGradient>
 
         {/* Sombra suave interna do escudo */}
@@ -167,21 +167,21 @@ export function ArenaGoLogo({
   const config = SIZE_CONFIGS[size] || SIZE_CONFIGS.md;
 
   // Determinar cores da tipografia conforme a superfície/tema de contraste
-  let arenaTextColor = "text-[#0F172A] dark:text-white";
-  let goTextClasses = "text-sports-gradient";
+  let arenaTextColor = "text-slate-900 dark:text-white";
+  let goTextClasses = "text-emerald-700 dark:text-emerald-400";
   let subtitleColor = "text-slate-500 dark:text-slate-400";
   let badgeClasses = "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80";
 
   if (theme === "dark") {
-    // Superfície escura (#0F172A): texto principal branco e "Go" em verde esmeralda luminoso
+    // Superfície escura (#101714): texto principal branco e "Go" em verde esmeralda luminoso
     arenaTextColor = "text-white";
-    goTextClasses = "bg-gradient-to-br from-emerald-400 via-emerald-300 to-teal-300 bg-clip-text text-transparent inline-block";
+    goTextClasses = "inline-block text-emerald-600";
     subtitleColor = "text-slate-300";
     badgeClasses = "bg-emerald-950/80 text-emerald-300 border border-emerald-800";
   } else if (theme === "light") {
     // Superfície clara: texto principal azul-marinho e "Go" em esmeralda escuro
-    arenaTextColor = "text-[#0F172A]";
-    goTextClasses = "bg-gradient-to-br from-emerald-700 via-emerald-600 to-emerald-500 bg-clip-text text-transparent inline-block";
+    arenaTextColor = "text-slate-900";
+    goTextClasses = "inline-block text-emerald-600";
     subtitleColor = "text-slate-600";
     badgeClasses = "bg-emerald-100 text-emerald-800 border border-emerald-200";
   }
@@ -202,13 +202,13 @@ export function ArenaGoLogo({
       {variant !== "mark" && (
         <div className="flex flex-col justify-center min-w-0">
           <div className="flex items-center gap-1.5 sm:gap-2 leading-none whitespace-nowrap">
-            <span className={`font-black ${config.fontSize} tracking-tight ${arenaTextColor} transition-colors whitespace-nowrap`}>
+            <span className={`font-bold ${config.fontSize} tracking-tight ${arenaTextColor} transition-colors whitespace-nowrap`}>
               Arena<span className={`${goTextClasses} ml-[0.5px]`}>Go</span>
             </span>
 
             {badge && (
               <span
-                className={`font-extrabold uppercase tracking-wider rounded-md ${config.badgeSize} ${badgeClasses} shadow-xs shrink-0`}
+                className={`font-bold rounded-md ${config.badgeSize} ${badgeClasses} shadow-xs shrink-0`}
               >
                 {badge}
               </span>

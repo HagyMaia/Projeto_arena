@@ -1,54 +1,48 @@
 import type { Config } from "tailwindcss";
 
+/**
+ * Tokens ArenaGo V6 (docs/DESIGN_SYSTEM_V6.md).
+ * `slate` é a escala grafite da marca e `emerald` é a cor primária.
+ * Vermelho (rose) e âmbar são reservados a estados semânticos.
+ */
 export default {
   darkMode: "class",
-  content: [
-    "./pages/**/*.{js,ts,jsx,tsx,mdx}",
-    "./components/**/*.{js,ts,jsx,tsx,mdx}",
-    "./app/**/*.{js,ts,jsx,tsx,mdx}",
-  ],
+  content: ["./components/**/*.{ts,tsx}", "./app/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
   theme: {
     extend: {
+      fontFamily: { sans: ["var(--font-manrope)", "system-ui", "sans-serif"] },
       colors: {
-        background: "var(--background)",
-        foreground: "var(--foreground)",
         slate: {
-          850: "#0F172A",
-          950: "#020617",
+          50: "#F5F7F6",
+          100: "#EBEFED",
+          200: "#DCE2DF",
+          300: "#C2CBC7",
+          400: "#94A19B",
+          500: "#5F6D66",
+          600: "#4A5751",
+          700: "#36413C",
+          800: "#26302C",
+          850: "#1A2320",
+          900: "#101714",
+          950: "#0A0F0D",
         },
-        coral: {
-          50: "#fff7ed",
-          100: "#ffedd5",
-          200: "#fed7aa",
-          300: "#fdba74",
-          400: "#fb923c",
-          500: "#ff7043",
-          600: "#f4511e",
-          700: "#ea580c",
-          800: "#c2410c",
-          900: "#7c2d12",
-        },
-        navy: {
-          950: "#060a12",
-          900: "#0B1220",
-          850: "#0F172A",
-          800: "#122238",
-          700: "#1E293B",
-        },
-        brand: {
-          50: "#ecfdf5",
-          100: "#d1fae5",
-          500: "#10b981",
+        emerald: {
+          50: "#ECFDF5",
+          100: "#D1FAE5",
+          200: "#A7F3D0",
+          300: "#6EE7B7",
+          400: "#34D399",
+          500: "#10B981",
           600: "#059669",
           700: "#047857",
+          800: "#065F46",
+          900: "#064E3B",
+          950: "#022C22",
         },
       },
-      backgroundImage: {
-        "gradient-sports": "linear-gradient(to right, #10b981, #059669)",
-        "gradient-sports-light": "linear-gradient(to right, #059669, #10b981)",
-        "gradient-coral": "linear-gradient(to right, #10b981, #059669)",
-        "gradient-coral-hover": "linear-gradient(to right, #059669, #047857)",
-        "gradient-emerald": "linear-gradient(to right, #059669, #10b981)",
+      boxShadow: {
+        card: "0 1px 2px rgba(16, 23, 20, 0.04), 0 1px 3px rgba(16, 23, 20, 0.06)",
+        overlay: "0 12px 40px rgba(16, 23, 20, 0.18)",
       },
     },
   },

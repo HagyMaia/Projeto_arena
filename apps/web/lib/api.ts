@@ -58,6 +58,10 @@ export interface Venue {
   cover_image_url?: string;
   logo_url?: string;
   timezone?: string;
+  phone?: string;
+  postal_code?: string;
+  amenities?: string | null;
+  cancellation_rules?: string | null;
   rating_average?: number;
   rating_count?: number;
   courts: Court[];
@@ -100,6 +104,12 @@ export interface ManagerSlot {
   booking_id?: string | null;
   customer_name?: string | null;
   customer_email?: string | null;
+  customer_phone?: string | null;
+  recurrence_id?: string | null;
+  slot_start?: string;
+  slot_finish?: string;
+  start_time?: string;
+  end_time?: string;
   booking_type?: string | null;
   payment_status?: string | null;
   is_paid?: boolean;
@@ -143,7 +153,7 @@ export interface AdminMetrics {
   active_subscriptions: number;
   monthly_recurring_revenue: number;
   churn_rate_percentage: number;
-  mrr_growth_percentage: number;
+  mrr_growth_percentage: number | null;
 }
 
 export interface AdminPlan {
@@ -264,6 +274,7 @@ export interface AdminVenue {
   is_active: boolean;
   is_published?: boolean;
   is_deleted?: boolean;
+  payment_connected?: boolean;
   owner_name?: string;
   owner_email?: string;
   owner_phone?: string;
@@ -324,9 +335,7 @@ export interface ArenaRequestCreatePayload {
   additional_notes?: string;
 }
 
-export interface ArenaRequestSubmitResponse {
-  request: ArenaRequestItem;
-  whatsapp_number: string;
+export interface ArenaRequestSubmitResponse extends ArenaRequestItem {
   whatsapp_message: string;
   whatsapp_url: string;
 }
@@ -347,7 +356,7 @@ export interface CreateVenueWithOwnerPayload {
   cover_image_url?: string;
   owner_name: string;
   owner_email: string;
-  owner_password: string;
+  owner_password?: string;
   owner_phone?: string;
   courts?: {
     name: string;
@@ -453,6 +462,8 @@ export interface CurrentManagerVenue {
   slug: string;
   description?: string;
   phone?: string;
+  whatsapp?: string;
+  timezone?: string;
   address_street: string;
   address_number: string;
   address_complement?: string;
@@ -566,6 +577,16 @@ export interface ManagerProfile {
   role: string;
 }
 
+/** Papéis com acesso ao painel operacional. */
+export function isStaffRole(role?: string | null): boolean {
+  return role === "SUPERADMIN" || role === "MANAGER" || role === "EMPLOYEE";
+}
+
+export function homeForRole(role?: string | null): string {
+  if (role === "SUPERADMIN") return "/admin";
+  return isStaffRole(role) ? "/manager" : "/player";
+}
+
 // Token helper
 export function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -643,19 +664,22 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   });
 
   if (!res.ok) {
-    let errorDetail = `Erro HTTP ${res.status}`;
+    let errorDetail = res.status >= 500 ? "Não foi possível concluir agora. Tente novamente em instantes." : "Não foi possível concluir a solicitação.";
     try {
       const errorJson = await res.json();
       if (typeof errorJson.detail === "string") {
         errorDetail = errorJson.detail;
       } else if (Array.isArray(errorJson.detail)) {
-        errorDetail = errorJson.detail.map((item: any) => item.msg || JSON.stringify(item)).join("; ");
+        const own = errorJson.detail.map((i: any) => String(i.msg || "")).filter((m: string) => m.startsWith("Value error, ")).map((m: string) => m.slice(13));
+        errorDetail = own.join(" ") || "Confira os dados informados e tente novamente.";
       } else if (typeof errorJson.message === "string") {
         errorDetail = errorJson.message;
       } else if (typeof errorJson.error === "string") {
         errorDetail = errorJson.error;
       }
     } catch {}
+    // Sessão expirada ou revogada: remove o token para que a tela peça novo login
+    if (res.status === 401 && token) clearStoredToken();
     const err: any = new Error(errorDetail);
     err.status = res.status;
     err.detail = errorDetail;
@@ -676,6 +700,8 @@ export interface CourtScheduleSlot {
   original_rate: number;
   badge?: string | null;
   has_discount: boolean;
+  is_past?: boolean;
+  is_blocked?: boolean;
 }
 
 export interface CourtSchedule {
@@ -703,6 +729,47 @@ export interface VenueScheduleResponse {
   rating_count: number;
   target_date: string;
   courts: CourtSchedule[];
+}
+
+export interface PublicPlan {
+  tier: string;
+  name: string;
+  description?: string | null;
+  monthly_price: number;
+  commission_percentage: number;
+  max_courts: number;
+  trial_days: number;
+  setup_fee: number;
+}
+
+export interface VenueBooking {
+  id: string;
+  code: string;
+  court_id: string;
+  court_name: string;
+  customer_name: string | null;
+  customer_contact: string | null;
+  start_time: string;
+  end_time: string;
+  sport_type: string | null;
+  booking_type: string;
+  recurrence_id: string | null;
+  status: string;
+  payment_status: string;
+  payment_method: string | null;
+  total_amount: number;
+  notes: string | null;
+}
+
+export interface VenueCustomer {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  origin: "COUNTER" | "ONLINE";
+  bookings_count: number;
+  paid_total: number;
+  last_booking: string;
 }
 
 // API Methods
@@ -783,7 +850,10 @@ export const api = {
   },
 
   async getBookingEmailPreview(bookingId: string): Promise<string> {
-    const res = await fetch(`${API_BASE_URL}/bookings/${bookingId}/email-preview`);
+    const token = getStoredToken();
+    const res = await fetch(`${API_BASE_URL}/bookings/${bookingId}/email-preview`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
     if (!res.ok) throw new Error("Falha ao carregar preview do e-mail");
     return res.text();
   },
@@ -794,6 +864,57 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email }),
     });
+  },
+
+  async resetPassword(token: string, password: string) {
+    return request<{ message: string }>("/auth/reset-password", { method: "POST", body: JSON.stringify({ token, password }) });
+  },
+
+  async register(payload: { email: string; password: string; full_name: string; phone?: string }) {
+    return request<User>("/auth/register", { method: "POST", body: JSON.stringify({ ...payload, role: "PLAYER" }) });
+  },
+
+  async getPublicPlans(): Promise<PublicPlan[]> {
+    return request<PublicPlan[]>("/venues/platform/plans");
+  },
+
+  async getVenuePaymentOptions(venueId: string): Promise<{ pix: boolean; card: boolean; public_key: string | null }> {
+    return request(`/payments/venues/${venueId}/options`);
+  },
+
+  // Operação da arena
+  async getVenueBookings(params: { venue_id?: string; start_date?: string; end_date?: string; status?: string; q?: string; recurring?: boolean; limit?: number; offset?: number }): Promise<{ total: number; items: VenueBooking[] }> {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => v !== undefined && v !== "" && qs.set(k, String(v)));
+    return request(`/manager/bookings?${qs}`);
+  },
+
+  async getVenueCustomers(venueId?: string): Promise<VenueCustomer[]> {
+    return request(`/manager/customers${venueId ? `?venue_id=${venueId}` : ""}`);
+  },
+
+  async createCounterBooking(payload: { court_id: string; start_time: string; end_time: string; customer_name: string; customer_phone?: string; payment_method: string; is_paid: boolean; notes?: string }): Promise<Booking> {
+    return request("/bookings", { method: "POST", body: JSON.stringify({ ...payload, booking_type: "BALCAO_SINGLE" }) });
+  },
+
+  async createCourtBlock(venueId: string, courtId: string, payload: { start_time: string; end_time: string; reason?: string }): Promise<{ id: string }> {
+    return request(`/manager/venues/${venueId}/courts/${courtId}/blocks`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async deleteCourtBlock(venueId: string, courtId: string, blockId: string): Promise<unknown> {
+    return request(`/manager/venues/${venueId}/courts/${courtId}/blocks/${blockId}`, { method: "DELETE" });
+  },
+
+  async recordBookingPayment(bookingId: string, method: string): Promise<unknown> {
+    return request(`/manager/bookings/${bookingId}/record-payment`, { method: "POST", body: JSON.stringify({ payment_method: method }) });
+  },
+
+  async createRecurringBookings(payload: { court_id: string; start_time: string; end_time: string; weeks: number; customer_name: string; customer_phone?: string; notes?: string }): Promise<{ recurrence_id: string; created: number; amount_per_booking: number }> {
+    return request("/manager/recurring-bookings", { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async cancelRecurringBookings(recurrenceId: string): Promise<{ success: boolean; cancelled: number }> {
+    return request(`/manager/recurring-bookings/${recurrenceId}/cancel`, { method: "POST" });
   },
 
   async getCourtSlots(courtId: string, dateStr?: string): Promise<SlotAvailability[]> {
@@ -807,7 +928,7 @@ export const api = {
     court_id: string;
     start_time: string;
     end_time: string;
-    reason?: string;
+    message?: string;
     is_own_hold?: boolean;
   }> {
     return request<{
@@ -815,7 +936,7 @@ export const api = {
       court_id: string;
       start_time: string;
       end_time: string;
-      reason?: string;
+      message?: string;
       is_own_hold?: boolean;
     }>("/bookings/check-availability", {
       method: "POST",
@@ -1022,6 +1143,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     });
+  },
+
+  async getFinancialAudit(limit = 100): Promise<{ id: string; event_type: string; status: string; detail: string | null; booking_id: string | null; created_at: string }[]> {
+    return request(`/admin/audit?limit=${limit}`);
   },
 
   // Arena Requests (Público e Super Admin)
@@ -1442,6 +1567,7 @@ export interface ManagerAnalyticsResponse {
   venue_id: string;
   venue_name: string;
   environment: "LIVE" | "SANDBOX" | string;
+  includes_test_payments?: boolean;
   timezone: string;
   kpis: ManagerAnalyticsKPIs;
   charts: ManagerAnalyticsCharts;
