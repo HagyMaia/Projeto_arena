@@ -11,7 +11,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, text
 
-from app.core.config import Settings
+from app.core.config import Settings, settings
 from app.core.database import AsyncSessionLocal, engine
 from app.core.security import create_access_token, verify_password
 from app.main import app
@@ -576,3 +576,27 @@ async def test_public_payment_options_hide_card_until_enabled():
         assert (await c.get(f"{API}/payments/venues/{arena.venue.id}/options")).json() == {"pix": True, "card": False, "public_key": None}
         plans = (await c.get(f"{API}/venues/platform/plans")).json()
     assert {"START", "PRO", "FLEX"} <= {p["tier"] for p in plans}
+
+
+async def test_physical_purge_is_blocked_outside_development(monkeypatch):
+    arena, admin = await make_arena(), await make_user("SUPERADMIN")
+    s, e = slot(arena.venue)
+    async with client() as c:
+        await c.post(f"{API}/bookings", headers=auth(arena.owner), json=body(arena.court, s, e, booking_type="BALCAO_SINGLE", customer_name="Real"))
+        monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+        for path in ("/admin/purge-all-test-bookings", f"/admin/venues/{arena.venue.id}/purge-test-bookings"):
+            assert (await c.post(API + path, headers=auth(admin))).status_code == 403
+        monkeypatch.setattr(settings, "ENVIRONMENT", "testing")
+        assert (await c.get(f"{API}/manager/bookings", headers=auth(arena.owner))).json()["total"] == 1
+        venue = next(v for v in (await c.get(f"{API}/admin/venues", headers=auth(admin))).json() if v["id"] == arena.venue.id)
+        assert venue["payment_connected"] is True
+        assert (await c.get(f"{API}/admin/audit", headers=auth(arena.owner))).status_code == 403
+        assert (await c.get(f"{API}/admin/audit", headers=auth(admin))).status_code == 200
+
+
+async def test_arena_request_without_document_is_accepted():
+    data = {"arena_name": "Arena Nova", "responsible_name": "Pessoa", "whatsapp": "92999990000", "email": "nova@test.com", "city": "Manaus", "state": "AM", "court_count": 1, "sports_modalities": ["FUTEVOLEI"]}
+    async with client() as c:
+        r = await c.post(f"{API}/arena-requests", json=data)
+    assert r.status_code == 201
+    assert r.json()["request_number"].startswith("REQ-") and r.json()["whatsapp_url"].startswith("https://wa.me/")

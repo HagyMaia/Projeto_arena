@@ -743,7 +743,7 @@ async def record_operator_payment(
             payment_method=data.payment_method,
             status="PAID",
             paid_at=now,
-            payer_name=booking.user.full_name if booking.user else "Cliente Balcão"
+            payer_name=booking.customer_name or (booking.user.full_name if booking.user else "Cliente Balcão")
         )
         db.add(payment)
 

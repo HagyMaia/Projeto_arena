@@ -286,6 +286,27 @@ async def update_subscription_contract(
     }
 
 
+@router.get("/audit")
+async def list_financial_audit(
+    limit: int = Query(100, ge=1, le=300),
+    payload: dict = Depends(require_roles("SUPERADMIN")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Eventos financeiros recentes. Payloads brutos de webhook não são expostos, pois podem conter dados pessoais."""
+    rows = await db.execute(select(PaymentEventLog).order_by(PaymentEventLog.created_at.desc()).limit(limit))
+    return [
+        {
+            "id": e.id,
+            "event_type": e.event_type,
+            "status": e.status,
+            "detail": None if (e.payload or "").lstrip().startswith(("{", "[")) else (e.payload or None),
+            "booking_id": e.booking_id,
+            "created_at": e.created_at,
+        }
+        for e in rows.scalars()
+    ]
+
+
 @router.get("/venues")
 async def list_admin_venues(
     payload: dict = Depends(require_roles("SUPERADMIN")),
@@ -298,7 +319,8 @@ async def list_admin_venues(
     query = select(Venue).options(
         selectinload(Venue.organization).selectinload(Organization.members).selectinload(OrganizationMember.user),
         selectinload(Venue.organization).selectinload(Organization.subscription).selectinload(Subscription.plan),
-        selectinload(Venue.courts).selectinload(Court.images)
+        selectinload(Venue.courts).selectinload(Court.images),
+        selectinload(Venue.payment_account),
     ).order_by(Venue.created_at.desc())
 
     result = await db.execute(query)
@@ -318,8 +340,8 @@ async def list_admin_venues(
                     owner_phone = m.user.phone
                     break
 
-        sub_plan = "Professional"
-        sub_status = "ACTIVE"
+        sub_plan = None
+        sub_status = None
         if v.organization and v.organization.subscription:
             sub = v.organization.subscription
             sub_status = sub.status
@@ -354,6 +376,9 @@ async def list_admin_venues(
             "organization_id": v.organization_id,
             "name": v.name,
             "slug": v.slug,
+            "payment_connected": bool(
+                v.payment_account and v.payment_account.status == "CONNECTED" and v.payment_account.encrypted_access_token
+            ),
             "description": v.description,
             "phone": v.phone,
             "address_street": v.address_street,
@@ -659,7 +684,13 @@ async def delete_venue_logical(
     }
 
 
-@router.post("/venues/{venue_id}/purge-test-bookings")
+def forbid_physical_purge() -> None:
+    """Estas rotinas apagam reservas e pagamentos sem distinguir teste de real: nunca em produção."""
+    if settings.ENVIRONMENT not in ("development", "testing"):
+        raise HTTPException(403, "Exclusão física de reservas e pagamentos não é permitida neste ambiente. Use o arquivamento.")
+
+
+@router.post("/venues/{venue_id}/purge-test-bookings", dependencies=[Depends(forbid_physical_purge)])
 async def purge_venue_test_bookings(
     venue_id: str,
     payload: dict = Depends(require_roles("SUPERADMIN")),
@@ -716,7 +747,7 @@ async def purge_venue_test_bookings(
     }
 
 
-@router.post("/purge-all-test-bookings")
+@router.post("/purge-all-test-bookings", dependencies=[Depends(forbid_physical_purge)])
 async def purge_all_test_bookings(
     payload: dict = Depends(require_roles("SUPERADMIN")),
     db: AsyncSession = Depends(get_db)

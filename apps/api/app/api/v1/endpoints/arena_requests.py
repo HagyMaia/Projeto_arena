@@ -154,7 +154,7 @@ async def submit_arena_request(
         email=data.email.strip().lower(),
         whatsapp=re.sub(r"[^\d+]", "", data.whatsapp.strip()),
         document_type=data.document_type.upper().strip() if data.document_type else "CNPJ",
-        document_number=re.sub(r"[^\d]", "", data.document_number.strip()) if data.document_number else None,
+        document_number=re.sub(r"[^\d]", "", data.document_number) if data.document_number else "",
         arena_name=data.arena_name.strip(),
         description=data.description.strip() if data.description else None,
         postal_code=data.postal_code.strip() if data.postal_code else None,
