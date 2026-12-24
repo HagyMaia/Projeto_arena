@@ -23,7 +23,7 @@ from app.models.payment import Payment, PaymentEventLog, VenuePaymentAccount
 from app.models.user import User
 from app.models.venue import Court, Venue
 from app.services.booking_service import acquire_court_advisory_lock, create_booking_with_lock, expire_unpaid_bookings
-from app.services.email_service import send_booking_confirmation_email
+from app.services.email_service import notify_booking_change, send_booking_confirmation_email
 from app.services.mercadopago_service import (
     MercadoPagoService,
     decrypt_token,
@@ -1075,6 +1075,8 @@ async def refund_booking_payment(
     )
     db.add(log)
     await db.commit()
+    await db.refresh(booking)
+    await notify_booking_change(db, booking, "Reembolso realizado", "O valor pago foi devolvido pelo Mercado Pago. O prazo para aparecer depende do seu banco.")
 
     return {
         "success": True,

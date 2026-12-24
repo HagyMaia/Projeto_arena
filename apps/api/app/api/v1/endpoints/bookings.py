@@ -21,6 +21,7 @@ from app.services.mercadopago_service import MercadoPagoService, decrypt_token
 from app.services.venue_time import venue_now_wall
 from app.services.email_service import (
     generate_booking_confirmation_html,
+    notify_booking_change,
     send_booking_confirmation_email,
 )
 
@@ -361,9 +362,14 @@ async def cancel_booking(
             status="PENDING"
         ))
 
+    was_paid = bool(payment and payment.status == "PAID")
     booking.status = "CANCELLED"
     await db.commit()
     await db.refresh(booking)
+    await notify_booking_change(
+        db, booking, "Reserva cancelada",
+        "O pagamento foi recebido e o reembolso está em análise pela arena." if was_paid else "Nenhuma cobrança será feita.",
+    )
     return booking
 
 

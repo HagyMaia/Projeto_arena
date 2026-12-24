@@ -325,3 +325,26 @@ async def send_html_email(to_email: str, subject: str, html_content: str) -> boo
     except Exception as exc:
         logger.warning("Falha no envio de e-mail: %s", type(exc).__name__)
         return False
+
+
+async def notify_booking_change(db, booking, title: str, message: str) -> bool:
+    """Avisa o atleta sobre cancelamento ou reembolso. Reserva de balcão não tem e-mail do cliente."""
+    if booking.customer_name or not smtp_configured():
+        return False
+    from html import escape
+    from sqlalchemy import select
+    from app.models.user import User
+    from app.models.venue import Court, Venue
+    row = (await db.execute(
+        select(User.email, User.full_name, Venue.name, Court.name).select_from(Court).join(Venue, Venue.id == Court.venue_id)
+        .join(User, User.id == booking.user_id).where(Court.id == booking.court_id)
+    )).first()
+    if not row:
+        return False
+    email, name, venue, court = row
+    when = f"{booking.start_time:%d/%m/%Y}, {booking.start_time:%H:%M} às {booking.end_time:%H:%M}"
+    return await send_html_email(
+        email, f"{title} - AG-{booking.id[:8].upper()}",
+        f"<h2>{escape(title)}</h2><p>Olá, {escape(name)}.</p><p>{escape(venue)}, {escape(court)}<br>{when}</p><p>{escape(message)}</p>"
+        f'<p><a href="{settings.PUBLIC_BASE_URL}/player">Ver minhas reservas</a></p>',
+    )

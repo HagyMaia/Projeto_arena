@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, LifeBuoy, Mail, Printer, WifiOff } from "lucide-react";
+import { Profile } from "@/components/Profile";
 import { Voucher } from "@/components/Voucher";
 import { Badge, EmptyState, Modal, Notice, Skeleton } from "@/components/ui";
 import { api, Booking, getStoredUser, User } from "@/lib/api";
@@ -83,12 +84,7 @@ export default function PlayerPage() {
         ) : !bookings || !me ? (
           [0, 1].map((i) => <Skeleton key={i} className="h-28" />)
         ) : tab === "profile" ? (
-          <div className="card p-6">
-            <dl className="grid gap-5 text-sm sm:grid-cols-2">
-              {[["Nome", me.full_name], ["E-mail", me.email], ["Telefone", me.phone || "Não informado"]].map(([k, v]) => <div key={k}><dt className="muted">{k}</dt><dd className="mt-0.5 break-words font-medium">{v}</dd></div>)}
-            </dl>
-            <a href={getOfficialSupportWhatsAppUrl("Olá, preciso atualizar meus dados no ArenaGo.")} target="_blank" rel="noopener noreferrer" className="btn-secondary mt-6"><LifeBuoy className="h-4 w-4" /> Pedir alteração ao suporte</a>
-          </div>
+          <Profile me={me} onSaved={setMe} />
         ) : list.length === 0 ? (
           <div className="card"><EmptyState icon={CalendarDays} title={tab === "upcoming" ? "Você não tem reservas futuras" : "Seu histórico está vazio"} action={<Link href="/" className="btn-primary">Buscar arenas</Link>} /></div>
         ) : (

@@ -73,6 +73,7 @@ async def login(
     token = create_access_token(
         subject=user.id,
         role=user.role,
+        password_hash=user.hashed_password,
         expires_delta=access_token_expires
     )
 
@@ -98,6 +99,52 @@ async def get_me(
     if not user:
         raise HTTPException(status_code=404, detail="Usuário não encontrado.")
     return user
+
+
+class ProfileUpdate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=255)
+    phone: Optional[str] = Field(None, max_length=30)
+
+
+@router.put("/me", response_model=UserResponse)
+async def update_me(
+    data: ProfileUpdate,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """O próprio usuário altera nome e telefone. E-mail e papel não mudam por aqui."""
+    name, digits = data.full_name.strip(), "".join(c for c in data.phone or "" if c.isdigit())
+    if len(name) < 2:
+        raise HTTPException(status_code=422, detail="Informe seu nome.")
+    if digits and not 10 <= len(digits) <= 13:
+        raise HTTPException(status_code=422, detail="Informe o telefone com DDD.")
+    user = await db.get(User, payload["sub"])
+    user.full_name, user.phone = name, (data.phone or "").strip() or None
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=72)
+
+
+@router.post("/change-password", dependencies=[Depends(rate_limit("change-password", 10, 900))])
+async def change_password(
+    data: PasswordChange,
+    payload: dict = Depends(get_current_user_payload),
+    db: AsyncSession = Depends(get_db)
+):
+    """Encerra as outras sessões e devolve um novo token para a atual."""
+    user = await db.get(User, payload["sub"])
+    if not verify_password(data.current_password, user.hashed_password):
+        raise HTTPException(status_code=400, detail="A senha atual não confere.")
+    if data.new_password in PUBLIC_PASSWORDS:
+        raise HTTPException(status_code=422, detail="Escolha outra senha.")
+    user.hashed_password = get_password_hash(data.new_password)
+    await db.commit()
+    return {"access_token": create_access_token(subject=user.id, role=user.role, password_hash=user.hashed_password)}
 
 
 class GoogleLoginRequest(BaseModel):
@@ -301,6 +348,7 @@ async def google_login(payload: GoogleLoginRequest, db: AsyncSession = Depends(g
     token = create_access_token(
         subject=user.id,
         role=user.role,
+        password_hash=user.hashed_password,
         expires_delta=access_token_expires
     )
     return {

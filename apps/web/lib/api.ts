@@ -8,6 +8,13 @@ export interface User {
   role: "SUPERADMIN" | "MANAGER" | "EMPLOYEE" | "PLAYER";
 }
 
+export interface VenueClosure {
+  start_date: string;
+  end_date: string;
+  reason: string;
+  courts: number;
+}
+
 export interface CourtImageItem {
   id: string;
   court_id: string;
@@ -798,6 +805,15 @@ export const api = {
     return data;
   },
 
+  async updateMe(payload: { full_name: string; phone: string }): Promise<User> {
+    return request<User>("/auth/me", { method: "PUT", body: JSON.stringify(payload) });
+  },
+
+  async changePassword(current_password: string, new_password: string): Promise<void> {
+    const { access_token } = await request<{ access_token: string }>("/auth/change-password", { method: "POST", body: JSON.stringify({ current_password, new_password }) });
+    setStoredToken(access_token);
+  },
+
   async getMe(): Promise<User> {
     return request<User>("/auth/me");
   },
@@ -899,6 +915,18 @@ export const api = {
 
   async createCourtBlock(venueId: string, courtId: string, payload: { start_time: string; end_time: string; reason?: string }): Promise<{ id: string }> {
     return request(`/manager/venues/${venueId}/courts/${courtId}/blocks`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async getClosures(venueId: string): Promise<VenueClosure[]> {
+    return request(`/manager/venues/${venueId}/closures`);
+  },
+
+  async createClosure(venueId: string, payload: Omit<VenueClosure, "courts">): Promise<{ courts: number }> {
+    return request(`/manager/venues/${venueId}/closures`, { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  async deleteClosure(venueId: string, c: VenueClosure): Promise<unknown> {
+    return request(`/manager/venues/${venueId}/closures?start_date=${c.start_date}&end_date=${c.end_date}`, { method: "DELETE" });
   },
 
   async deleteCourtBlock(venueId: string, courtId: string, blockId: string): Promise<unknown> {

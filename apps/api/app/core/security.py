@@ -1,3 +1,4 @@
+import hashlib
 import bcrypt
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Union
@@ -27,20 +28,29 @@ def get_password_hash(password: str) -> str:
     return bcrypt.hashpw(pwd_bytes, salt).decode("utf-8")
 
 
-def create_access_token(subject: Union[str, Any], role: str, expires_delta: Optional[timedelta] = None) -> str:
+def password_version(password_hash: str) -> str:
+    """Vai no token: trocar a senha encerra as sessões abertas com a anterior."""
+    return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:16]
+
+
+def create_access_token(
+    subject: Union[str, Any], role: str, expires_delta: Optional[timedelta] = None, password_hash: Optional[str] = None
+) -> str:
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     
     to_encode = {"exp": expire, "sub": str(subject), "role": role}
+    if password_hash:
+        to_encode["pv"] = password_version(password_hash)
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
 
 
 async def _load_active_identity(db: AsyncSession, user_id: str) -> Optional[tuple]:
     from app.models.user import User
-    row = (await db.execute(select(User.role, User.is_active).where(User.id == user_id))).first()
+    row = (await db.execute(select(User.role, User.is_active, User.hashed_password).where(User.id == user_id))).first()
     return row if row and row.is_active else None
 
 
@@ -65,7 +75,7 @@ async def get_current_user_payload(
     except JWTError:
         raise credentials_exception
     identity = await _load_active_identity(db, user_id)
-    if identity is None:
+    if identity is None or ("pv" in payload and payload["pv"] != password_version(identity.hashed_password)):
         raise credentials_exception
     return {**payload, "role": identity.role}
 

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CalendarX, ChevronLeft, ChevronRight, Lock, Repeat } from "lucide-react";
 import { BookingDetail, BookingDialog, NewBookingDialog, SlotTarget } from "@/components/manager/BookingDialogs";
+import { Closures } from "@/components/manager/Closures";
 import { EmptyState, Notice, Skeleton } from "@/components/ui";
 import { api, ManagerCourtTimeline, ManagerSlot } from "@/lib/api";
 import { useLatest } from "@/lib/useLatest";
@@ -44,7 +45,7 @@ function SlotCell({ slot, onClick, past }: { slot: ManagerSlot; onClick: () => v
   );
 }
 
-export function Agenda({ venueId, timezone, notify, onChange }: { venueId: string; timezone?: string; notify: (t: "success" | "error", m: string) => void; onChange?: () => void }) {
+export function Agenda({ venueId, timezone, notify, onChange, canClose }: { venueId: string; timezone?: string; notify: (t: "success" | "error", m: string) => void; onChange?: () => void; canClose?: boolean }) {
   const [view, setView] = useState<"day" | "week">("day");
   const [date, setDate] = useState(() => todayIn(timezone));
   const [court, setCourt] = useState("");
@@ -110,6 +111,7 @@ export function Agenda({ venueId, timezone, notify, onChange }: { venueId: strin
     load();
     onChange?.();
   };
+  const [closing, setClosing] = useState(false);
   const step = view === "day" ? 1 : 7;
 
   return (
@@ -122,6 +124,7 @@ export function Agenda({ venueId, timezone, notify, onChange }: { venueId: strin
         </div>
         <button className="btn-secondary" onClick={() => setDate(todayIn(timezone))}>Hoje</button>
         {([["day", "Dia"], ["week", "Semana"]] as const).map(([id, l]) => <button key={id} aria-pressed={view === id} onClick={() => setView(id)} className={cn("chip", view === id && "chip-active")}>{l}</button>)}
+        {canClose && <button className="btn-secondary" onClick={() => setClosing(true)}>Fechar datas</button>}
         {courts.length > 1 && (
           <select aria-label="Quadra" value={view === "week" ? weekCourt?.court_id : court} onChange={(e) => setCourt(e.target.value)} className="field !w-auto max-w-full sm:ml-auto">
             {view === "day" && <option value="">Todas as quadras</option>}
@@ -159,6 +162,7 @@ export function Agenda({ venueId, timezone, notify, onChange }: { venueId: strin
           </table>
         </div>
       )}
+      {closing && <Closures venueId={venueId} onClose={() => setClosing(false)} onChange={load} />}
       <NewBookingDialog target={target} onClose={() => setTarget(null)} onDone={done} />
       <BookingDialog booking={booking} onClose={() => setBooking(null)} onDone={done} />
     </div>

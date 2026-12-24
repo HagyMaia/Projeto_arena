@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -671,6 +671,97 @@ async def delete_court_block(
     await db.delete(block)
     await db.commit()
     return {"success": True, "message": "Bloqueio removido com sucesso. Horário liberado para reservas."}
+
+
+class ClosureCreate(BaseModel):
+    start_date: date
+    end_date: date
+    reason: str = Field(min_length=2, max_length=120)
+
+
+def _closure_window(start: date, end: date) -> tuple[datetime, datetime]:
+    """Das 5h do primeiro dia às 5h seguintes ao último: a madrugada pertence ao dia anterior da agenda."""
+    return (
+        datetime.combine(start, time(5), tzinfo=timezone.utc),
+        datetime.combine(end + timedelta(days=1), time(5), tzinfo=timezone.utc),
+    )
+
+
+async def _venue_blocks(db: AsyncSession, venue_id: str, *where):
+    rows = await db.execute(
+        select(CourtBlock, Court.name).join(Court, Court.id == CourtBlock.court_id)
+        .where(Court.venue_id == venue_id, *where).order_by(CourtBlock.start_time)
+    )
+    return rows.all()
+
+
+@router.get("/venues/{venue_id}/closures")
+async def list_closures(
+    venue_id: str,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN", "EMPLOYEE")),
+    db: AsyncSession = Depends(get_db)
+):
+    """Feriados e fechamentos futuros: bloqueios que começam e terminam às 5h, agrupados por período."""
+    await verify_venue_manager_access(venue_id, payload, db)
+    groups: dict = {}
+    for block, _ in await _venue_blocks(db, venue_id, CourtBlock.end_time > datetime.now(timezone.utc) - timedelta(hours=12)):
+        if block.start_time.hour == 5 and block.end_time.hour == 5 and block.start_time.minute == block.end_time.minute == 0:
+            key = (block.start_time.date(), block.end_time.date() - timedelta(days=1), block.reason)
+            groups[key] = groups.get(key, 0) + 1
+    return [{"start_date": s, "end_date": e, "reason": r, "courts": n} for (s, e, r), n in groups.items()]
+
+
+@router.post("/venues/{venue_id}/closures", status_code=status.HTTP_201_CREATED)
+async def create_closure(
+    venue_id: str,
+    data: ClosureCreate,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    """Fecha todas as quadras ativas no período. Não cancela reservas: se houver alguma, nada é gravado."""
+    await verify_venue_manager_access(venue_id, payload, db)
+    if data.end_date < data.start_date or (data.end_date - data.start_date).days > 30:
+        raise HTTPException(status_code=422, detail="Informe um período de até 31 dias.")
+    if data.end_date < datetime.now(timezone.utc).date() - timedelta(days=1):
+        raise HTTPException(status_code=422, detail="Escolha uma data futura.")
+    start, end = _closure_window(data.start_date, data.end_date)
+    courts = (await db.execute(select(Court).where(Court.venue_id == venue_id, Court.is_active.is_(True)).order_by(Court.id))).scalars().all()
+    if not courts:
+        raise HTTPException(status_code=409, detail="A arena não tem quadras ativas.")
+    for court in courts:
+        await acquire_court_advisory_lock(db, court.id)
+    ids = [c.id for c in courts]
+    booked = await db.scalar(select(func.count(Booking.id)).where(
+        Booking.court_id.in_(ids), Booking.start_time < end, Booking.end_time > start,
+        or_(Booking.status == "CONFIRMED", and_(Booking.status == "PENDING", or_(Booking.expires_at.is_(None), Booking.expires_at > datetime.now(timezone.utc)))),
+    ))
+    if booked:
+        raise HTTPException(status_code=409, detail=f"Há {booked} reserva(s) no período. Remarque ou cancele antes de fechar a arena.")
+    clash = await _venue_blocks(db, venue_id, Court.is_active.is_(True), CourtBlock.start_time < end, CourtBlock.end_time > start)
+    if clash:
+        raise HTTPException(status_code=409, detail=f"Já existe bloqueio no período em: {', '.join(sorted({name for _, name in clash}))}. Libere-o na agenda antes.")
+    db.add_all([CourtBlock(court_id=i, start_time=start, end_time=end, reason=data.reason.strip()) for i in ids])
+    await db.commit()
+    return {"courts": len(ids)}
+
+
+@router.delete("/venues/{venue_id}/closures")
+async def delete_closure(
+    venue_id: str,
+    start_date: date,
+    end_date: date,
+    payload: dict = Depends(require_roles("MANAGER", "SUPERADMIN")),
+    db: AsyncSession = Depends(get_db)
+):
+    await verify_venue_manager_access(venue_id, payload, db)
+    start, end = _closure_window(start_date, end_date)
+    blocks = await _venue_blocks(db, venue_id, CourtBlock.start_time == start, CourtBlock.end_time == end)
+    if not blocks:
+        raise HTTPException(status_code=404, detail="Fechamento não encontrado.")
+    for block, _ in blocks:
+        await db.delete(block)
+    await db.commit()
+    return {"courts": len(blocks)}
 
 
 class RecordPaymentRequest(BaseModel):

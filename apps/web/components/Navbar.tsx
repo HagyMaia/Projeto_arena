@@ -32,7 +32,7 @@ export default function Navbar() {
   const links = [
     { href: "/", label: "Arenas" },
     { href: "/player", label: "Minhas reservas" },
-    { href: "/sobre", label: "Para arenas" },
+    { href: "/sobre", label: "Conheça o ArenaGo" },
   ];
   const isActive = (href: string) => (href === "/" ? pathname === "/" || pathname.startsWith("/schedule") : pathname.startsWith(href));
   const logout = () => {
