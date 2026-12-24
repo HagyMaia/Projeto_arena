@@ -91,3 +91,7 @@ Antes e depois: [computador claro](references/v6/v6-desktop-claro.jpg), [computa
 | E2E | 12 de 12 |
 | Ensaio em servidor isolado: esquema da `main`, dump, SHA256, importação, `conferir` igual à origem, migrations 2x, rollback, implantação, rotina e restauração do backup | aprovado, dados sintéticos |
 | Mercado Pago real em Sandbox para mensalidade | pendente: falta o token de teste da conta ArenaGo |
+
+## Publicação (24/12/2026)
+
+V6 `545187e` no domínio oficial às 19:43 (Manaus), deploy `dpl_8AvgmWcKbRwYfHvQPoiyKzMwWDPj`. Pré-condições: Neon somente leitura, 0 tabelas graváveis pela aplicação e as mesmas 4 arenas publicadas nos dois lados. Depois: 11 de 11 verificações, proxy 403/200, login 200/401, webhook sem assinatura 401. Um cadastro sintético foi gravado e não apareceu no Neon. Sem pagamento de teste. SMTP pendente (503).

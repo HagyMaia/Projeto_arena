@@ -32,9 +32,9 @@ Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy asyn
 ## Limites
 
 - A VPS é compartilhada com o SR Logística: não toque em contêineres, redes, portas ou proxy dele. Nunca use `docker prune` nem publique a 5432.
-- O Preview da Vercel usa a API da Hostinger, com cópia de dados reais e Pix ativo em uma arena: teste só com GET, sem criar reserva.
-- Release da V6: branch `release/v6` (V6, planos, cobrança e guia do hotfix).
-- `API_ORIGIN` já existe em Production: publicar a V6 na `main` vira o tráfego para a Hostinger na hora.
+- **Produção é a V6 na Hostinger desde 24/12/2026.** O Neon está congelado como cópia histórica: nunca o descongele nem promova deploy anterior ao `dpl_8AvgmWcKbRwYfHvQPoiyKzMwWDPj`, que voltaria a ele. O Preview usa a mesma API de produção: teste só com GET.
+- Release da V6: branch `release/v6`. Enquanto a `main` tiver o código antigo, um push nela publicaria o site antigo.
+- Defeito em produção: corrija para frente ou use `arenago.sh voltar` na VPS. Deploy na Vercel: `--prod --skip-domain`, validar e só então promover.
 - Nunca use o banco de produção em testes nem execute cobrança ou estorno real.
 - Planos, taxas e políticas comerciais só mudam com aprovação do proprietário.
 - Cartão fica desligado (`CARD_PAYMENTS_ENABLED=false`) até homologar a tokenização oficial.
