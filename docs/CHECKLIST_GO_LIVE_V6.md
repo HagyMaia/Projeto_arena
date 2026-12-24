@@ -14,40 +14,30 @@ A ordem é obrigatória. Projeto Vercel: `projeto_arena`. Domínio, callbacks OA
 
 Reversão: voltar ao deploy feito no passo 1, já com as credenciais novas. Deploys anteriores à rotação deixam de funcionar.
 
-## 3. Preview com banco próprio
+## 3. Backend na Hostinger
 
-- [ ] Criar no Neon um projeto **vazio** para Preview. Uma branch da produção copiaria dados reais de clientes.
-- [ ] Cadastrar na Vercel, somente em **Preview**: `DATABASE_URL`, `SECRET_KEY` e `ENCRYPTION_KEY` próprias, `MERCADOPAGO_SANDBOX=true`.
-- [ ] Publicar o Preview e obter a aprovação visual.
-- [ ] Com autorização: homologar login com Google, Pix de teste, webhook e estorno em Sandbox.
+- [ ] Seguir [DEPLOY_HOSTINGER.md](DEPLOY_HOSTINGER.md): preparar o servidor, HTTPS e, só com autorização, migration e virada.
+- [ ] Manter o Neon intacto até a Hostinger operar sem problemas e haver backup fora da VPS.
 
-## 4. Banco de produção (só com autorização expressa)
+## 4. Preview
 
-- [ ] Backup no Neon, com abertura conferida.
-- [ ] Aplicar a migration 005 em uma branch desse backup e abrir a V6 contra ela.
-- [ ] Aplicar `migrations/005_counter_customers_and_recurrence.sql` em produção **antes** do deploy. A versão atual continua funcionando com as colunas novas.
-
-`migrations/homologar_005.sh` repete em PostgreSQL local: backup, restauração, migration, rollback e nova aplicação.
+- [ ] Para testar a API no Preview, use outra instância com banco sem dados reais e cadastre `API_ORIGIN` e `API_PROXY_SECRET` somente em Preview.
+- [ ] Aprovação visual. Com autorização: login com Google, Pix de teste, webhook e estorno em Sandbox.
 
 ## 5. Produção
 
-- [ ] Merge em `main` e deploy.
-- [ ] Conferir, nesta ordem: `/sobre`, `/`, login de cada perfil, painéis, agenda, reserva de balcão, `/api/v1/venues`.
-- [ ] Acompanhar SuperAdmin > Auditoria e os registros da Vercel por 48 horas.
+- [ ] Virada conforme o guia, merge em `main` e deploy.
+- [ ] Conferir, nesta ordem: `/sobre`, `/`, login de cada perfil, painéis, agenda, reserva de balcão, `/api/v1/health/ready`.
+- [ ] Acompanhar SuperAdmin > Auditoria e `docker logs arenago-api` por 48 horas.
 
-Reversão: voltar ao deploy do hotfix. A migration 005 só adiciona colunas e pode permanecer. O arquivo de rollback apaga nomes de clientes de balcão e vínculos de séries: exporte antes e use apenas se for indispensável.
+## Variáveis
 
-## Variáveis de Production
+| Onde | Variáveis |
+|---|---|
+| Hostinger, `api.env` | todas as do backend: ver `deploy/hostinger/api.env.example` |
+| Vercel, Production | `API_ORIGIN`, `API_PROXY_SECRET`, `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, `NEXT_PUBLIC_MERCADOPAGO_PUBLIC_KEY` |
 
-| Variável | Situação em 24/12/2026 | Efeito se faltar |
-|---|---|---|
-| `DATABASE_URL` | **ausente** | a API não inicia |
-| `SECRET_KEY`, 32 caracteres ou mais | **ausente** | a API não inicia |
-| `ENCRYPTION_KEY`, diferente da anterior | presente, manter | a API não inicia |
-| `MERCADOPAGO_*` | presentes | arenas não conectam e avisos de pagamento são recusados |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | ausentes | sem e-mail de confirmação, cancelamento e recuperação de senha |
-| `GOOGLE_CLIENT_ID` | ausente na API | sem login com Google |
-| `REDIS_URL` | ausente | limite de tentativas vale por instância, não global |
+As variáveis antigas do backend na Vercel só podem ser removidas depois que a reversão para o Neon deixar de ser necessária.
 
 ## Decisões do proprietário
 

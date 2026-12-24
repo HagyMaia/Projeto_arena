@@ -1,12 +1,16 @@
 from contextlib import asynccontextmanager
+import asyncio
 import logging
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 import app.models
+from sqlalchemy import select
+
 from app.api.v1.router import api_router
 from app.core.config import running_on_vercel, settings
 from app.core.database import AsyncSessionLocal, Base, engine
+from app.models.booking import Booking
 from app.services.seed_service import seed_initial_data, seed_platform_contacts, seed_venues_catalog
 
 logging.basicConfig(level=logging.INFO)
@@ -19,9 +23,7 @@ async def lifespan(app: FastAPI):
     logger.info("Inicializando ArenaGo API...")
 
     # Em ambiente de desenvolvimento local, garante tabelas e dados de teste.
-    # Em produção (Vercel Serverless), o banco Neon já está migrado e populado;
-    # pular dezenas de queries DDL remotas reduz o cold-start de 25s para <100ms,
-    # prevenindo o FUNCTION_INVOCATION_FAILED por timeout da Vercel.
+    # Em produção o esquema só muda por migration e a role da aplicação não tem permissão de DDL.
     if not settings.is_production and not running_on_vercel():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -72,7 +74,7 @@ async def lifespan(app: FastAPI):
             await seed_venues_catalog(session)
             await seed_platform_contacts(session)
     else:
-        logger.info("Produção serverless: inicialização imediata ativa.")
+        logger.info("Produção: esquema e dados não são alterados na inicialização.")
 
 
     yield
@@ -118,6 +120,21 @@ async def health_check():
         "slogan": settings.SLOGAN,
         "environment": settings.ENVIRONMENT
     }
+
+
+@app.get(f"{settings.API_V1_STR}/health/ready", tags=["Sistema"])
+async def readiness_check(response: Response):
+    """Pronta só quando o banco responde e tem o esquema desta versão (migration 005)."""
+    async def probe():
+        async with AsyncSessionLocal() as session:
+            await session.execute(select(Booking.recurrence_id).limit(1))
+    try:
+        await asyncio.wait_for(probe(), timeout=5)
+    except Exception as exc:
+        logger.error("Banco indisponível ou esquema desatualizado: %s", type(exc).__name__)
+        response.status_code = 503
+        return {"status": "unavailable"}
+    return {"status": "ready"}
 
 
 if __name__ == "__main__":

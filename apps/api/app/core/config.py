@@ -19,6 +19,12 @@ def get_default_environment() -> str:
     return os.getenv("ENVIRONMENT") or ("production" if running_on_vercel() else "development")
 
 
+def default_secret_key() -> str:
+    """Chave aleatória só em desenvolvimento. Em produção a ausência fica vazia e a API não sobe."""
+    production = running_on_vercel() or get_default_environment().lower() in ("production", "prod", "staging")
+    return "" if production else secrets.token_urlsafe(48)
+
+
 def get_default_database_url() -> str:
     """
     Resolve a URL do banco exclusivamente por variáveis de ambiente.
@@ -46,11 +52,11 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = get_default_environment()
 
-    SECRET_KEY: str = os.getenv("SECRET_KEY") or ("" if running_on_vercel() else secrets.token_urlsafe(48))
+    SECRET_KEY: str = os.getenv("SECRET_KEY") or default_secret_key()
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 horas
 
-    # Conexão Banco: Neon PostgreSQL (asyncpg) ou SQLite (aiosqlite)
+    # Conexão Banco: PostgreSQL (asyncpg) ou SQLite (aiosqlite)
     DATABASE_URL: str = get_default_database_url()
     TEST_DATABASE_URL: str = os.getenv("TEST_DATABASE_URL", "")
 
@@ -101,6 +107,9 @@ class Settings(BaseSettings):
     PAYMENTS_SUSPENDED: bool = os.getenv("PAYMENTS_SUSPENDED", "false").lower() in ("true", "1", "yes")
     ENCRYPTION_KEY: str = os.getenv("ENCRYPTION_KEY", "")
     PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "https://projetoarena.vercel.app").rstrip("/")
+
+    # Segredo compartilhado com o middleware do frontend: só com ele o IP informado é aceito.
+    API_PROXY_SECRET: str = os.getenv("API_PROXY_SECRET", "")
 
     @property
     def is_production(self) -> bool:

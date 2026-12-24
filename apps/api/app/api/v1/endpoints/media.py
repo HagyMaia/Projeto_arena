@@ -107,6 +107,9 @@ async def upload_media_asset(
     # Otimizar e converter para WebP via Pillow
     try:
         image = Image.open(io.BytesIO(contents))
+        # Arquivo pequeno pode abrir em centenas de megabytes: barra antes de descompactar
+        if image.width * image.height > 40_000_000:
+            raise ValueError("a imagem excede 40 megapixels")
         # Preserva transparência para PNGs/WebP ou converte para RGB se necessário
         if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
             # WebP suporta RGBA nativamente

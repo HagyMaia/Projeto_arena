@@ -703,3 +703,28 @@ async def test_logo_cover_and_court_images_persist_and_are_isolated():
         assert (await c.delete(f"{images}/{second}", headers=auth(arena.owner))).status_code == 200
         left = (await c.get(images)).json()
         assert len(left) == 1 and left[0]["is_primary"]
+
+
+async def test_readiness_and_client_ip_behind_proxy(monkeypatch):
+    from starlette.requests import Request
+    from app.core.config import default_secret_key, settings
+    from app.core.rate_limit import client_ip
+
+    async with client() as c:
+        ready = await c.get(f"{API}/health/ready")
+    assert ready.status_code == 200 and ready.json() == {"status": "ready"}
+
+    def ip(**headers):
+        raw = [(k.replace("_", "-").encode(), v.encode()) for k, v in headers.items()]
+        return client_ip(Request({"type": "http", "headers": raw, "client": ("10.0.0.1", 1)}))
+
+    monkeypatch.setattr(settings, "API_PROXY_SECRET", "s" * 32)
+    spoof = dict(x_real_ip="76.76.21.21", x_arenago_client_ip="200.1.1.1")
+    assert ip(**spoof) == "76.76.21.21"
+    assert ip(**spoof, x_arenago_proxy="errado") == "76.76.21.21"
+    assert ip(**spoof, x_arenago_proxy="s" * 32) == "200.1.1.1"
+    monkeypatch.setattr(settings, "API_PROXY_SECRET", "")
+    assert ip(**spoof, x_arenago_proxy="") == "76.76.21.21"
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    assert default_secret_key() == ""

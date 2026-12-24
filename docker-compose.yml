@@ -39,6 +39,7 @@ services:
       context: ./apps/api
       dockerfile: Dockerfile
     container_name: arenago-api
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     restart: always
     environment:
       DATABASE_URL: postgresql+asyncpg://arenago_user:arenago_secret_password@postgres:5432/arenago_db

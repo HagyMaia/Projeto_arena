@@ -15,7 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.rate_limit import rate_limit
+from app.core.rate_limit import client_ip, rate_limit
 from app.core.security import get_current_user_payload, require_roles
 from app.models.booking import Booking
 from app.models.organization import OrganizationMember
@@ -620,7 +620,7 @@ async def mercadopago_webhook(
         event_type="WEBHOOK_RECEIVED",
         payload=json.dumps({"body": payload, "params": query_params}),
         status="SUCCESS",
-        ip_address=request.client.host if request.client else None
+        ip_address=client_ip(request)
     )
     db.add(event_log)
     await db.commit()

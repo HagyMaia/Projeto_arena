@@ -2,6 +2,7 @@
 Limitação de taxa por IP. Usa Redis quando disponível (contagem global) e cai para memória do
 processo. Em serverless sem Redis o limite vale por instância: reduz abuso, não o elimina.
 """
+import hmac
 import time
 from collections import defaultdict, deque
 from typing import Deque, Dict
@@ -15,7 +16,13 @@ _hits: Dict[str, Deque[float]] = defaultdict(deque)
 
 
 def client_ip(request: Request) -> str:
-    # A Vercel sobrescreve x-real-ip; x-forwarded-for é enviado pelo cliente e não é confiável.
+    # Requisições vindas do frontend chegam com o IP da Vercel; o real só vale acompanhado do segredo.
+    secret, sent = settings.API_PROXY_SECRET, request.headers.get("x-arenago-proxy", "")
+    if secret and hmac.compare_digest(sent.encode(), secret.encode()):
+        forwarded = request.headers.get("x-arenago-client-ip")
+        if forwarded:
+            return forwarded[:45]
+    # x-real-ip é sobrescrito pelo proxy (Vercel ou Nginx); x-forwarded-for vem do cliente e não é confiável.
     return request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
 
 

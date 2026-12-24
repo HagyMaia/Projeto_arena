@@ -6,8 +6,8 @@ Executada em 24/12/2026, em ambiente local, com bancos descartáveis.
 
 | Verificação | Resultado |
 |---|---|
-| API em SQLite | 113 aprovados, 6 ignorados (exigem PostgreSQL) |
-| API em PostgreSQL 16 | 119 aprovados, incluindo concorrência, restrição GiST, travas e isolamento entre arenas |
+| API em SQLite | 114 aprovados, 6 ignorados (exigem PostgreSQL) |
+| API em PostgreSQL 18 | 120 aprovados, incluindo concorrência, restrição GiST, travas e isolamento entre arenas |
 | Hotfix isolado | 76 aprovados em SQLite e 76 em PostgreSQL 16; build aprovado |
 | Backup, migration 005 e rollback | aprovados em PostgreSQL 16 com `migrations/homologar_005.sh`: 17 tabelas idênticas após restaurar e após reverter |
 | TypeScript | sem erros |
@@ -16,6 +16,22 @@ Executada em 24/12/2026, em ambiente local, com bancos descartáveis.
 | E2E de jornadas críticas | 10 de 10 |
 | Páginas públicas em 320, 375, 768, 1024, 1440 e 1920 px | 54 combinações, sem estouro lateral |
 | Módulos do gestor em 320 px | 12 módulos, sem estouro lateral |
+
+## Implantação na Hostinger (simulada em Docker local)
+
+PostgreSQL 18 como `arenago-db`, rede interna e um contêiner vizinho. Nenhum acesso à VPS real.
+
+| Cenário | Resultado |
+|---|---|
+| Primeira execução para antes de subir a API, com pendências listadas | aprovado |
+| Migration sem `--autorizado` | recusada |
+| Migration 005, repetição, rollback e restrição de sobreposição | aprovado |
+| Role `arenago_app` lê e grava, não cria tabela | aprovado |
+| Versão com defeito volta sozinha à anterior; `voltar` manual | aprovado |
+| Backup restaurado; importação preserva o banco anterior | aprovado |
+| Porta ocupada por outro sistema | recusada, vizinho intacto |
+| Proxy: limite por IP real e IP falsificado ignorado | aprovado |
+| E2E pelo proxy com a imagem de produção | 10 de 10 |
 
 ## Jornadas E2E
 

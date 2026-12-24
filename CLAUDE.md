@@ -1,6 +1,6 @@
 # ArenaGo
 
-Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy async), `apps/web` (Next.js 15, Tailwind), `migrations/*.sql`, deploy na Vercel por `vercel.json`.
+Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy async), `apps/web` (Next.js 15, Tailwind), `migrations/*.sql`, frontend na Vercel por `vercel.json`, API na VPS Hostinger por `deploy/hostinger/`.
 
 ## Comandos
 
@@ -22,8 +22,12 @@ Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy asyn
 - `/` é o marketplace e `/sobre` é a página institucional. Só anuncie em `/sobre` o que já funciona. As telas ficam em `apps/web/public/produto`, sempre com dados de demonstração.
 - Tela que recarrega por filtro usa `lib/useLatest.ts`.
 
+- `apps/web/middleware.ts` encaminha `/api` para `API_ORIGIN`. OAuth e webhook continuam no domínio da Vercel.
+- A API roda em um único processo e com a role `arenago_app`, sem DDL: esquema só muda por migration.
+
 ## Limites
 
+- A VPS é compartilhada com o SR Logística: não toque em contêineres, redes, portas ou proxy dele. Nunca use `docker prune` nem publique a 5432.
 - Nunca use o banco de produção em testes nem execute cobrança ou estorno real.
 - Planos, taxas e políticas comerciais só mudam com aprovação do proprietário.
 - Cartão fica desligado (`CARD_PAYMENTS_ENABLED=false`) até homologar a tokenização oficial.

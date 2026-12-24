@@ -45,6 +45,7 @@ Siga [docs/CHECKLIST_GO_LIVE_V6.md](docs/CHECKLIST_GO_LIVE_V6.md). A API não in
 
 ## Documentação
 
+- [Backend na Hostinger](docs/DEPLOY_HOSTINGER.md)
 - [Rotação de credenciais](docs/seguranca/ROTACAO_DE_CREDENCIAIS.md)
 - [Auditoria V6](docs/AUDITORIA_V6.md)
 - [Design System V6](docs/DESIGN_SYSTEM_V6.md)
