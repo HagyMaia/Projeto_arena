@@ -81,3 +81,13 @@ Antes e depois: [computador claro](references/v6/v6-desktop-claro.jpg), [computa
 | Migration 006: assinaturas legadas preservadas, repetição, rollback e recusa com contrato aceito | aprovado |
 | API da V6 sem esta branch sobre o banco com a 006 | aprovado |
 | E2E | 11 de 11, com proposta e aceite do Fundador |
+
+## Release `release/v6`: contratos, cobrança e ensaio da virada (24/12/2026)
+
+| Verificação | Resultado |
+|---|---|
+| API em PostgreSQL 18, com 36 testes de cobrança | 179 aprovados |
+| API em SQLite | 170 aprovados, 9 exigem PostgreSQL |
+| E2E | 12 de 12 |
+| Ensaio em servidor isolado: esquema da `main`, dump, SHA256, importação, `conferir` igual à origem, migrations 2x, rollback, implantação, rotina e restauração do backup | aprovado, dados sintéticos |
+| Mercado Pago real em Sandbox para mensalidade | pendente: falta o token de teste da conta ArenaGo |

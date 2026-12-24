@@ -13,6 +13,8 @@ Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy asyn
 
 - **Horários de reserva e bloqueio são hora local da arena rotulada como UTC**: 19h na arena é gravado `19:00Z`. No frontend, use `wallTime`, `wallDate` e afins de `lib/utils.ts`. `created_at`, `paid_at` e `expires_at` são UTC real.
 - Planos: regras só em `services/plan_service.py`. Use `effective_terms(sub)`, nunca `sub.plan`, para preço, comissão e limite: o contrato do cliente não segue o catálogo. Mudou o catálogo, mude também a migration (há teste comparando). Ver `docs/CONFIGURACAO_PLANOS_COMERCIAIS.md`.
+- Mensalidade: `services/billing_service.py`, separada de `payments`. Só fatura contrato aceito; nunca bloqueie sem aviso entregue e consulta ao Mercado Pago. Desligada por `SUBSCRIPTION_BILLING=off`.
+- Vencimento é data pura (`invoiceDate`); contrato e pagamento são UTC real.
 - Campo `Decimal` em schema de resposta vira texto no JSON: declare `float`.
 - Preço, situação e tipo da reserva são definidos no servidor. Nunca confie no cliente.
 - Toda rota de gestor verifica se a arena pertence ao usuário. `EMPLOYEE` só opera agenda, balcão e clientes.
@@ -31,6 +33,7 @@ Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy asyn
 
 - A VPS é compartilhada com o SR Logística: não toque em contêineres, redes, portas ou proxy dele. Nunca use `docker prune` nem publique a 5432.
 - O Preview da Vercel usa a API da Hostinger, com cópia de dados reais e Pix ativo em uma arena: teste só com GET, sem criar reserva.
+- Release da V6: branch `release/v6` (V6, planos, cobrança e guia do hotfix).
 - `API_ORIGIN` já existe em Production: publicar a V6 na `main` vira o tráfego para a Hostinger na hora.
 - Nunca use o banco de produção em testes nem execute cobrança ou estorno real.
 - Planos, taxas e políticas comerciais só mudam com aprovação do proprietário.

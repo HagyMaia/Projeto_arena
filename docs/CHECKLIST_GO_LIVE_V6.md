@@ -30,6 +30,7 @@ Reversão: voltar ao deploy feito no passo 1, já com as credenciais novas. Depl
 
 - [ ] Virada conforme o guia, merge em `main` e deploy.
 - [ ] Conferir, nesta ordem: `/sobre`, `/`, login de cada perfil, painéis, agenda, reserva de balcão, `/api/v1/health/ready`.
+- [ ] Manter `SUBSCRIPTION_BILLING='off'` na virada. Ativar depois, com SMTP testado e Sandbox homologado.
 - [ ] Acompanhar SuperAdmin > Auditoria e `docker logs arenago-api` por 48 horas.
 
 ## Variáveis
@@ -46,9 +47,10 @@ As variáveis antigas do backend na Vercel só podem ser removidas depois que a 
 - [ ] Textos de termos e privacidade (`docs/juridico`).
 - [ ] Prazo e valor de estorno, e política padrão quando a arena não tiver uma.
 - [ ] Fechamento às 23h vende hoje o horário das 23h às 24h: confirmar.
-- [ ] Comissão da plataforma sobre pagamento no balcão.
+- [ ] Comissão Flex: no balcão e meio de cobrança.
 - [ ] Desconto para mensalistas.
 - [ ] Cupons: quem cria, quem paga o desconto, efeito na comissão e no estorno. Não implementados até essa definição.
 - [ ] Lembretes e notificações além do e-mail.
-- [ ] Cobrança, atraso e suspensão das assinaturas.
+- [x] Cobrança, carência de 7 dias e suspensão: definidas em 24/12/2026. Ativação separada, ver [CONFIGURACAO_PLANOS_COMERCIAIS.md](CONFIGURACAO_PLANOS_COMERCIAIS.md).
+- [ ] Revisão jurídica do contrato online e da multa.
 - [ ] Homologação de cartão.

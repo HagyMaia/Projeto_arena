@@ -165,9 +165,10 @@ async def _mark_paid(db: AsyncSession, sub: Subscription, invoice: SubscriptionI
     contract = await db.get(SubscriptionContract, invoice.contract_id)
     if contract.commitment_months and not contract.commitment_start and contract.status == "ACTIVE":
         start = datetime.combine(invoice.period_start, time(0), tzinfo=TZ)
-        contract.commitment_start, contract.commitment_end = start, add_months(start, contract.commitment_months)
-    sub.current_period_start = datetime.combine(invoice.period_start, time(0), tzinfo=TZ)
-    sub.current_period_end = datetime.combine(invoice.period_end, time(0), tzinfo=TZ)
+        contract.commitment_start = start.astimezone(timezone.utc)
+        contract.commitment_end = add_months(start, contract.commitment_months).astimezone(timezone.utc)
+    sub.current_period_start = datetime.combine(invoice.period_start, time(0), tzinfo=TZ).astimezone(timezone.utc)
+    sub.current_period_end = datetime.combine(invoice.period_end, time(0), tzinfo=TZ).astimezone(timezone.utc)
     _log(db, "INVOICE_PAID", invoice, detail, provider_id)
     await refresh_status(db, sub)
 
@@ -414,31 +415,35 @@ async def managers(db: AsyncSession, organization_id: str) -> list[str]:
         OrganizationMember.organization_id == organization_id, OrganizationMember.role == "MANAGER", User.is_active.is_(True)).distinct())).scalars())
 
 
-async def notify(db: AsyncSession, organization_id: str, subject_id: str, kind: str, subject: str, html: str) -> None:
-    """Grava antes de enviar: duas rotinas não mandam o mesmo aviso. Falha é tentada de novo na próxima execução."""
+async def notify(organization_id: str, subject_id: str, kind: str, subject: str, html: str) -> None:
+    """
+    Grava antes de enviar: duas rotinas não mandam o mesmo aviso. Falha é tentada de novo na próxima execução.
+    Sessão própria: um conflito aqui não desfaz nem invalida o trabalho de quem chamou.
+    """
     if not smtp_configured():
         return
-    for email in await managers(db, organization_id):
-        now = datetime.now(timezone.utc)
-        notice = await db.scalar(select(SubscriptionNotice).where(
-            SubscriptionNotice.subject_id == subject_id, SubscriptionNotice.kind == kind, SubscriptionNotice.recipient == email)
-            .with_for_update(skip_locked=True).execution_options(populate_existing=True))
-        if notice and (notice.status == "SENT" or (notice.status == "PENDING" and _utc(notice.attempted_at) > now - timedelta(minutes=30))):
+    async with AsyncSessionLocal() as db:
+        for email in await managers(db, organization_id):
+            now = datetime.now(timezone.utc)
+            notice = await db.scalar(select(SubscriptionNotice).where(
+                SubscriptionNotice.subject_id == subject_id, SubscriptionNotice.kind == kind, SubscriptionNotice.recipient == email)
+                .with_for_update(skip_locked=True).execution_options(populate_existing=True))
+            if notice and (notice.status == "SENT" or (notice.status == "PENDING" and _utc(notice.attempted_at) > now - timedelta(minutes=30))):
+                await db.commit()
+                continue
+            if notice:
+                notice.status, notice.attempted_at = "PENDING", now
+            else:
+                notice = SubscriptionNotice(subject_id=subject_id, kind=kind, recipient=email, status="PENDING", attempted_at=now)
+                db.add(notice)
+            try:
+                await db.commit()
+            except IntegrityError:
+                await db.rollback()
+                continue
+            sent = await send_html_email(email, subject, html)
+            notice.status, notice.sent_at = ("SENT", datetime.now(timezone.utc)) if sent else ("FAILED", None)
             await db.commit()
-            continue
-        if notice:
-            notice.status, notice.attempted_at = "PENDING", now
-        else:
-            notice = SubscriptionNotice(subject_id=subject_id, kind=kind, recipient=email, status="PENDING", attempted_at=now)
-            db.add(notice)
-        try:
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-            continue
-        sent = await send_html_email(email, subject, html)
-        notice.status, notice.sent_at = ("SENT", datetime.now(timezone.utc)) if sent else ("FAILED", None)
-        await db.commit()
 
 
 def block_date(invoice: SubscriptionInvoice, today: date) -> date:
@@ -456,7 +461,7 @@ def notice_kind(invoice: SubscriptionInvoice, today: date, suspended: bool) -> O
     return "DUE" if late == 0 else "ISSUED" if late < 0 else None
 
 
-async def notify_invoice(db: AsyncSession, invoice: SubscriptionInvoice, kind: str, today: date) -> None:
+async def notify_invoice(invoice: SubscriptionInvoice, kind: str, today: date) -> None:
     n, value, due = number(invoice), _brl(invoice.amount), f"{invoice.due_date:%d/%m/%Y}"
     kept = "Seus dados, as reservas existentes e a exportação continuam disponíveis."
     blocks = f"{block_date(invoice, today):%d/%m/%Y}"
@@ -470,12 +475,12 @@ async def notify_invoice(db: AsyncSession, invoice: SubscriptionInvoice, kind: s
     }[kind]
     details = [f"Fatura {n}, plano {escape(invoice.plan_name)}<br>Valor: <strong>{value}</strong><br>Vencimento: {due}"]
     link = f"{settings.PUBLIC_BASE_URL}/manager?tab=integrations&fatura={invoice.id}"
-    await notify(db, invoice.organization_id, invoice.id, kind, f"{title} - {n}",
+    await notify(invoice.organization_id, invoice.id, kind, f"{title} - {n}",
                  _page(title, details + extra + ["Por segurança, a fatura só abre com o login de gestor da arena."], link, "Ver fatura"))
 
 
 async def notify_acceptance(db: AsyncSession, contract: SubscriptionContract) -> None:
-    await notify(db, contract.organization_id, contract.id, "ACCEPTED", f"Comprovante do aceite: plano {contract.plan_name}", await receipt_html(db, contract))
+    await notify(contract.organization_id, contract.id, "ACCEPTED", f"Comprovante do aceite: plano {contract.plan_name}", await receipt_html(db, contract))
 
 
 async def receipt_html(db: AsyncSession, contract: SubscriptionContract) -> str:
@@ -538,7 +543,7 @@ async def _offer_after_commitment(db: AsyncSession, sub: Subscription, contract:
         return
     offer = await _offer(db, sub, pro, 0, None)
     await db.commit()
-    await notify(db, sub.organization_id, offer.id, "COMMITMENT_ENDED", "Sua fidelidade terminou: conheça o plano Pro", _page(
+    await notify(sub.organization_id, offer.id, "COMMITMENT_ENDED", "Sua fidelidade terminou: conheça o plano Pro", _page(
         "Sua fidelidade terminou", [f"O plano Pro está disponível por {_brl(offer.monthly_price)} por mês. Nada muda no seu plano ou preço sem o seu aceite."],
         f"{settings.PUBLIC_BASE_URL}/manager?tab=integrations&plano=1", "Ver proposta"))
 
@@ -572,11 +577,11 @@ async def process_subscription(organization_id: str, now: datetime) -> None:
         recent = await db.execute(select(SubscriptionInvoice).where(
             SubscriptionInvoice.subscription_id == sub.id, SubscriptionInvoice.status == "PAID", SubscriptionInvoice.paid_at >= now - timedelta(days=3)))
         for invoice in recent.scalars().all():
-            await notify_invoice(db, invoice, "PAID", today)
+            await notify_invoice(invoice, "PAID", today)
         for invoice in await _open_invoices(db, sub.id):
             kind = notice_kind(invoice, today, is_suspended(sub))
             if kind:
-                await notify_invoice(db, invoice, kind, today)
+                await notify_invoice(invoice, kind, today)
         contract = await get_contract(db, sub, "ACTIVE")
         if contract and contract.commitment_months:
             await _offer_after_commitment(db, sub, contract)

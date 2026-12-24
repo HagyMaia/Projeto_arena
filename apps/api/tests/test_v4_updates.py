@@ -317,12 +317,16 @@ async def test_v4_superadmin_plan_and_contract_apis():
             "due_day": 15,
             "status": "ACTIVE"
         }
+        # Piorar preço ou comissão exige proposta aceita pela arena
+        worse = await ac.patch(f"/api/v1/admin/subscriptions/{sub_id}/contract", json=contract_payload, headers=headers)
+        assert worse.status_code == 409
+        contract_payload.update(custom_monthly_price=149.90, custom_commission_percentage=0)
         update_res = await ac.patch(f"/api/v1/admin/subscriptions/{sub_id}/contract", json=contract_payload, headers=headers)
         assert update_res.status_code == 200
         contract_data = update_res.json()
         assert contract_data["is_custom_contract"] is True
-        assert contract_data["custom_monthly_price"] == 249.90
-        assert contract_data["custom_commission_percentage"] == 3.0
+        assert contract_data["custom_monthly_price"] == 149.90
+        assert contract_data["custom_commission_percentage"] == 0
         assert contract_data["custom_max_courts"] == 8
         assert contract_data["due_day"] == 15
 
