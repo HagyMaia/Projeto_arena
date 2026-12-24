@@ -31,22 +31,18 @@ Depois repita o comando único.
 
 ## 3. Virada
 
-O banco da Hostinger é uma cópia antiga. Tudo que entrou no Neon depois dela precisa vir junto, senão reservas e pagamentos se perdem. Escolha um horário sem movimento.
+O banco da Hostinger é uma cópia antiga: tudo que entrou no Neon depois precisa vir junto. `virada.sh` faz isso em um comando e, se qualquer etapa falhar, volta a liberar o Neon sozinho.
 
-1. No Neon, bloqueie gravações: `ALTER DATABASE neondb SET default_transaction_read_only = on;` e reinicie o compute. O site passa a recusar reservas. Avisos do Mercado Pago recusados nesse intervalo são reenviados por ele a cada 15 minutos; reservas pagas nesse meio-tempo são confirmadas quando o aviso chega à API nova. Reservas não pagas expiram em 10 minutos: espere esse prazo entre o bloqueio e o dump.
-2. Na VPS, gere o dump final. A URL direta do Neon (sem `-pooler`) é digitada sem aparecer na tela:
+1. **Ensaio, sem alterar nada**, no Git Bash deste computador:
    ```bash
-   read -rsp 'URL do Neon: ' U; docker run --rm -e U="$U" postgres:18 sh -c 'pg_dump -Fc --no-owner --no-acl "$U"' > /root/neon-final.dump; unset U
-   sha256sum /root/neon-final.dump | tee /root/neon-final.dump.sha256
+   IP=IP_DA_VPS; ssh root@$IP 'cat > /opt/arenago/api/virada.sh' < deploy/hostinger/virada.sh && ssh -t root@$IP "CHAVES=IMPRESSAO bash /opt/arenago/api/virada.sh ensaiar 545187e"
    ```
-   Gere também a conferência da origem, com o Neon já bloqueado, e leve uma cópia do dump para fora da VPS:
-   ```bash
-   read -rsp 'URL do Neon: ' U; docker run --rm -i -e U="$U" postgres:18 sh -c 'psql "$U" -v ON_ERROR_STOP=1 -qAt' < /opt/arenago/api/releases/VERSAO/deploy/hostinger/conferencia.sql > /root/conf-neon.txt; unset U
-   ```
-3. `arenago.sh importar /root/neon-final.dump --autorizado`. Restaura em banco novo, confere com uma segunda restauração isolada e troca os nomes. O banco anterior é preservado. Depois, **antes das migrations**: `arenago.sh conferir | diff /root/conf-neon.txt - && echo IGUAL`. Se não der `IGUAL`, pare e use a reversão.
-4. `arenago.sh migrar --autorizado` e o comando único da etapa 1.
-5. Na Vercel, somente em **Production**: `API_ORIGIN=https://api.SEU-DOMINIO` e `API_PROXY_SECRET` igual ao de `api.env`. Depois, publique a V6.
-6. Confira `/api/v1/health/ready` no domínio oficial, login, agenda e conexão Mercado Pago de uma arena.
+   Pede o endereço do Neon com a role `neondb_owner`, sem mostrar. `CHAVES` é a impressão do conjunto de chaves da Vercel, sem revelar valores.
+2. **Virada:** `ssh -t root@$IP "IP_VPS=$IP CHAVES=IMPRESSAO bash /opt/arenago/api/virada.sh executar 545187e --autorizado"`. Congela o Neon (`REVOKE` e banco somente leitura, com espera do que estava gravando), gera dump e SHA256, exige a cópia externa, importa, compara todas as tabelas, migra, sobe a API e testa o backup.
+3. **Só depois de `MIGRADO`:** promova na Vercel o deploy da V6 já validado sem domínio.
+4. Confira `/api/v1/health/ready` no domínio oficial, login, agenda e conexão Mercado Pago de uma arena.
+
+Durante a janela o site abre, mas reservas e cadastros dão erro. Avisos do Mercado Pago falham e são reenviados por ele; a V6 os recebe no mesmo endereço.
 
 Todos precisarão entrar de novo, porque a `SECRET_KEY` é nova.
 
@@ -69,7 +65,7 @@ Copie os backups para fora da VPS: hoje ficam no mesmo disco do banco.
 ## Reversão
 
 - **API com defeito:** a implantação volta sozinha à versão anterior. Manual: `voltar`.
-- **Virada com defeito, antes de reabrir o site:** volte o deploy na Vercel e, no Neon, `ALTER DATABASE neondb RESET default_transaction_read_only;`.
+- **Antes de promover a V6:** `virada.sh descongelar`. O site continua no Neon, sem perda.
 - **Depois de reabrir:** novas reservas existem só na Hostinger. Voltar ao Neon as perderia: corrija na Hostinger ou exporte antes.
 - **Migrations:** podem permanecer com a API anterior. O rollback da 005 apaga nomes de clientes de balcão; os da 006 e 007 recusam se houver contrato aceito ou fatura.
 
