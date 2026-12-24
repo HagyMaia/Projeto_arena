@@ -1,0 +1,225 @@
+/**
+ * E2E das jornadas críticas. Requer API local (8001) com banco descartável e o frontend em BASE_URL.
+ * Nunca execute contra produção: o roteiro cria e altera dados.
+ * O Mercado Pago é simulado no navegador; as demais chamadas usam a API e o banco reais do ambiente local.
+ */
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+
+const BASE = process.env.BASE_URL || "http://127.0.0.1:3200";
+if (!/127\.0\.0\.1|localhost/.test(BASE)) throw new Error("E2E permitido apenas em ambiente local.");
+const browser = await chromium.launch();
+const results = [];
+const uid = Date.now().toString().slice(-8);
+let ip = 0;
+
+async function journey(name, fn, viewport = { width: 1280, height: 900 }) {
+  const context = await browser.newContext({ viewport, locale: "pt-BR", timezoneId: "America/Manaus", extraHTTPHeaders: { "x-real-ip": `10.${uid.slice(0, 2)}.${uid.slice(2, 4)}.${++ip}` } }); // um IP por jornada: o limite de tentativas segue ativo
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => d.accept());
+  try {
+    await fn(page, context);
+    assert.deepEqual(errors, [], "erros de JavaScript na página");
+    results.push([true, name]);
+  } catch (e) {
+    results.push([false, name, String(e.message).slice(0, 600)]);
+    await page.screenshot({ path: `${process.env.OUT || "."}/falha-${results.length}.png` }).catch(() => {});
+  } finally {
+    await context.close();
+  }
+}
+const login = async (page, email, password, redirect = "") => {
+  await page.goto(`${BASE}/login${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ""}`);
+  await page.getByLabel("E-mail").fill(email);
+  await page.locator("#senha").fill(password);
+  await page.getByRole("button", { name: /^(Entrar|Acessar o painel)$/ }).click();
+  await page.waitForURL((u) => !u.pathname.startsWith("/login"));
+};
+const manager = (page) => login(page, "gestor@beacharena.com.br", "arena123");
+const nextWeek = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+
+await Promise.all([
+  journey("Telefone e WhatsApp persistem após recarregar, novo login e na página pública", async (page, context) => {
+    const phone = `(92) 3${uid.slice(0, 3)}-${uid.slice(3, 7)}`;
+    const wa = `(92) 9${uid.slice(0, 4)}-${uid.slice(4)}`;
+    await manager(page);
+    await page.goto(`${BASE}/manager?tab=arena`);
+    const phoneInput = page.locator('input:near(:text("Telefone de Contato"))').first();
+    await page.locator("#arena-whatsapp").waitFor();
+    await phoneInput.fill(phone);
+    await page.locator("#arena-whatsapp").fill(wa);
+    await page.getByRole("button", { name: "Salvar Alterações" }).click();
+    await page.getByText("atualizados com sucesso").waitFor();
+    for (const relogin of [false, true]) {
+      if (relogin) {
+        await page.evaluate(() => localStorage.clear());
+        await manager(page);
+      }
+      await page.goto(`${BASE}/manager?tab=arena`);
+      await page.locator("#arena-whatsapp").waitFor();
+      assert.equal(await phoneInput.inputValue(), phone);
+      assert.equal(await page.locator("#arena-whatsapp").inputValue(), wa);
+    }
+    await page.goto(`${BASE}/schedule?venue=beach-arena-itaim`);
+    const href = await page.getByRole("link", { name: "Falar com a arena" }).getAttribute("href");
+    assert.ok(href.includes(wa.replace(/\D/g, "")), href);
+    const others = await (await context.request.get(`${BASE}/api/v1/venues/arena-show`)).json();
+    assert.notEqual(others.phone, phone);
+  }),
+
+  journey("Atleta seleciona horários, entra e recebe o voucher após a confirmação", async (page) => {
+    let confirmed = false;
+    let sent;
+    await page.route("**/payments/venues/*/options", (r) => r.fulfill({ json: { pix: true, card: false, public_key: null } }));
+    await page.route("**/payments/create-intent", async (r) => {
+      sent = r.request().postDataJSON();
+      await r.fulfill({ status: 201, json: { booking_id: "abcdef12-0000-4000-8000-000000000000", payment_id: "p", amount: 120, status: "PENDING", payment_method: "PIX", pix_code: "00020126PIXTESTE", expires_at: new Date(Date.now() + 6e5).toISOString(), venue_name: "", court_name: "", date_formatted: "", time_range: "" } });
+    });
+    await page.route("**/payments/status/*", (r) => r.fulfill({ json: { booking_id: "x", booking_status: confirmed ? "CONFIRMED" : "PENDING", payment_status: confirmed ? "PAID" : "PENDING", is_confirmed: confirmed, amount: 120 } }));
+    await page.goto(`${BASE}/`);
+    await page.getByRole("link", { name: /ARENA SHOW/ }).click();
+    await page.waitForURL(/schedule/);
+    await page.getByLabel("Escolher outra data").fill(nextWeek(8));
+    const slot = (t) => page.getByRole("button", { name: new RegExp(`^${t}`) }).nth(1);
+    await slot("10:00").click();
+    await slot("14:00").click(); // não é contíguo: substitui a seleção
+    await page.getByText("1 hora", { exact: true }).waitFor();
+    await slot("15:00").click();
+    await page.getByText("2 horas", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await page.getByRole("link", { name: "Entrar ou criar conta" }).click();
+    await page.getByLabel("E-mail").fill("jogador@arenago.com.br");
+    await page.locator("#senha").fill("player123");
+    await page.getByRole("button", { name: "Entrar", exact: true }).click();
+    await page.waitForURL(/checkout/);
+    const pay = page.getByRole("button", { name: /Pagar .* com Pix/ });
+    await pay.click();
+    await page.getByText("Confirme que leu").waitFor();
+    await page.getByRole("checkbox").check();
+    await pay.click();
+    await page.getByText("Pague em até").waitFor();
+    assert.equal(await page.getByText("Código da reserva").count(), 0, "voucher antes da confirmação");
+    assert.ok(sent.start_time.includes("T14:00") && sent.end_time.includes("T16:00"), JSON.stringify(sent));
+    confirmed = true;
+    await page.getByText("Reserva confirmada").waitFor();
+    await page.getByText("AG-ABCDEF12").waitFor();
+  }, { width: 375, height: 812 }),
+
+  journey("Checkout sem Mercado Pago conectado não simula pagamento", async (page) => {
+    await page.goto(`${BASE}/schedule?venue=arena-edgol&date=${nextWeek(3)}`);
+    await page.getByRole("button", { name: /^11:00/ }).first().click();
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await page.getByText("Pagamento online indisponível").waitFor();
+  }),
+
+  journey("Balcão, pagamento, série semanal, bloqueio e cancelamento na agenda", async (page) => {
+    const day = nextWeek(20 + (Number(uid) % 300));
+    await manager(page);
+    await page.goto(`${BASE}/manager?tab=agenda`);
+    await page.getByLabel("Data", { exact: true }).fill(day);
+    const cell = (h) => page.locator("tr", { has: page.getByRole("rowheader", { name: h }) }).getByRole("button").nth(1);
+    await cell("10:00").click();
+    await page.getByLabel("Cliente ou turma").fill(`Balcão ${uid}`);
+    await page.getByRole("button", { name: "Criar reserva" }).click();
+    await page.getByText("Reserva de balcão criada").waitFor();
+    await cell("10:00").getByText("A pagar").waitFor();
+    await cell("10:00").click();
+    await page.getByRole("button", { name: "Registrar pagamento" }).click();
+    await cell("10:00").getByText("Pago", { exact: true }).waitFor();
+    await cell("12:00").click();
+    await page.getByRole("button", { name: "Bloquear", exact: true }).click();
+    await page.getByRole("button", { name: "Bloquear horário" }).click();
+    await page.getByText("Horário bloqueado").waitFor();
+    await cell("12:00").and(page.locator('[title^="12:00"]:not([title$="Livre"])')).waitFor();
+    await cell("12:00").click();
+    await page.getByText("Horário liberado").waitFor();
+    await cell("15:00").click();
+    await page.getByRole("button", { name: "Semanal" }).click();
+    await page.getByLabel("Cliente ou turma").fill(`Turma ${uid}`);
+    await page.getByRole("button", { name: "Criar série" }).click();
+    await page.getByText("4 reservas semanais criadas").waitFor();
+    await page.getByRole("button", { name: "Recorrentes" }).click();
+    await page.getByLabel("Buscar").fill(`Turma ${uid}`);
+    await page.getByRole("button", { name: `Turma ${uid}` }).nth(3).waitFor();
+    await page.getByRole("button", { name: `Turma ${uid}` }).first().click();
+    await page.getByRole("button", { name: "Cancelar próximas da série" }).click();
+    await page.getByText("4 datas canceladas").waitFor();
+    await page.getByRole("button", { name: "Clientes" }).click();
+    await page.getByRole("cell", { name: `Balcão ${uid}` }).waitFor();
+  }),
+
+  journey("Resposta atrasada da agenda não sobrescreve a data escolhida", async (page) => {
+    await manager(page);
+    let first = true;
+    await page.route("**/manager/timeline*", async (r) => {
+      if (!first) return r.continue();
+      first = false;
+      const response = await r.fetch();
+      const json = await response.json();
+      json.timeline[0].courts[0].slots[0] = { ...json.timeline[0].courts[0].slots[0], status: "BLOCKED", reason: "RESPOSTA ANTIGA" };
+      await new Promise((ok) => setTimeout(ok, 2500));
+      await r.fulfill({ json }).catch(() => {});
+    });
+    await page.goto(`${BASE}/manager?tab=agenda`);
+    await page.getByLabel("Data", { exact: true }).fill(nextWeek(15));
+    await page.getByRole("rowheader", { name: "10:00" }).waitFor();
+    await page.waitForTimeout(3000);
+    assert.equal(await page.getByText("RESPOSTA ANTIGA").count(), 0);
+  }),
+
+  journey("Todos os módulos do gestor abrem no celular sem estouro lateral", async (page) => {
+    await manager(page);
+    for (const tab of ["overview", "agenda", "bookings", "recurring", "customers", "financial", "analytics", "courts", "arena", "team", "integrations", "support"]) {
+      await page.goto(`${BASE}/manager?tab=${tab}`);
+      await page.waitForLoadState("networkidle");
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(over <= 1, `${tab}: ${over}px`);
+    }
+  }, { width: 320, height: 700 }),
+
+  journey("SuperAdmin navega pelos módulos e atleta não acessa os painéis", async (page) => {
+    await login(page, "admin@arenago.com.br", "admin123");
+    await page.waitForURL(/admin/);
+    for (const m of ["Solicitações", "Preços das quadras", "Planos e assinaturas", "Financeiro", "Auditoria", "Contatos da plataforma", "Arenas e proprietários"]) {
+      await page.getByRole("navigation", { name: "Módulos" }).getByRole("button", { name: m }).click();
+      await page.getByRole("heading", { level: 1, name: m }).waitFor();
+    }
+    assert.equal(await page.getByText("Limpar Reservas").count(), 0);
+    await page.evaluate(() => localStorage.clear());
+    await login(page, "jogador@arenago.com.br", "player123");
+    for (const p of ["/manager", "/admin"]) {
+      await page.goto(BASE + p);
+      await page.waitForURL((u) => u.pathname !== p);
+    }
+  }),
+
+  journey("Cadastro de atleta e de arena, senha errada e redirecionamento externo recusado", async (page) => {
+    await page.goto(`${BASE}/login?redirect=//example.com`);
+    await page.getByLabel("E-mail").fill("jogador@arenago.com.br");
+    await page.locator("#senha").fill("errada");
+    await page.getByRole("button", { name: "Entrar", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: /\S/ }).first().waitFor();
+    await page.getByRole("button", { name: "Criar conta" }).click();
+    await page.getByLabel("Nome completo").fill("Atleta E2E");
+    await page.getByLabel("E-mail").fill(`e2e${uid}@example.com`);
+    await page.locator("#senha").fill("Senha-e2e-123");
+    await page.getByRole("button", { name: "Criar conta" }).click();
+    await page.waitForURL(/\/player/);
+    await page.getByText("Você não tem reservas futuras").waitFor();
+    await page.route("**/viacep.com.br/**", (r) => r.fulfill({ json: { logradouro: "Rua Teste", bairro: "Centro", localidade: "Manaus", uf: "AM" } }));
+    await page.goto(`${BASE}/cadastrar-arena`);
+    for (const [l, v] of [["Nome da arena", `Arena ${uid}`], ["Responsável", "Pessoa Teste"], ["WhatsApp com DDD", "92999990000"], ["E-mail", `arena${uid}@example.com`], ["CEP", "69000-000"], ["Número", "10"]]) await page.getByLabel(l).first().fill(v);
+    await page.getByLabel("Número").blur();
+    await page.waitForFunction(() => [...document.querySelectorAll("input")].some((i) => i.value === "Rua Teste"));
+    await page.getByRole("button", { name: "Futevôlei" }).click();
+    await page.getByRole("button", { name: "Enviar para análise" }).click();
+    await page.getByText("Cadastro recebido").waitFor();
+  }),
+]);
+
+await browser.close();
+for (const [ok, name, msg] of results) console.log(`${ok ? "PASSOU" : "FALHOU"}  ${name}${msg ? `\n        ${msg}` : ""}`);
+process.exit(results.every(([ok]) => ok) ? 0 : 1);
