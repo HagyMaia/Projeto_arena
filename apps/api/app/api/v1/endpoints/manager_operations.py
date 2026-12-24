@@ -17,7 +17,8 @@ from app.models.booking import Booking, CourtBlock
 from app.models.payment import Payment, PaymentEventLog
 from app.models.user import User
 from app.models.venue import Court
-from app.services.booking_service import acquire_court_advisory_lock, commission_rate, expire_unpaid_bookings
+from app.services.booking_service import acquire_court_advisory_lock, expire_unpaid_bookings
+from app.services.plan_service import ensure_operational, get_subscription, platform_fee
 from app.services.venue_time import venue_now_wall
 
 router = APIRouter(prefix="/manager", tags=["Operação da Arena"])
@@ -144,6 +145,7 @@ async def create_recurring_bookings(
     if not court:
         raise HTTPException(404, "Quadra não encontrada ou inativa.")
     venue = await verify_venue_manager_access(court.venue_id, payload, db)
+    await ensure_operational(db, venue.organization_id)
     start = data.start_time if data.start_time.tzinfo else data.start_time.replace(tzinfo=timezone.utc)
     end = data.end_time if data.end_time.tzinfo else data.end_time.replace(tzinfo=timezone.utc)
     if not start < end <= start + timedelta(hours=12):
@@ -170,7 +172,7 @@ async def create_recurring_bookings(
     hours = Decimal((end - start).total_seconds()) / Decimal(3600)
     rate = court.default_hourly_rate * (1 - (court.discount_percentage or Decimal(0)) / Decimal(100))
     amount = round(rate * hours, 2)
-    fee = round(amount * await commission_rate(db, venue.organization_id), 2)
+    fee = platform_fee(amount, await get_subscription(db, venue.organization_id))
     series = str(uuid.uuid4())
     for s, e in slots:
         booking = Booking(

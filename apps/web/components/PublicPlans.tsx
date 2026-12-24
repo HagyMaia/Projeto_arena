@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Badge, Notice, Skeleton } from "@/components/ui";
 import { api, PublicPlan } from "@/lib/api";
-import { commissionLabel, commitmentLabel, courtsLabel } from "@/lib/plans";
+import { commissionLabel, commitmentLabel, courtsLabel, invoiceDate } from "@/lib/plans";
 import { cn, formatCurrency } from "@/lib/utils";
 
 /** Planos lidos do cadastro do SuperAdmin. Nenhum valor é fixado no código. */
@@ -39,6 +39,7 @@ export function PublicPlans() {
                 <li>{commissionLabel(p.commission_percentage)}</li>
                 <li>{commitmentLabel(p.commitment_months)}</li>
                 {saving > 0 && <li>Mesmos recursos do {pro!.name}, com economia de {formatCurrency(saving)} em {p.commitment_months} meses</li>}
+                {p.sale_ends_on && <li>Contratação até {invoiceDate(p.sale_ends_on)}</li>}
                 {p.trial_days > 0 && <li>{p.trial_days} dias de teste</li>}
                 {p.setup_fee > 0 && <li>Implantação: {formatCurrency(p.setup_fee)}</li>}
               </ul>

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,6 +40,8 @@ class PlanUpdate(BaseModel):
 class PlanResponse(PlanBase):
     id: str
     commitment_months: int = 0
+    sale_starts_on: Optional[date] = None
+    sale_ends_on: Optional[date] = None
     # Número no JSON, como nas demais rotas: Decimal sairia como texto e quebrava o painel.
     monthly_price: float
     commission_percentage: float

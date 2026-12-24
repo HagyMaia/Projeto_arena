@@ -62,7 +62,7 @@ PostgreSQL 18 como `arenago-db`, rede interna e um contêiner vizinho. Nenhum ac
 ## Como repetir
 
 ```bash
-docker run --rm -d --name arenago-v6-test -p 127.0.0.1:55432:5432 -e POSTGRES_USER=t -e POSTGRES_PASSWORD=t postgres:16
+docker run --rm -d --name arenago-v6-test -p 127.0.0.1:55432:5432 -e POSTGRES_USER=t -e POSTGRES_PASSWORD=t postgres:18
 cd apps/api && ./run_tests.sh && ./run_tests.sh postgres
 # E2E: API na porta 8001, frontend compilado na 3200 e o pacote playwright disponível
 BASE_URL=http://127.0.0.1:3200 node apps/web/e2e/critical.mjs

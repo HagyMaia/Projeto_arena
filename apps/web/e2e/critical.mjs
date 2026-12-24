@@ -5,6 +5,7 @@
  */
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3200";
 if (!/127\.0\.0\.1|localhost/.test(BASE)) throw new Error("E2E permitido apenas em ambiente local.");
@@ -291,9 +292,37 @@ await Promise.all([
     await page.getByLabel(/Li e aceito as condições/).check();
     await hire.click();
     await page.getByText("Seu aceite foi registrado").waitFor();
-    await page.getByText(/Fidelidade de .* Não há renovação automática/).waitFor();
+    await page.getByText("A fidelidade de 12 meses começa no primeiro mês pago.").waitFor();
+    const [receipt] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Baixar comprovante do aceite" }).click()]);
+    assert.match(await readFile(await receipt.path(), "utf8"), /gestor@beacharena.com.br[\s\S]*fundador-v2/);
+    const [data] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Exportar dados da arena" }).click()]);
+    assert.equal(data.suggestedFilename(), "arenago-dados.zip");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/contratado.png`, fullPage: true });
   }),
+
+  journey("Fatura vencida: link do e-mail pede login, Pix é gerado e a quitação só vem do servidor", async (page) => {
+    // Cobrança simulada no navegador, como o Mercado Pago; o servidor é coberto por tests/test_subscription_billing.py
+    const invoice = { id: "f1", number: "FAT-E2E", plan_name: "Pro", amount: 199.9, status: "OPEN", period_start: "2027-01-10", period_end: "2027-02-10", due_date: "2027-01-10", overdue: true, paid_at: null, payment_method: null, pix_code: null, pix_qr_code: null, pix_expires_at: null };
+    let status = "OPEN";
+    await page.route(/\/venues\/current\/invoices\?/, (r) => r.fulfill({ json: { active: true, suspended: status === "OPEN", grace_days: 7, due_day: 10, recurring: { available: false, status: null }, invoices: [{ ...invoice, status, overdue: status === "OPEN" }], commission: { online: 0, counter: 0, charged: false } } }));
+    await page.route(/\/invoices\/f1\/pix/, (r) => r.fulfill({ json: { ...invoice, pix_code: "000201PIX", pix_qr_code: "data:image/gif;base64,R0lGODlhAQABAAAAACw=" } }));
+    await page.route(/\/invoices\/f1\/refresh/, (r) => r.fulfill({ json: { ...invoice, status } }));
+    await page.goto(`${BASE}/manager?tab=integrations&fatura=f1`);
+    await page.waitForURL(/login/);
+    await page.getByLabel("E-mail").fill("gestor@beacharena.com.br");
+    await page.locator("#senha").fill("arena123");
+    await page.getByRole("button", { name: /^(Entrar|Acessar o painel)$/ }).click();
+    await page.getByText("Novas reservas e novos cadastros estão suspensos").waitFor();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fatura.png`, fullPage: true });
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 1);
+    await page.getByRole("button", { name: "Pagar com Pix" }).click();
+    await page.getByRole("button", { name: "Já paguei, conferir" }).click();
+    await page.getByText("ainda não foi confirmado").waitFor();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pix.png` });
+    status = "PAID";
+    await page.getByRole("button", { name: "Já paguei, conferir" }).click();
+    await page.getByText("Pagamento da fatura FAT-E2E confirmado.").waitFor();
+  }, { width: 375, height: 800 }),
 
   journey("Cadastro de atleta e de arena, senha errada e redirecionamento externo recusado", async (page) => {
     await page.goto(`${BASE}/login?redirect=//example.com`);

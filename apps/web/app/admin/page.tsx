@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminInvoices } from "@/components/admin/AdminInvoices";
 import { ChangePlanModal, EndReasonField } from "@/components/admin/ChangePlanModal";
 import { contractDate, planOption, SUBSCRIPTION_STATUS, UNLIMITED_COURTS } from "@/lib/plans";
 import { useEffect, useState } from "react";
@@ -1706,6 +1707,8 @@ export default function SuperAdminPage() {
                 })}
               </div>
             </div>
+
+            <AdminInvoices notify={showNotification} />
 
             {/* SEÇÃO 2: ASSINATURAS E CONTRATOS PERSONALIZADOS */}
             <div className="rounded-2xl bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800/90 overflow-hidden">

@@ -48,7 +48,7 @@ def get_default_database_url() -> str:
 class Settings(BaseSettings):
     PROJECT_NAME: str = "ArenaGo API"
     SLOGAN: str = "Sua próxima partida a um clique."
-    VERSION: str = "1.0.0"
+    VERSION: str = "6.0.0"
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = get_default_environment()
 
@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     SMTP_USER: str = os.getenv("SMTP_USER", "")
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
     EMAILS_FROM_NAME: str = os.getenv("EMAILS_FROM_NAME", "ArenaGo")
-    EMAILS_FROM_EMAIL: str = os.getenv("EMAILS_FROM_EMAIL", "no-reply@arenago.com.br")
+    EMAILS_FROM_EMAIL: str = os.getenv("EMAILS_FROM_EMAIL") or os.getenv("SMTP_USER") or "no-reply@arenago.com.br"
 
     # Google OAuth / Identity Services
     GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "")
@@ -107,6 +107,12 @@ class Settings(BaseSettings):
     PAYMENTS_SUSPENDED: bool = os.getenv("PAYMENTS_SUSPENDED", "false").lower() in ("true", "1", "yes")
     ENCRYPTION_KEY: str = os.getenv("ENCRYPTION_KEY", "")
     PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "https://projetoarena.vercel.app").rstrip("/")
+
+    # Cobrança das mensalidades: off, sandbox (só fora de produção, token TEST-) ou live. Ver plan_service.billing_mode
+    SUBSCRIPTION_BILLING: str = os.getenv("SUBSCRIPTION_BILLING", "off").strip().lower()
+    SUBSCRIPTION_RECURRING_ENABLED: bool = os.getenv("SUBSCRIPTION_RECURRING_ENABLED", "false").lower() in ("true", "1", "yes")
+    # Conta da ArenaGo que recebe as mensalidades. Nunca é a conta de uma arena.
+    BILLING_MP_ACCESS_TOKEN: str = os.getenv("BILLING_MP_ACCESS_TOKEN", "")
 
     # Segredo compartilhado com o middleware do frontend: só com ele o IP informado é aceito.
     API_PROXY_SECRET: str = os.getenv("API_PROXY_SECRET", "")

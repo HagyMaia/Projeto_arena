@@ -79,11 +79,11 @@ export default function ManagerPage() {
   }, [router]);
 
   useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
     const u = getStoredUser();
-    if (!u) return router.replace("/login?redirect=/manager");
+    if (!u) return router.replace(q.has("fatura") || q.has("plano") ? `/login?redirect=${encodeURIComponent(`/manager${window.location.search}`)}` : "/login?redirect=/manager");
     if (!isStaffRole(u.role)) return router.replace(homeForRole(u.role));
     setUser(u);
-    const q = new URLSearchParams(window.location.search);
     const tab = q.get("tab") || "";
     const id = LEGACY_TABS[tab] || tab;
     if (ALL.some((i) => i.id === id)) setActive(id);
@@ -131,6 +131,7 @@ export default function ManagerPage() {
     >
       <div className="mx-auto max-w-7xl space-y-5">
         {notice && <Notice tone={notice.type === "success" ? "success" : "danger"} onClose={() => setNotice(null)}>{notice.text}</Notice>}
+        {venue?.suspended && <Notice tone="danger">Novas reservas estão suspensas por mensalidade em atraso. As reservas existentes continuam valendo. {isManager ? <button className="font-semibold underline" onClick={() => { window.location.href = "/manager?tab=integrations&plano=1"; }}>Regularizar</button> : "Fale com o gestor da arena."}</Notice>}
         {!venue ? (
           <div className="card"><EmptyState icon={Building2} title="Nenhuma arena vinculada à sua conta" text="Peça ao proprietário para adicionar você à equipe ou fale com o suporte." /></div>
         ) : (

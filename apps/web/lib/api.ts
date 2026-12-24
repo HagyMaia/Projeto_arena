@@ -174,6 +174,8 @@ export interface SubscriptionContract {
   commitment_months: number;
   terms_version: string | null;
   terms_text: string | null;
+  terms_sha256: string | null;
+  accepted_by_name: string | null;
   accepted_at: string | null;
   commitment_start: string | null;
   commitment_end: string | null;
@@ -190,6 +192,38 @@ export interface TerminationEstimate {
   estimated_amount: number;
   exempt: boolean;
   charge_enabled: false;
+}
+
+export interface SubscriptionInvoice {
+  id: string;
+  number: string;
+  plan_name: string;
+  amount: number;
+  status: "OPEN" | "PAID" | "REFUNDED" | "WAIVED" | "CANCELLED";
+  period_start: string;
+  period_end: string;
+  due_date: string;
+  overdue: boolean;
+  paid_at: string | null;
+  payment_method: string | null;
+  pix_code: string | null;
+  pix_qr_code: string | null;
+  pix_expires_at: string | null;
+}
+
+export interface ManagerInvoices {
+  active: boolean;
+  suspended: boolean;
+  grace_days: number;
+  due_day: number | null;
+  recurring: { available: boolean; status: "PENDING" | "AUTHORIZED" | "PAUSED" | null };
+  invoices: SubscriptionInvoice[];
+  commission: { online: number; counter: number; charged: false };
+}
+
+export interface AdminInvoice extends SubscriptionInvoice {
+  organization_name: string;
+  note: string | null;
 }
 
 export interface ContractHistory {
@@ -210,6 +244,8 @@ export interface AdminPlan {
   trial_days: number;
   promo_months: number;
   commitment_months: number;
+  sale_starts_on?: string | null;
+  sale_ends_on?: string | null;
   features?: string | null;
   is_active: boolean;
 }
@@ -451,6 +487,7 @@ export interface UpdateWhatsAppContactPayload {
 }
 
 export interface ManagerVenue {
+  suspended?: boolean;
   id: string;
   name: string;
   slug: string;
@@ -696,6 +733,17 @@ export function getStoredUser(): { id?: string; role: string; name: string; emai
 }
 
 
+async function download(path: string, filename: string): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error("Não foi possível baixar o arquivo. Tente novamente em instantes.");
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+const forVenue = (venueId?: string) => (venueId ? `?venue_id=${venueId}` : "");
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
@@ -791,6 +839,7 @@ export interface PublicPlan {
   trial_days: number;
   setup_fee: number;
   commitment_months: number;
+  sale_ends_on: string | null;
 }
 
 export interface VenueBooking {
@@ -1484,6 +1533,34 @@ export const api = {
     return request<{ success: boolean; message: string; action: string }>(`/manager/venues/current/courts/${courtId}${qs}`, {
       method: "DELETE",
     });
+  },
+
+  async getManagerInvoices(venueId?: string): Promise<ManagerInvoices> {
+    return request<ManagerInvoices>(`/manager/venues/current/invoices${forVenue(venueId)}`);
+  },
+  async payInvoice(id: string, venueId?: string): Promise<SubscriptionInvoice> {
+    return request<SubscriptionInvoice>(`/manager/venues/current/invoices/${id}/pix${forVenue(venueId)}`, { method: "POST" });
+  },
+  async refreshInvoice(id: string, venueId?: string): Promise<SubscriptionInvoice> {
+    return request<SubscriptionInvoice>(`/manager/venues/current/invoices/${id}/refresh${forVenue(venueId)}`, { method: "POST" });
+  },
+  async startRecurring(venueId?: string): Promise<{ url: string }> {
+    return request<{ url: string }>(`/manager/venues/current/recurring${forVenue(venueId)}`, { method: "POST" });
+  },
+  async stopRecurring(venueId?: string): Promise<{ status: string }> {
+    return request<{ status: string }>(`/manager/venues/current/recurring${forVenue(venueId)}`, { method: "DELETE" });
+  },
+  async exportArenaData(venueId?: string): Promise<void> {
+    return download(`/manager/venues/current/export${forVenue(venueId)}`, "arenago-dados.zip");
+  },
+  async downloadContractReceipt(contractId: string, venueId?: string): Promise<void> {
+    return download(`/manager/venues/current/contracts/${contractId}/receipt${forVenue(venueId)}`, "comprovante-aceite-arenago.html");
+  },
+  async getAdminInvoices(): Promise<{ mode: string; invoices: AdminInvoice[] }> {
+    return request<{ mode: string; invoices: AdminInvoice[] }>("/admin/invoices");
+  },
+  async closeInvoice(id: string, payload: { action: "settle" | "waive"; note: string }): Promise<SubscriptionInvoice> {
+    return request<SubscriptionInvoice>(`/admin/invoices/${id}/close`, { method: "POST", body: JSON.stringify(payload) });
   },
 
   async getCurrentSubscription(venueId?: string): Promise<ManagerSubscription> {

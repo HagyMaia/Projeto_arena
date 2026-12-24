@@ -38,6 +38,8 @@ from app.services.mercadopago_service import (
 )
 
 logger = logging.getLogger("arenago.payments")
+from app.services.billing_service import handle_webhook as handle_billing_webhook
+
 router = APIRouter(prefix="/payments", tags=["Pagamentos & Mercado Pago"])
 
 
@@ -638,6 +640,10 @@ async def mercadopago_webhook(
     payment = res.scalars().first()
 
     if not payment:
+        topic = str(payload.get("type") or query_params.get("type") or query_params.get("topic") or "payment")
+        billed = await handle_billing_webhook(db, topic, str(mp_payment_id))
+        if billed:
+            return billed
         logger.warning(f"Pagamento {mp_payment_id} não encontrado no banco local.")
         return {"status": "not_found", "mp_payment_id": mp_payment_id}
 

@@ -136,6 +136,13 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated, tabs, show
   const [coverBroken, setCoverBroken] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
+  // Links dos e-mails de cobrança abrem direto no plano
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (tabs.includes("plan") && (q.has("fatura") || q.has("plano"))) setActiveTab("plan");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Arena & Checklist State
   const [venue, setVenue] = useState<CurrentManagerVenue | null>(null);
   const [checklist, setChecklist] = useState<PublicationChecklist | null>(null);
@@ -218,6 +225,17 @@ export default function MinhaArenaSettings({ venueId, onVenueUpdated, tabs, show
   const showNotification = (type: "success" | "error", text: string) => {
     setFeedback({ type, text });
     setTimeout(() => setFeedback(null), 6000);
+  };
+
+  const planChanged = (message?: string) => {
+    if (message) {
+      showNotification("success", message);
+      loadAllData();
+      return;
+    }
+    // Fatura paga: atualiza sem recarregar a tela inteira
+    api.getCurrentSubscription(venueId || undefined).then(setSubscription).catch(() => undefined);
+    onVenueUpdated?.();
   };
 
   const loadAllData = async () => {
@@ -1810,7 +1828,7 @@ placeholder="(00) 0000-0000"
       )}
 
       {/* TAB 10: PLANO CONTRATADO */}
-      {activeTab === "plan" && <PlanPanel subscription={subscription} venueId={venueId} onChanged={(message) => { showNotification("success", message); loadAllData(); }} />}
+      {activeTab === "plan" && <PlanPanel subscription={subscription} venueId={venueId} onChanged={planChanged} />}
 
       {/* MODAL: CRIAR OU EDITAR QUADRA */}
       {isCourtModalOpen && (

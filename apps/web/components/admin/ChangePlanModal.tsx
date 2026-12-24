@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Modal, Notice } from "@/components/ui";
 import { AdminPlan, AdminSubscription, api, ContractHistory } from "@/lib/api";
-import { CONTRACT_STATUS, contractDate, planOption } from "@/lib/plans";
+import { CONTRACT_STATUS, contractDate, invoiceDate, planOption } from "@/lib/plans";
 import { formatCurrency } from "@/lib/utils";
 
 export type EndReason = "CUSTOMER_REQUEST" | "PLATFORM_FAULT";
@@ -43,7 +43,8 @@ export function ChangePlanModal({ venue, plans, subscription, onClose, onDone }:
   const options = plans.filter((p) => p.is_active || p.tier === current);
   const plan = options.find((p) => p.tier === tier);
   const committed = Boolean(subscription?.contract?.committed);
-  const needsReason = committed && !plan?.commitment_months && (tier !== current || Boolean(price || commission));
+  const upgrade = Boolean(plan && subscription?.contract && (price ? Number(price) : plan.monthly_price) > subscription.contract.monthly_price && plan.max_courts >= subscription.contract.max_courts);
+  const needsReason = committed && !upgrade && !plan?.commitment_months && (tier !== current || Boolean(price || commission));
   const estimate = needsReason && reason ? history?.termination?.[reason] : null;
 
   const submit = async (e: FormEvent) => {
@@ -81,9 +82,8 @@ export function ChangePlanModal({ venue, plans, subscription, onClose, onDone }:
             {options.map((p) => <option key={p.id} value={p.tier}>{p.tier === current ? `${p.name} (atual, condições contratadas)` : planOption(p)}</option>)}
           </select>
         </label>
-        {plan?.commitment_months && tier !== current ? (
-          <Notice>A arena recebe a proposta com fidelidade de {plan.commitment_months} meses. O plano só muda quando o gestor aceitar as condições no painel dele.</Notice>
-        ) : (
+        <Notice>Mudança de plano ou de valor vira proposta. Só passa a valer quando o gestor aceitar o contrato no painel dele.{plan?.commitment_months && tier !== current ? ` Este plano tem fidelidade de ${plan.commitment_months} meses${plan.sale_starts_on && plan.sale_ends_on ? ` e só é vendido de ${invoiceDate(plan.sale_starts_on)} a ${invoiceDate(plan.sale_ends_on)}` : ""}.` : ""}</Notice>
+        {plan?.commitment_months && tier !== current ? null : (
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block"><span className="label">Mensalidade especial (opcional)</span><input className="field" type="number" min="0" step="0.01" placeholder="Valor do plano" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
             <label className="block"><span className="label">Comissão especial, % (opcional)</span><input className="field" type="number" min="0" max="100" step="0.01" placeholder="Comissão do plano" value={commission} onChange={(e) => setCommission(e.target.value)} /></label>
@@ -95,7 +95,7 @@ export function ChangePlanModal({ venue, plans, subscription, onClose, onDone }:
         {error && <Notice tone="danger">{error}</Notice>}
         <div className="flex justify-end gap-3">
           <button type="button" className="btn-secondary" onClick={onClose}>Cancelar</button>
-          <button className="btn-primary" disabled={busy || !tier}>{busy ? "Salvando" : plan?.commitment_months && tier !== current ? "Enviar proposta" : "Salvar plano"}</button>
+          <button className="btn-primary" disabled={busy || !tier}>{busy ? "Salvando" : tier !== current || price || commission ? "Enviar proposta" : "Salvar plano"}</button>
         </div>
       </form>
       {historyError && <div className="mt-6"><Notice tone="danger">Não foi possível carregar o histórico de contratos.</Notice></div>}

@@ -29,6 +29,13 @@ async def admin():
     return auth(await make_user("SUPERADMIN"))
 
 
+@pytest.fixture(autouse=True)
+async def founder_window_open():
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(Plan).where(Plan.tier == "FUNDADOR").values(sale_starts_on=None, sale_ends_on=None))
+        await db.commit()
+
+
 async def scalar(query):
     async with AsyncSessionLocal() as db:
         return await db.scalar(query)
@@ -82,10 +89,24 @@ async def answer(c, arena, offer, accept=True, user=None, version=None):
                         headers=auth(user or arena.owner), json={"accept": accept, "terms_version": version or offer["terms_version"]})
 
 
-async def founder(c, admin):
+async def hire(c, admin, arena, tier, **kw):
+    """Proposta do SuperAdmin aceita pelo gestor."""
+    r = await switch(c, admin, arena, tier, **kw)
+    assert r.status_code == 200 and r.json()["pending_acceptance"] is True, r.text
+    r = await answer(c, arena, (await my_plan(c, arena))["offer"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def founder(c, admin, paid=True):
     arena = await subscribed("START")
-    assert (await switch(c, admin, arena, "FUNDADOR")).json()["pending_acceptance"] is True
-    assert (await answer(c, arena, (await my_plan(c, arena))["offer"])).status_code == 200
+    await hire(c, admin, arena, "FUNDADOR")
+    if paid:  # a fidelidade começa no primeiro mês pago
+        now = datetime.now(timezone.utc)
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(SubscriptionContract).where(SubscriptionContract.organization_id == arena.org_id, SubscriptionContract.status == "ACTIVE")
+                             .values(commitment_start=now, commitment_end=ps.add_months(now, 12)))
+            await db.commit()
     return arena
 
 
@@ -145,9 +166,12 @@ async def test_special_terms_from_plan_change_are_really_applied(admin):
     async with client() as c:
         assert (await switch(c, admin, arena, "FLEX", custom_commission_percentage=0, custom_monthly_price=10)).status_code == 200
         plan = await my_plan(c, arena)
-        assert (plan["commission_percentage"], plan["monthly_price"], plan["is_custom_contract"]) == (0, 10, True)
+        assert plan["tier"] == "PRO" and "R$ 10,00" in plan["offer"]["terms_text"]  # nada muda sem aceite
+        await answer(c, arena, plan["offer"])
+        plan = await my_plan(c, arena)
+        assert (plan["tier"], plan["commission_percentage"], plan["monthly_price"]) == ("FLEX", 0, 10)
         # trocar de plano sem condições especiais não carrega as antigas
-        assert (await switch(c, admin, arena, "PRO")).status_code == 200
+        await hire(c, admin, arena, "PRO")
         plan = await my_plan(c, arena)
         assert (plan["commission_percentage"], plan["monthly_price"], plan["is_custom_contract"]) == (0, 199.9, False)
 
@@ -164,7 +188,7 @@ async def test_court_limit_on_create_reactivate_and_superadmin(admin):
         assert r.status_code == 200
         idle = await scalar(select(Court.id).where(Court.venue_id == arena.venue.id, Court.is_active.is_(False)))
         assert (await c.put(f"{API}/manager/venues/current/courts/{idle}{q}", headers=h, json={"is_active": True})).status_code == 403
-        assert (await switch(c, admin, arena, "PREMIUM")).status_code == 200
+        await hire(c, admin, arena, "PREMIUM")
         assert (await c.put(f"{API}/manager/venues/current/courts/{idle}{q}", headers=h, json={"is_active": True})).status_code == 200
 
 
@@ -188,8 +212,8 @@ async def test_downgrade_blocked_until_it_fits_and_keeps_bookings(admin):
         async with AsyncSessionLocal() as db:
             await db.execute(update(Court).where(Court.venue_id == arena.venue.id, Court.id != arena.court.id).values(is_active=False))
             await db.commit()
-        assert (await switch(c, admin, arena, "START")).status_code == 200
-        assert (await switch(c, admin, arena, "PRO")).status_code == 200
+        await hire(c, admin, arena, "START")
+        await hire(c, admin, arena, "PRO")
     assert await scalar(select(func.count(Booking.id)).where(Booking.court_id == arena.court.id)) == 1
     assert await scalar(select(func.count(Court.id)).where(Court.venue_id == arena.venue.id)) == 4
     history = await scalar(select(func.count(SubscriptionContract.id)).where(SubscriptionContract.organization_id == arena.org_id, SubscriptionContract.status == "ENDED"))
@@ -208,21 +232,73 @@ async def test_founder_needs_explicit_acceptance_by_the_arena(admin):
         plan = await my_plan(c, arena)
         assert plan["tier"] == "START" and plan["contract"]["committed"] is False  # nada muda antes do aceite
         offer = plan["offer"]
-        assert offer["terms_version"] == ps.FOUNDER_VERSION and "Fidelidade de 12 meses" in offer["terms_text"]
+        assert offer["terms_version"] == ps.FOUNDER_VERSION and "fidelidade de 12 meses" in offer["terms_text"]
         assert (await answer(c, arena, offer, version="outra")).status_code == 409
         assert (await answer(c, arena, offer, user=employee)).status_code == 403
         assert (await answer(c, arena, offer, user=stranger.owner)).status_code in (403, 404)
         assert (await c.post(f"{API}/manager/venues/current/subscription/offers/{offer['id']}?venue_id={arena.venue.id}", headers=admin,
                              json={"accept": True, "terms_version": offer["terms_version"]})).status_code == 403
         done = (await answer(c, arena, offer)).json()
-        assert done["committed"] is True and done["accepted_at"] and done["terms_version"] == ps.FOUNDER_VERSION
-        start, end = (datetime.fromisoformat(done[k]) for k in ("commitment_start", "commitment_end"))
-        assert end == ps.add_months(start, 12)
+        assert done["accepted_at"] and done["terms_version"] == ps.FOUNDER_VERSION and done["accepted_by_name"] == arena.owner.full_name
+        assert done["committed"] is False and done["commitment_start"] is None  # só no primeiro mês pago
+        receipt = await c.get(f"{API}/manager/venues/current/contracts/{done['id']}/receipt?venue_id={arena.venue.id}", headers=auth(arena.owner))
+        assert receipt.status_code == 200 and all(x in receipt.text for x in (arena.owner.email, done["terms_sha256"], "R$ 159,90", ps.FOUNDER_VERSION))
+        assert (await c.get(f"{API}/manager/venues/current/contracts/{done['id']}/receipt?venue_id={stranger.venue.id}", headers=auth(stranger.owner))).status_code == 404
         assert (await answer(c, arena, offer)).status_code == 409  # não aceita duas vezes
         plan = await my_plan(c, arena)
         assert (plan["tier"], plan["monthly_price"], plan["max_courts"], plan["commission_percentage"], plan["offer"]) == ("FUNDADOR", 159.9, 5, 0, None)
     row = await scalar(select(SubscriptionContract.accepted_by_user_id).where(SubscriptionContract.id == offer["id"]))
     assert row == arena.owner.id
+
+
+async def test_founder_only_inside_sale_window(admin):
+    today = ps.today_local()
+    async def window(start, end):
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(Plan).where(Plan.tier == "FUNDADOR").values(sale_starts_on=start, sale_ends_on=end))
+            await db.commit()
+    day, arena = timedelta(days=1), await subscribed("START")
+    async with client() as c:
+        for start, end, ok in ((today + day, today + 9 * day, False), (today, today, True), (today - 9 * day, today - day, False)):
+            await window(start, end)
+            tiers = {p["tier"] for p in (await c.get(f"{API}/venues/platform/plans")).json()}
+            assert ("FUNDADOR" in tiers) is ok
+            assert (await switch(c, admin, arena, "FUNDADOR")).status_code == (200 if ok else 409)
+        # proposta feita no prazo não pode ser aceita depois dele
+        late = await answer(c, arena, (await my_plan(c, arena))["offer"])
+        assert late.status_code == 409 and "só pode ser contratado" in late.json()["detail"]
+        await window(None, None)
+        kept = await founder(c, admin)
+        await window(today - 9 * day, today - day)
+        assert (await my_plan(c, kept))["tier"] == "FUNDADOR"
+
+
+async def test_upgrade_from_founder_has_no_penalty(admin):
+    async with client() as c:
+        arena = await founder(c, admin)
+        await hire(c, admin, arena, "PREMIUM")
+        sub_id = (await my_plan(c, arena))["id"]
+        rows = (await c.get(f"{API}/admin/subscriptions/{sub_id}/contracts", headers=admin)).json()["contracts"]
+        old = next(r for r in rows if r["plan_tier"] == "FUNDADOR")
+    assert (old["status"], old["end_reason"], old["termination_estimate"]) == ("ENDED", "UPGRADE", None)
+
+
+async def test_recurring_series_uses_contracted_commission(admin):
+    arena = await subscribed("FLEX")
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(Plan).where(Plan.tier == "FLEX").values(commission_percentage=9))
+        await db.commit()
+    try:
+        start, end = slot(arena.venue)
+        async with client() as c:
+            r = await c.post(f"{API}/manager/recurring-bookings", headers=auth(arena.owner), json={
+                "court_id": arena.court.id, "start_time": start.isoformat(), "end_time": end.isoformat(), "weeks": 2, "customer_name": "Ana"})
+        assert r.status_code == 201, r.text
+        assert await scalar(select(func.sum(Payment.platform_fee)).where(Payment.venue_id == arena.venue.id)) == 12
+    finally:
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(Plan).where(Plan.tier == "FLEX").values(commission_percentage=6))
+            await db.commit()
 
 
 async def test_declined_offer_keeps_current_plan(admin):
@@ -273,7 +349,7 @@ async def test_leaving_commitment_requires_reason_and_never_charges(admin):
         last = next(x for x in ended["contracts"] if x["plan_tier"] == "FUNDADOR")
         assert (last["status"], last["end_reason"], last["termination_estimate"]) == ("ENDED", "PLATFORM_FAULT", 0) and ended["termination"] is None
         assert (await c.patch(url, headers=admin, json={"is_custom_contract": False, "status": "ACTIVE"})).status_code == 409
-        assert (await switch(c, admin, arena, "PRO")).status_code == 200
+        await hire(c, admin, arena, "PRO")
         assert (await my_plan(c, arena))["status"] == "ACTIVE"
     assert await scalar(select(func.count(Payment.id))) == before
     assert await scalar(select(func.count(Court.id)).where(Court.venue_id == arena.venue.id)) == 1
@@ -306,9 +382,11 @@ def test_termination_estimate_boundaries():
 async def test_contract_form_clears_special_terms_and_plan_filter_works(admin):
     arena = await subscribed("PREMIUM")
     async with client() as c:
+        await hire(c, admin, arena, "PREMIUM")
         sub_id = (await my_plan(c, arena))["id"]
         url = f"{API}/admin/subscriptions/{sub_id}/contract"
-        assert (await c.patch(url, headers=admin, json={"is_custom_contract": True, "custom_monthly_price": 250, "custom_max_courts": 8})).json()["mrr_amount"] == 250
+        assert (await c.patch(url, headers=admin, json={"is_custom_contract": True, "custom_monthly_price": 250})).json()["mrr_amount"] == 250
+        assert (await c.patch(url, headers=admin, json={"is_custom_contract": True, "custom_max_courts": 8})).status_code == 409  # pior que o contratado
         await c.patch(url, headers=admin, json={"is_custom_contract": False})
         plan = await my_plan(c, arena)
         assert (plan["monthly_price"], plan["max_courts"], plan["unlimited_courts"]) == (299.9, 999, True)
@@ -321,6 +399,8 @@ async def test_contract_form_clears_special_terms_and_plan_filter_works(admin):
 @postgres_only
 async def test_migration_006_preserves_subscriptions_repeats_and_rolls_back():
     up = (MIGRATIONS / "006_commercial_plans.sql").read_text(encoding="utf-8")
+    up7 = (MIGRATIONS / "007_subscription_billing.sql").read_text(encoding="utf-8")
+    down7 = (MIGRATIONS / "007_rollback_subscription_billing.sql").read_text(encoding="utf-8")
     down = (MIGRATIONS / "006_rollback_commercial_plans.sql").read_text(encoding="utf-8")
     schema = f"m6_{uuid.uuid4().hex[:8]}"
     async with engine.connect() as conn:
@@ -347,11 +427,22 @@ async def test_migration_006_preserves_subscriptions_repeats_and_rolls_back():
             assert await snap("subscriptions", base) == subs0
             frozen = {r["id"]: (r["contracted_monthly_price"], r["contracted_commission_percentage"], r["contracted_max_courts"]) for r in await snap("subscriptions")}
             assert frozen == {"s1": (99, 7, 2), "s2": (Decimal("179.90"), 0, 5), "s3": (Decimal("129.90"), 0, 4), "s4": (699, Decimal("2.50"), 50)}
+            before7 = await snap("subscriptions")
+            await raw.execute(up7)
+            await raw.execute(up7)
+            assert await snap("subscriptions", ", ".join(before7[0].keys())) == before7
             # migration e catálogo do código não podem divergir
             active = {r["tier"]: dict(r) for r in await raw.fetch("SELECT * FROM plans WHERE is_active")}
             assert set(active) == {p["tier"] for p in ps.CATALOG}
             for plan in ps.CATALOG:
                 assert {k: active[plan["tier"]][k] for k in plan} == plan
+            await raw.execute("INSERT INTO subscription_contracts (id, organization_id, subscription_id, status, plan_tier, plan_name, monthly_price, commission_percentage, max_courts, created_at, accepted_at) VALUES ('a','2','s2','ACTIVE','PRO','Pro',1,0,5,now(),now())")
+            with pytest.raises(Exception, match="aceites registrados"):
+                await raw.execute(down7)
+            await raw.execute("DELETE FROM subscription_contracts")
+            await raw.execute(down7)
+            await raw.execute(down7)
+            assert await snap("subscriptions") == before7
             # repetir não desfaz ajuste posterior do SuperAdmin nem recongela contrato
             await raw.execute("UPDATE plans SET monthly_price = 210 WHERE tier = 'PRO'")
             again = await snap("subscriptions")

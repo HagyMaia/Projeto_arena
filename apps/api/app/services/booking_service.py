@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.services.plan_service import platform_fee as calculate_platform_fee
+from app.services.plan_service import ensure_operational, is_suspended, platform_fee as calculate_platform_fee
 from app.core.redis_client import DistributedLock
 from app.models.booking import Booking, CourtBlock
 from app.models.organization import Organization, OrganizationMember
@@ -51,20 +51,6 @@ async def enforce_booking_privileges(db: AsyncSession, payload: dict, data: Book
         status_code=status.HTTP_403_FORBIDDEN,
         detail="Reservas de balcão, mensalistas e registro de pagamento são exclusivos da equipe da arena.",
     )
-
-
-async def commission_rate(db: AsyncSession, organization_id: str) -> Decimal:
-    """Comissão ArenaGo vigente (fração), conforme contrato customizado ou plano da organização."""
-    sub = (await db.execute(
-        select(Subscription).where(Subscription.organization_id == organization_id).options(selectinload(Subscription.plan))
-    )).scalar_one_or_none()
-    if not sub:
-        return Decimal("0")
-    if sub.is_custom_contract and sub.custom_commission_percentage is not None:
-        pct = sub.custom_commission_percentage
-    else:
-        pct = sub.plan.commission_percentage if sub.plan and sub.plan.commission_percentage is not None else 0
-    return Decimal(str(pct)) / Decimal("100")
 
 
 async def expire_unpaid_bookings(db: AsyncSession) -> int:
@@ -213,6 +199,14 @@ async def create_booking_with_lock(
         court = result.scalar_one_or_none()
         if not court:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quadra não encontrada ou inativa.")
+
+        if court.venue and is_suspended(court.venue.organization.subscription if court.venue.organization else None):
+            if data.booking_type in OPERATOR_BOOKING_TYPES:
+                await ensure_operational(db, court.venue.organization_id)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Esta arena não está recebendo novas reservas no momento."
+            )
 
         # Reservas online: a arena precisa estar publicada, e o horário ser futuro e de funcionamento.
         # A equipe da arena pode lançar horários retroativos ou excepcionais no balcão.

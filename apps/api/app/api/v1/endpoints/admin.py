@@ -38,6 +38,7 @@ from app.services.plan_service import (
     change_plan, contract_view, effective_terms, ensure_court_capacity, get_subscription, is_committed,
     start_subscription, termination_estimate, update_contract,
 )
+from app.services.billing_service import cancel_future_invoices, stop_recurring
 
 router = APIRouter(prefix="/admin", tags=["Super Admin SaaS"])
 
@@ -248,7 +249,11 @@ async def update_subscription_contract(
     sub = await get_subscription(db, organization_id, lock=True)
     if data.plan_id and data.plan_id != sub.plan_id:
         raise HTTPException(status_code=400, detail="Para mudar de plano, use a troca de plano da arena.")
+    price_before = effective_terms(sub).monthly_price
     await update_contract(db, sub, data, payload.get("sub"))
+    if sub.status == "CANCELLED" or effective_terms(sub).monthly_price != price_before:
+        await stop_recurring(db, sub)
+        await cancel_future_invoices(db, sub, "Assinatura cancelada" if sub.status == "CANCELLED" else "Mensalidade alterada")
     organization_name = await db.scalar(select(Organization.name).where(Organization.id == organization_id))
 
     await db.commit()

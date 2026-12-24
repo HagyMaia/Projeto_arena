@@ -27,6 +27,8 @@ from app.schemas.venue import (
     parse_court_sport_types,
 )
 
+from app.services.plan_service import get_subscription, is_suspended, on_sale
+
 router = APIRouter(prefix="/venues", tags=["Marketplace de Arenas & Quadras"])
 
 
@@ -146,6 +148,7 @@ async def get_venue_schedule(
         )
         all_blocks = blocks_res.scalars().all()
 
+    suspended = is_suspended(await get_subscription(db, venue.organization_id))
     courts_schedule = []
     address_str = f"{venue.address_street}, n. {venue.address_number}, {venue.neighborhood}, {venue.city} - {venue.state}"
 
@@ -176,7 +179,7 @@ async def get_venue_schedule(
             is_booked = any(_as_utc(b.start_time) < slot_end and _as_utc(b.end_time) > slot_start for b in court_bookings)
             is_blocked = any(_as_utc(bk.start_time) < slot_end and _as_utc(bk.end_time) > slot_start for bk in court_blocks)
             is_past = slot_start <= now_wall
-            is_unavailable = is_booked or is_blocked or is_past
+            is_unavailable = is_booked or is_blocked or is_past or suspended
 
             # Dinâmica de preços: aplica desconto personalizado do admin se houver, ou regras padrão
             current_rate = base_rate
@@ -350,6 +353,7 @@ async def get_court_slots(
     )
     court_blocks = blocks_res.scalars().all()
 
+    suspended = is_suspended(await get_subscription(db, court.venue.organization_id))
     op_hour = get_venue_day_operating_hours(court.venue.operating_hours, target_date) if (court.venue and court.venue.operating_hours) else None
     operational_slots = generate_operational_hourly_slots(op_hour, target_date)
 
@@ -360,7 +364,7 @@ async def get_court_slots(
 
         is_booked = any(_as_utc(b.start_time) < slot_end and _as_utc(b.end_time) > slot_start for b in booked_slots)
         is_blocked = any(_as_utc(bk.start_time) < slot_end and _as_utc(bk.end_time) > slot_start for bk in court_blocks)
-        is_avail = not (is_booked or is_blocked or slot_start <= now_wall)
+        is_avail = not (suspended or is_booked or is_blocked or slot_start <= now_wall)
 
         slots.append(
             SlotAvailability(
@@ -389,8 +393,9 @@ async def list_public_plans(db: AsyncSession = Depends(get_db)):
             "trial_days": p.trial_days or 0,
             "setup_fee": float(p.setup_fee or 0),
             "commitment_months": p.commitment_months or 0,
+            "sale_ends_on": p.sale_ends_on.isoformat() if p.sale_ends_on else None,
         }
-        for p in rows.scalars()
+        for p in rows.scalars() if on_sale(p)
     ]
 
 

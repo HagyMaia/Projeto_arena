@@ -25,6 +25,8 @@ from app.services.email_service import (
     send_booking_confirmation_email,
 )
 
+from app.services.plan_service import get_subscription, is_suspended
+
 router = APIRouter(prefix="/bookings", tags=["Reservas de Jogadores"])
 
 
@@ -81,6 +83,12 @@ async def check_booking_availability(
             court_name=court.name,
             venue_name=court.venue.name,
             message="Este horário já passou. Escolha um horário futuro."
+        )
+
+    if court.venue and is_suspended(await get_subscription(db, court.venue.organization_id)):
+        return CheckAvailabilityResponse(
+            available=False, court_id=court.id, court_name=court.name, venue_name=court.venue.name,
+            message="Esta arena não está recebendo novas reservas no momento.",
         )
 
     # 3. Verificar sobreposição no banco de dados

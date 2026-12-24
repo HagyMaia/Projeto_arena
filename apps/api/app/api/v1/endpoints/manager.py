@@ -2,7 +2,7 @@ import re
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,13 +14,17 @@ from app.core.security import get_current_user_payload, get_password_hash, requi
 from app.models.booking import Booking, CourtBlock
 from app.models.organization import Organization, OrganizationMember
 from app.models.payment import Payment, PaymentEventLog
+from app.models.subscription import Subscription
 from app.models.user import User
 from app.models.venue import Court, CourtImage, OperatingHour, Venue, WhatsAppContact
 from app.services.venue_time import is_valid_timezone, resolve_timezone_name, venue_today, venue_tz
 from app.services.booking_service import acquire_court_advisory_lock
 from app.services.plan_service import (
-    answer_offer, contract_view, effective_terms, ensure_court_capacity, get_contract, get_subscription,
+    answer_offer, contract_view, effective_terms, ensure_court_capacity, ensure_operational, get_contract, get_subscription,
+    is_suspended,
 )
+from app.services.billing_service import cancel_future_invoices, notify_acceptance, stop_recurring
+from app.core.rate_limit import client_ip
 from app.services.operating_hours_service import (
     generate_operational_hourly_slots,
     get_venue_day_operating_hours,
@@ -385,12 +389,15 @@ async def list_manager_venues(
     venues_res = await db.execute(query)
     venues = venues_res.scalars().all()
 
+    suspended = {s.organization_id for s in (await db.execute(select(Subscription).where(
+        Subscription.suspended_at.is_not(None)))).scalars() if is_suspended(s)}
     result = []
     for v in venues:
         result.append({
             "id": v.id,
             "name": v.name,
             "slug": v.slug,
+            "suspended": v.organization_id in suspended,
             "description": v.description,
             "phone": v.phone,
             "cover_image_url": v.cover_image_url,
@@ -1409,19 +1416,27 @@ class OfferAnswer(BaseModel):
 async def answer_subscription_offer(
     offer_id: str,
     data: OfferAnswer,
+    request: Request,
     venue_id: Optional[str] = Query(None),
     payload: dict = Depends(require_roles("MANAGER")),
     db: AsyncSession = Depends(get_db)
 ):
     """Aceite ou recusa das condições pelo gestor da arena. O SuperAdmin não aceita em nome dela."""
     venue = await get_manager_venue(payload, db, venue_id)
-    is_manager = await db.scalar(select(OrganizationMember.id).where(
+    user = await db.scalar(select(User).join(OrganizationMember, OrganizationMember.user_id == User.id).where(
         OrganizationMember.organization_id == venue.organization_id,
         OrganizationMember.user_id == payload["sub"], OrganizationMember.role == "MANAGER"))
-    if not is_manager:
+    if not user:
         raise HTTPException(status_code=403, detail="Somente o gestor da arena pode responder a esta proposta.")
-    contract = await answer_offer(db, venue.organization_id, offer_id, data.accept, data.terms_version, payload["sub"])
+    contract = await answer_offer(db, venue.organization_id, offer_id, data.accept, data.terms_version, user.id,
+                                  user.full_name, user.email, client_ip(request))
+    if data.accept:
+        sub = await get_subscription(db, venue.organization_id)
+        await stop_recurring(db, sub)  # o valor autorizado era o do contrato anterior
+        await cancel_future_invoices(db, sub, "Contrato substituído por novo aceite")
     await db.commit()
+    if data.accept:
+        await notify_acceptance(db, contract)
     return contract_view(contract)
 
 
@@ -1478,6 +1493,7 @@ async def add_current_employee(
     Adiciona um novo colaborador à organização da arena.
     """
     venue = await get_manager_venue(payload, db, venue_id)
+    await ensure_operational(db, venue.organization_id)
     clean_email = data.email.strip().lower()
     member_role = data.role.strip().upper()
     if member_role not in ("MANAGER", "EMPLOYEE"):
