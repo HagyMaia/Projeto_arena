@@ -17,7 +17,7 @@ O comando pode ser repetido. Ele confere o servidor, constrói a imagem, homolog
 Na primeira vez termina em `PREPARADO`, sem iniciar a API, porque faltam:
 
 1. **Variáveis.** Preencha `/opt/arenago/api/api.env` com os valores atuais da Vercel. `ENCRYPTION_KEY` deve ser **a mesma**. `SECRET_KEY`, senha do banco e `API_PROXY_SECRET` já vêm gerados.
-2. **Migration 005 em produção.** Só com autorização: `bash $D/deploy/hostinger/arenago.sh migrar-005 --autorizado`. Faz backup antes.
+2. **Migration 005 em produção.** Só com autorização, na VPS: `bash /opt/arenago/api/releases/VERSAO/deploy/hostinger/arenago.sh migrar-005 --autorizado` (o comando único mostra o caminho completo). Faz backup antes.
 
 Depois repita o comando único.
 
