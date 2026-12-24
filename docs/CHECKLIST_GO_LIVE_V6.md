@@ -21,7 +21,9 @@ Reversão: voltar ao deploy feito no passo 1, já com as credenciais novas. Depl
 
 ## 4. Preview
 
-- [ ] Para testar a API no Preview, use outra instância com banco sem dados reais e cadastre `API_ORIGIN` e `API_PROXY_SECRET` somente em Preview.
+- [x] Leitura homologada em 24/12/2026 no commit `eb8309f`: `health/ready` 200 pela Hostinger.
+- [ ] Antes da virada, retire o escopo Preview de `API_ORIGIN` e `API_PROXY_SECRET`.
+- [ ] Para testar gravações no Preview, use outra instância com banco sem dados reais e cadastre `API_ORIGIN` e `API_PROXY_SECRET` somente em Preview.
 - [ ] Aprovação visual. Com autorização: login com Google, Pix de teste, webhook e estorno em Sandbox.
 
 ## 5. Produção

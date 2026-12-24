@@ -70,4 +70,4 @@ Copie os backups para fora da VPS: hoje ficam no mesmo disco do banco.
 
 - Contêiner com 768 MB, 1 CPU, sistema de arquivos somente leitura e usuário sem privilégios.
 - Um único processo: limite de tentativas, travas e eventos ficam em memória. Mais processos exigem Redis.
-- Preview da Vercel sem `API_ORIGIN` próprio responde 503 em `/api`. Não aponte Preview para a API de produção.
+- Preview da Vercel sem `API_ORIGIN` próprio responde 503 em `/api`. Desde 24/12/2026, Preview usa a API da Hostinger para homologação, só com leitura. Retire o escopo Preview de `API_ORIGIN` e `API_PROXY_SECRET` antes da virada.
