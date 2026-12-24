@@ -1,0 +1,27 @@
+# ArenaGo
+
+Marketplace de quadras e gestão de arenas. `apps/api` (FastAPI, SQLAlchemy async), `apps/web` (Next.js 15, Tailwind), `migrations/*.sql`, deploy na Vercel por `vercel.json`.
+
+## Comandos
+
+- Testes da API: `cd apps/api && ./run_tests.sh` (SQLite) e `./run_tests.sh postgres` (PostgreSQL local, ver `docs/MATRIZ_HOMOLOGACAO_V6.md`). SQLite não substitui PostgreSQL.
+- Frontend: `npx tsc --noEmit`, `npx next lint`, `npx next build` em `apps/web`.
+- E2E: `apps/web/e2e/critical.mjs`, só contra ambiente local.
+
+## Convenções que causam erro se ignoradas
+
+- **Horários de reserva e bloqueio são hora local da arena rotulada como UTC**: 19h na arena é gravado `19:00Z`. No frontend, use `wallTime`, `wallDate` e afins de `lib/utils.ts`. `created_at`, `paid_at` e `expires_at` são UTC real.
+- Preço, situação e tipo da reserva são definidos no servidor. Nunca confie no cliente.
+- Toda rota de gestor verifica se a arena pertence ao usuário. `EMPLOYEE` só opera agenda, balcão e clientes.
+- Não registre pagamento ou estorno como concluído antes da confirmação do Mercado Pago.
+- Não apague fisicamente registro com histórico financeiro: arquive.
+- Sem dados fictícios, valores de preenchimento ou mensagem de sucesso em `catch`.
+- Mudança de esquema exige migration com rollback, aplicada antes do deploy.
+- Tela que recarrega por filtro usa `lib/useLatest.ts`.
+
+## Limites
+
+- Nunca use o banco de produção em testes nem execute cobrança ou estorno real.
+- Planos, taxas e políticas comerciais só mudam com aprovação do proprietário.
+- Cartão fica desligado (`CARD_PAYMENTS_ENABLED=false`) até homologar a tokenização oficial.
+- Visual: siga `docs/DESIGN_SYSTEM_V6.md`.
