@@ -1,3 +1,4 @@
+import uuid
 import asyncio
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -442,11 +443,22 @@ async def test_multi_tenant_isolation_cross_organization_blocked():
         await session.refresh(b_org_b)
         booking_b_id = b_org_b.id
 
+        # Gestor real de outra organização, sem vínculo com a Org B
+        foreign_manager = User(
+            email=f"gestor.externo.{uuid.uuid4().hex[:6]}@test.com",
+            hashed_password="x",
+            full_name="Gestor Externo",
+            role="MANAGER"
+        )
+        session.add(foreign_manager)
+        await session.commit()
+        foreign_manager_id = foreign_manager.id
+
     # Criar token de gestor pertencente apenas à Organização A
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         token_mgr_a = create_access_token(
-            subject="foreign_manager_a", role="MANAGER"
+            subject=foreign_manager_id, role="MANAGER"
         )
         headers_a = {"Authorization": f"Bearer {token_mgr_a}"}
 
