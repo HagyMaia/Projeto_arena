@@ -39,6 +39,7 @@ PostgreSQL 18 como `arenago-db`, rede interna e um contêiner vizinho. Nenhum ac
 |---|---|
 | Telefone e WhatsApp: salvar, recarregar, novo login, página pública, outra arena intacta | API e PostgreSQL locais |
 | Seleção de horários, login no meio do checkout, Pix, voucher só após confirmação | Mercado Pago **simulado no navegador** |
+| Checkout em três colunas: botão bloqueado até a seleção válida, toque duplo gera uma cobrança, observação enviada | Mercado Pago **simulado no navegador** |
 | Checkout de arena sem Mercado Pago conectado | API e PostgreSQL locais |
 | Balcão, registro de pagamento, série semanal, bloqueio, cancelamento, clientes | API e PostgreSQL locais |
 | Resposta atrasada da agenda | resposta retardada de propósito |

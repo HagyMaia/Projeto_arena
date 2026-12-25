@@ -74,8 +74,10 @@ await Promise.all([
   journey("Atleta seleciona horários, entra e recebe o voucher após a confirmação", async (page) => {
     let confirmed = false;
     let sent;
+    let intents = 0;
     await page.route("**/payments/venues/*/options", (r) => r.fulfill({ json: { pix: true, card: false, public_key: null } }));
     await page.route("**/payments/create-intent", async (r) => {
+      intents++;
       sent = r.request().postDataJSON();
       await r.fulfill({ status: 201, json: { booking_id: "abcdef12-0000-4000-8000-000000000000", payment_id: "p", amount: 120, status: "PENDING", payment_method: "PIX", pix_code: "00020126PIXTESTE", expires_at: new Date(Date.now() + 6e5).toISOString(), venue_name: "", court_name: "", date_formatted: "", time_range: "" } });
     });
@@ -96,13 +98,18 @@ await Promise.all([
     await page.locator("#senha").fill("player123");
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForURL(/checkout/);
-    const pay = page.getByRole("button", { name: /Pagar .* com Pix/ });
-    await pay.click();
+    const pay = page.getByRole("button", { name: /^Pagar.* com Pix/ });
     await page.getByText("Confirme que leu").waitFor();
+    assert.ok(await pay.isDisabled(), "pagamento liberado sem aceitar as regras");
+    await page.getByRole("button", { name: "Ver regras de cancelamento" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Fechar" }).click();
+    await page.getByLabel("Observação para a arena").fill("Levar coletes");
     await page.getByRole("checkbox").check();
-    await pay.click();
+    await pay.evaluate((b) => { b.click(); b.click(); }); // toque duplo
     await page.getByText("Pague em até").waitFor();
     assert.equal(await page.getByText("Código da reserva").count(), 0, "voucher antes da confirmação");
+    assert.equal(intents, 1, "cobrança duplicada");
+    assert.equal(sent.notes, "Levar coletes");
     assert.ok(sent.start_time.includes("T14:00") && sent.end_time.includes("T16:00"), JSON.stringify(sent));
     confirmed = true;
     await page.getByText("Reserva confirmada").waitFor();
