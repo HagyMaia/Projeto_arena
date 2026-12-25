@@ -1,5 +1,5 @@
+/* eslint-disable @next/next/no-img-element -- /_next/image responde 404 na Vercel com "services"; os WebP já são estáticos e otimizados */
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, BarChart3, CalendarRange, CalendarX, Check, Clock, CreditCard, MessageCircle, ShieldCheck, Users } from "lucide-react";
 import { PublicPlans } from "@/components/PublicPlans";
@@ -56,8 +56,9 @@ export default function SobrePage() {
   return (
     <>
       <section className="relative overflow-hidden bg-emerald-900 text-white">
-        <svg aria-hidden viewBox="0 0 800 500" fill="none" stroke="currentColor" strokeWidth="2" className="pointer-events-none absolute -right-24 -top-10 hidden h-[120%] lg:block text-emerald-700/50">
-          <rect x="40" y="40" width="720" height="420" /><path d="M400 40v420M40 160h110v180H40M760 160H650v180h110" /><circle cx="400" cy="250" r="70" />
+        {/* Quadra de vôlei em proporção oficial (18 x 9 m): rede central e linhas de ataque a 3 m */}
+        <svg aria-hidden viewBox="0 0 800 440" fill="none" stroke="currentColor" strokeWidth="2" className="pointer-events-none absolute -right-64 top-1/2 hidden h-[105%] -translate-y-1/2 text-emerald-700/50 lg:block">
+          <path d="M40 40h720v360H40zM280 40v360M520 40v360" /><path d="M280 40V10M520 40V10M280 400v30M520 400v30" strokeDasharray="6 5" /><path d="M400 16v408" strokeWidth="5" />
         </svg>
         <div className="container-page relative grid items-center gap-12 pb-16 pt-14 lg:grid-cols-[1fr_1.15fr] lg:py-24">
           <div>
@@ -69,13 +70,15 @@ export default function SobrePage() {
               <Link href="/login" className="btn text-white hover:bg-emerald-800">Entrar <ArrowRight className="h-4 w-4" /></Link>
             </div>
           </div>
-          <div className="relative sm:pb-6 sm:pr-10">
-            <Image src="/produto/agenda.webp" alt="Agenda do painel da arena com reservas por quadra e horário" width={1280} height={800} priority sizes="(min-width: 1024px) 620px, 100vw" className="hidden w-full rounded-xl border border-emerald-700 shadow-2xl sm:block" />
-            <Image src="/produto/reserva.webp" alt="Escolha de horários no celular" width={390} height={780} sizes="(min-width: 640px) 180px, 260px" className="mx-auto w-60 rounded-xl border-4 border-emerald-950 shadow-2xl sm:absolute sm:-bottom-2 sm:right-0 sm:w-36 lg:w-40" />
+          <div className="relative pb-8 pr-6 sm:pb-6 sm:pr-10">
+            <picture>
+              <source media="(max-width: 639px)" srcSet="/sobre/volei-quadra-celular.webp" width={800} height={600} />
+              <img src="/sobre/volei-quadra-1280.webp" srcSet="/sobre/volei-quadra-720.webp 720w, /sobre/volei-quadra-1280.webp 1280w" sizes="(min-width: 1024px) 620px, 100vw" alt="Atletas jogando vôlei em quadra coberta" width={1280} height={800} fetchPriority="high" className="h-auto w-full rounded-xl border border-emerald-700 shadow-2xl" />
+            </picture>
+            <img src="/sobre/volei-bola.webp" alt="Bola de vôlei sobre a linha da quadra" width={400} height={800} className="absolute bottom-0 right-0 h-auto w-24 rounded-xl border-4 border-emerald-950 shadow-2xl sm:-bottom-2 sm:w-36 lg:w-40" />
           </div>
         </div>
       </section>
-      <p className="muted container-page pt-3 text-xs">Telas reais do sistema, com dados de demonstração.</p>
 
       <section className="container-page grid gap-10 py-14 md:grid-cols-2 md:gap-0 md:divide-x md:divide-slate-200 md:py-20 dark:md:divide-slate-800">
         {AUDIENCES.map((a, i) => (
@@ -92,7 +95,10 @@ export default function SobrePage() {
       <section className="border-y border-slate-200 bg-white py-14 dark:border-slate-800 dark:bg-slate-900 md:py-20">
         <div className="container-page">
           <div className="grid items-center gap-10 lg:grid-cols-[1.25fr_1fr]">
-            <Image src="/produto/indicadores.webp" alt="Indicadores de faturamento e ocupação da arena" width={1280} height={800} sizes="(min-width: 1024px) 640px, 100vw" className="w-full rounded-xl border border-slate-200 dark:border-slate-700" />
+            <figure>
+              <img src="/produto/indicadores.webp" alt="Indicadores de faturamento e ocupação da arena" width={1280} height={800} loading="lazy" className="h-auto w-full rounded-xl border border-slate-200 dark:border-slate-700" />
+              <figcaption className="muted pt-3 text-xs">Tela real do sistema, com dados de demonstração.</figcaption>
+            </figure>
             <div>
               <CalendarRange className="h-7 w-7 text-emerald-600 dark:text-emerald-400" />
               <h2 className="mt-4 text-2xl font-bold tracking-tight sm:text-3xl">Da agenda do dia ao resultado do mês</h2>

@@ -36,3 +36,7 @@ Manrope. Texto mínimo de 12 px. Pesos até 800, só em títulos institucionais.
 ## Pendência conhecida
 
 `app/admin/page.tsx` e `components/MinhaArenaSettings.tsx` receberam os tokens, mas continuam como arquivos grandes, com classes próprias. Devem migrar aos componentes comuns aos poucos.
+
+## Fotos de `/sobre`
+
+Em `apps/web/public/sobre`, baixadas do Pexels (licença Pexels, uso comercial sem atribuição obrigatória): [atletas](https://www.pexels.com/photo/people-playing-volleyball-game-6203531/) e [bola](https://www.pexels.com/photo/indoor-volleyball-on-a-court-line-32602955/). Não use `next/image`: `/_next/image` responde 404 na Vercel com `services`. Gere o WebP nos tamanhos usados e sirva com `<img>`.
